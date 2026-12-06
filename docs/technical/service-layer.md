@@ -1,0 +1,43 @@
+# 后端 Service 层
+
+HTTP 业务用例通过 Service 构造函数接收依赖。Service 接收业务参数或 Schema，不接收 FastAPI Request、Depends 或命令行参数对象。各业务文件内的 `new_*_service` 工厂装配 HTTP 依赖，[composition.py](../../backend/app/composition.py) 为 CLI 复用相同工厂。代码示例入口可看[行情服务](../../backend/app/services/market.py)和[研究工作流](../../backend/app/services/workflow.py)。
+
+目录职责见[当前架构](architecture.md#后端目录与职责)。
+
+## 业务分工
+
+- `ResearchTargetService` 管理独立观察列表，不改变持仓、现金、历史行情或报告。
+- `MaterialService` 检查本地资料、缓存有效性及列出缺口；`WorkflowDataService` 在资料锁内重新核对后按需采集，失败保留已有数据。
+- `MarketService` 校验并保存行情和日历；`TrendService` 组合已收盘日线、指标、可配置分类及数据质量。
+- `StrategyService` 管理数据库策略目录、编辑版本和 Markdown 修订。量价采集 CLI 调用独立的 [collect_window](../../backend/app/services/volume_price.py)，从仓库策略目录读取规则，保存分钟证据及缓存。
+- `WorkflowService` 组织版本化研究上下文、笔记与手动三时段报告；`ReportService` 保留历史账户快照报告入口。
+- `AgentService` 保存本机 Agent 选择，绑定项目目录，并通过注入的 `AgentHarness` 读写项目会话。`CodexHarness` 承接本机 Codex 协议及会话范围校验。 [本地 Agent 适配器](codex-agent.md)
+- `AgentTaskService` 由应用 lifespan 管理，保存任务与状态事件，执行任务并处理取消。任务和兼容发送入口共用项目执行槽。 [Agent 任务契约](agent-tasks.md)
+- `ChatService` 为验证入口惰性启动本机 Codex App Server，管理单个临时对话和独立认证目录，复用 Codex 适配器的回合中断逻辑。应用退出时释放进程，对话与研究和账户数据库隔离。
+- `PortfolioService` 保留本地持仓确认、估值和历史账本规则；网页不再提供持仓参考。
+
+Agent 按用户请求执行研究并留档。标的详情向 Codex 传递单标的证据的网页入口列在[接入计划第二阶段](../plans/codex-agent.md#第二阶段-标的研究与趋势预测)。
+
+## 依赖与生命周期
+
+HTTP 工厂与业务类同文件，通过 `Annotated[..., Depends(...)]` 声明协作者。Router 从具体 Service 模块导入依赖。CLI 通过 `research_session` 和 `app.composition.create_services(session, settings)` 装配研究服务。量价 CLI 选定上下文后退出数据库会话，再采集分钟行情并冻结文件。
+
+同一调用中的 DAO 和 Service 共用该调用的 AsyncSession；不同 HTTP 请求或 CLI 会话分别创建实例，不使用进程级业务单例缓存。HTTP 引擎和会话工厂由 [application.py](../../backend/app/application.py) 的 lifespan 创建并关闭，独立 CLI 引擎由 [research_runtime.py](../../backend/app/research_runtime.py) 管理；通用适配位于 `app/infra/database.py`。
+
+配置按调用绑定到传入的 Settings 快照及源文件路径。编辑网页策略时，Service 在 SQLite 中追加修订。日线计算参数来自 TOML，修改后的加载方式见[日线计算配置](configuration.md#日线计算配置)。
+
+## 写入、版本与归档
+
+数据库写入用例在 Service 内调用 `app.utils.database.write_transaction(dao.session)` 决定原子边界，底层沿用 BEGIN IMMEDIATE。金额、份额与请求幂等校验在同一事务内执行；DAO 不额外提交。调用方显式拥有的事务及未提交工作不能被隐式丢弃。网络采集前释放自动读事务，取得资料锁后重新核对可复用版本。
+
+`WorkflowService` 在准备和提交研究报告时检查资料版本；三时段报告提交还在规则配置锁内从绑定的 TOML 复核规则指纹，拒绝研究期间变化的旧规则结果。笔记按请求 ID 追加，校验所关联报告、上下文和待关闭计划，不把计划写成已执行交易。具体当前检查以 [workflow.py](../../backend/app/services/workflow.py) 为准。
+
+`StrategyService` 在 SQLite 写事务中核对编辑版本、追加完整 Markdown 修订并更新策略状态。
+
+[ResearchArchive](../../backend/app/infrastructure/research_archive.py) 封装布局、证据哈希、不可变版本、文件锁和滚动上下文；Service 组织业务内容，DAO 返回已解码记录。文件与数据库不是同一个原子提交边界，已保存记录但上下文刷新失败时保留记录并明确给出警告，可手动重建上下文。报告不存在时由 HTTP 错误适配返回 404 / NOT_FOUND。
+
+## 测试边界
+
+测试可直接构造 Service 注入替代 DAO/provider，也可通过 FastAPI 的 dependency_overrides 替换 `get_market_provider` 或所属模块的工厂。构造对象不访问网络、打开数据库或创建研究目录；实际 I/O 只在用例调用时发生。测试使用合成数据和独立临时目录，覆盖取消传播、采集失败保留、资料复用、规则冲突及账本不被研究操作改写等不变量。
+
+数据库模型和 DAO 基础能力来自 `backend/app/utils/database`。业务 DAO 通过 `BaseDao(model_cls=...)` 组合唯一的通用 DAO，新增、更新、批量写入与查询语句构造均复用该实现；执行时显式传入调用方 session。`app/dao/` 不再定义通用基类。写事务与读快照管理统一位于 `app/utils/database/session.py`，由 Service 显式调用。没有用户权限系统；创建与更新的审计主体均为 `system`，不推断用户身份。数据库 ID 为 UUIDv7，账本排序和快照水位独立使用业务序号，详情见[数据库契约](database.md)。

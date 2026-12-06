@@ -1,0 +1,9 @@
+node_modules/
+.pnpm-store/
+dist/
+test-results/
+playwright-report/
+pnpm-lock.yaml
+# 由 openapi-typescript 生成，格式由生成器统一维护。
+frontend/src/types/api.generated.d.ts
+backend/uv.lock

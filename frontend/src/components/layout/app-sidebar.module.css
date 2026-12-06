@@ -1,0 +1,24 @@
+.brand {
+  display: flex;
+  min-block-size: 64px;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 16px;
+  color: var(--semi-color-text-0);
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+
+.brand:hover {
+  text-decoration: none;
+}
+
+.brandIcon {
+  display: inline-grid;
+  flex: 0 0 32px;
+  block-size: 32px;
+  place-items: center;
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-primary-light-default);
+  color: var(--semi-color-primary);
+}

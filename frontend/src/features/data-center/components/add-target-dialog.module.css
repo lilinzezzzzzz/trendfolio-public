@@ -1,0 +1,45 @@
+.dialog :global(.semi-modal-content) {
+  padding-inline: clamp(16px, 5vw, 24px);
+}
+
+.dialog :global(.semi-modal-header) {
+  margin-block: 20px 16px;
+}
+
+.dialog :global(.semi-modal-title) {
+  font-size: 1.4rem;
+  line-height: 1.35;
+}
+
+.fieldHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.fieldHeading label {
+  font-weight: 600;
+}
+
+.hint {
+  color: var(--semi-color-text-1);
+  font-size: 0.875rem;
+}
+
+.actions {
+  padding-block: 16px 20px;
+  border-block-start: 1px solid var(--semi-color-border);
+}
+
+@media (pointer: coarse) {
+  .dialog :global(.semi-input),
+  .actions :global(.semi-button) {
+    min-block-size: 48px;
+  }
+
+  .dialog :global(.semi-input) {
+    font-size: max(16px, 1rem);
+  }
+}

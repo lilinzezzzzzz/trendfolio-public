@@ -1,0 +1,9 @@
+.title {
+  font-size: 14px;
+}
+
+.value {
+  font-size: 26px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}

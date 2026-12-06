@@ -1,0 +1,185 @@
+# 必填应用配置字段均须显式提供，不从环境变量补齐。
+# 相对路径以项目根目录为基准解析，而非本配置文件所在目录。
+# 页面与 Agent 经后端读取本地 SQLite；查看行情不直接访问第三方数据源。
+data_dir = ".data"
+# 仅填写文件名，数据库始终直接存放在 data_dir 下。
+database_filename = "trendfolio.sqlite3"
+# make backup 的输出目录，包含私人数据，不向浏览器提供访问。
+backup_directory = "private/backups"
+# serve_frontend 为 true 时，由 FastAPI 提供访问的单页应用构建目录。
+frontend_dir = "frontend/dist"
+serve_frontend = true
+# 仅允许自动清理脚手架管理的 frontend/dist 目录。
+frontend_clean_output = true
+# SQLite 忙等待超时，单位为秒，同时用于连接参数和 PRAGMA busy_timeout。
+sqlite_timeout_seconds = 5.0
+# 网页单标的行情补取及资料状态刷新共享的服务端时限，单位为秒。
+material_prepare_timeout_seconds = 81.0
+# API 和 Vite 开发服务器允许的 Host 请求头列表。
+allowed_hosts = ["127.0.0.1", "localhost", "::1"]
+# 允许的浏览器请求来源列表，同源请求无需在此重复声明。
+allowed_origins = [
+  "http://127.0.0.1:8000", "http://localhost:8000",
+  "http://127.0.0.1:5173", "http://localhost:5173",
+]
+
+# 任务需通过 App Server 验收，并配置精确版本后再打开新任务提交。
+# agent_tasks_enabled = true
+# agent_task_codex_version = "<已验收的 App Server 版本>"
+
+[application]
+title = "Trendfolio"
+# 在 OpenAPI 文档中公开的应用版本。
+version = "0.1.0"
+# 启用交互式接口文档时，openapi_enabled 必须为 true。
+docs_enabled = true
+redoc_enabled = true
+openapi_enabled = true
+docs_path = "/docs"
+redoc_path = "/redoc"
+openapi_path = "/openapi.json"
+
+[service]
+# Shell 等待后台启动就绪及目标进程退出的期限，单位为秒。
+startup_timeout_seconds = 30.0
+stop_timeout_seconds = 35.0
+
+[database]
+# WAL 模式允许写入期间继续读取；DELETE 模式使用回滚日志。
+journal_mode = "WAL"
+# SQLite 持久性策略，与 ORM 调用使用同步或异步方式无关。
+synchronous = "FULL"
+# 异步连接池容量，SQLite 写入仍由同一把锁串行处理。
+pool_size = 5
+max_overflow = 10
+pool_timeout_seconds = 30.0
+
+[logging]
+# 运行日志写入 app.log。
+directory = "logs"
+filename = "app.log"
+level = "INFO"
+# Loguru 日志格式，始终包含 {extra[request_id]}。
+format = "{time:YYYY-MM-DD HH:mm:ss.SSS Z} | {level: <8} | {extra[request_id]} | {message}"
+# 日志轮转和保留策略由此处控制，不依赖外部 logrotate。
+rotation = "10 MB"
+# 显式设为 0 表示保留全部轮转文件，不使用 TOML 空值或隐式回退。
+retention_days = 0
+compression = "none"
+# 启用后每行输出一个 JSON 对象，替代上方的文本格式。
+serialize = false
+# 同时将运行日志写入前台终端的标准错误输出。
+console = false
+# 每个 HTTP 请求记录一行，包含方法、路径、状态码和耗时。
+request_logging = true
+
+# 仅供 Playwright 端到端验证使用，服务运行时不读取本节。
+[testing]
+temporary_directory = "/tmp"
+host = "127.0.0.1"
+termination_grace_seconds = 20.0
+command_timeout_seconds = 120.0
+# 验证通过后保留追踪记录和截图，不删除验证工作目录。
+keep_artifacts = false
+browser = "chromium"
+viewport_width = 1280
+viewport_height = 800
+mobile_width = 390
+mobile_height = 844
+workers = 1
+retries = 0
+test_timeout_seconds = 30.0
+expect_timeout_seconds = 5.0
+# 显式设为 0 表示禁用单次操作超时。
+action_timeout_seconds = 0.0
+navigation_timeout_seconds = 30.0
+trace = "retain-on-failure"
+screenshot = "only-on-failure"
+fully_parallel = false
+reporter = "list"
+
+[security]
+# 空字符串表示禁用令牌校验；否则每个非 OPTIONS 的 /api 请求均须发送
+# Authorization: Bearer <token> 请求头。
+api_token = ""
+
+# 手动研究配置；不创建或运行定时任务。
+[research]
+# 配置结构版本，计入保存的配置指纹。
+version = 7
+# 手动研究使用的 A 股交易时区。
+timezone = "Asia/Shanghai"
+# 本地上下文保留的近期笔记数量，完整笔记继续单独留档。
+context_note_limit = 6
+
+# 可在“策略中心”详情页编辑；保存即影响后续本地计算，不触发行情采集。
+[research.strategy]
+fast_ma_window = 20
+slow_ma_window = 60
+slope_periods = 5
+structure_window = 20
+confirmation_closes = 2
+slope_threshold_pct = 0.0
+
+# 日线选择与采集策略；仅在手动 sync/analyze/页面更新时执行。
+[research.data.daily]
+# 支持 tdx 或 eastmoney；来源名与适配库名分开。
+source = "tdx"
+history_lookback_days = 1100
+# 一次完整日线采集的进程预算，包含成对 raw/qfq 与分页。
+timeout_seconds = 75
+max_attempts = 2
+retry_backoff_seconds = 2
+# 失败时记录错误并保留已有数据，不用其他来源静默替换。
+failure_policy = "mark_and_preserve"
+
+# 午间快照独立选源；主来源不可用时，只尝试此处显式配置的备用来源。
+[research.data.intraday]
+# 主来源支持 eastmoney/sina；备用支持另一来源或 none。
+source = "eastmoney"
+fallback_source = "sina"
+# 主来源及备用来源共享总预算；写入仍须通过日期、时间戳与代码校验。
+timeout_seconds = 40
+
+# 来源连接与已实现的接口白名单；不接受任意 Python 函数名。
+[research.data.sources.eastmoney]
+daily_interface = "fund_etf_hist_em"
+intraday_interface = "fund_etf_hist_min_em"
+# 单个东财适配子进程的预算，还受所选数据类型的总预算限制。
+timeout_seconds = 30
+
+[research.data.sources.sina]
+interface = "hq_quote"
+# 仅支持此报价协议；URL 与 Referer 只允许无认证/查询参数/片段的 HTTPS。
+url_template = "https://hq.sinajs.cn/list={symbol}"
+referer = "https://finance.sina.com.cn/"
+# HTTP 连接/读取超时，还受午间总预算限制。
+timeout_seconds = 10
+
+[research.data.sources.tdx]
+interface = "tdx_mac_daily"
+# 同一节点必须完整提供 raw/qfq，不启动 SDK 测速或后台任务。
+servers = [{ host = "103.251.85.94", port = 7709 }]
+# 每次 TCP 连接、握手和读取超时；完整采集受 daily.timeout_seconds 限制。
+timeout_seconds = 3
+
+[research.storage]
+# 保存研究上下文、报告与不可变版本证据；历史日线保存在上方配置的 SQLite 中。
+# 使用相对路径时必须位于 private/ 下，归档内容不得进入公开的构建产物。
+workflow_dir = "private/workflow"
+# CLI 与研究流程并发写入时的文件锁等待策略。
+lock_poll_seconds = 0.05
+lock_timeout_seconds = 300.0
+
+# 手动报告的有效时间窗口，非触发计划；context/prepare 可随时读取本地资料。
+[research.slots.premarket]
+window_start = "07:00"
+deadline = "09:10"
+
+[research.slots.midday]
+window_start = "11:35"
+deadline = "12:50"
+
+[research.slots.close]
+window_start = "15:30"
+deadline = "16:30"

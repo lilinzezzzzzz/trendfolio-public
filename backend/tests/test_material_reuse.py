@@ -1,0 +1,540 @@
+"""仅使用合成资料，验证取数复用、版本失效与上下文组织。"""
+
+import asyncio
+import json
+import sqlite3
+from contextlib import closing
+from datetime import timedelta
+from pathlib import Path
+from typing import Literal
+from unittest.mock import AsyncMock
+
+import pytest
+from alembic import command
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from app.clock import database_time
+from app.composition import create_services
+from app.config import load_settings
+from app.errors import CollectionError
+from app.infra.database import create_database_engine
+from app.models import DailyBar, MarketVersion, ResearchReport
+from app.providers.market import MarketDataProvider
+from app.resources import get_market_provider
+from app.resources import get_settings as http_settings
+from app.schemas import MarketImport
+from app.schemas.research import IndicatorContract
+from app.schemas.research_targets import ResearchTargetInput
+from app.schemas.workflow import AnalysisInput
+from migrations.operations import migration_config, upgrade_database
+from tests.helpers import read_config, save_config
+from tests.research_helpers import MONDAY
+
+
+@pytest.fixture
+async def reusable(study, settings, monkeypatch):
+    # 受控历史研究时钟，避免将测试机器当前采集时间带入合成盘前上下文。
+    await study.rollback()
+    async with study.begin():
+        await study.execute(
+            update(DailyBar).values(fetched_at=database_time("2026-10-23T16:00:00+08:00"))
+        )
+        await study.execute(
+            update(MarketVersion).values(updated_at=database_time("2026-10-23T16:00:00+08:00"))
+        )
+    monkeypatch.setattr("app.services.market.now_iso", lambda: MONDAY.isoformat(timespec="seconds"))
+    provider = AsyncMock(spec=MarketDataProvider)
+    provider.daily.side_effect = AssertionError("valid synthetic data must not be fetched again")
+    provider.snapshot.side_effect = AssertionError("daily preparation must not fetch quotes")
+    services = create_services(study, settings, market_provider=provider)
+    return services, provider
+
+
+async def import_payload(services, source="synthetic-refill-only", count=None, close=None):
+    raw = await services.market.bars_for("515880", "raw")
+    qfq = await services.market.bars_for("515880", "qfq")
+    rows = []
+    for series in (raw, qfq):
+        for row in series[-count:] if count else series:
+            values = {
+                k: row[k]
+                for k in ("trade_date", "adjustment", "open", "high", "low", "close", "volume")
+            }
+            if close:
+                values.update(open=close, high=close, low=close, close=close)
+            rows.append(values)
+    return MarketImport.model_validate({"source": source, "bars": rows})
+
+
+async def test_indicator_upgrade_invalidates_context_without_refetching(reusable, monkeypatch):
+    services, provider = reusable
+
+    class LegacyIndicatorContract(IndicatorContract):
+        version: Literal["daily-indicators-0.1.0"] = "daily-indicators-0.1.0"
+        ma_windows: tuple[int, ...] = (5, 10, 20, 60)
+
+    with monkeypatch.context() as previous:
+        previous.setattr("app.services.workflow.IndicatorContract", LegacyIndicatorContract)
+        previous.setattr("app.services.trend.IndicatorContract", LegacyIndicatorContract)
+        old = await services.workflow.prepare_context(now=MONDAY)
+    current = await services.workflow.prepare_context(now=MONDAY)
+    assert current["context_version"] != old["context_version"]
+    assert current["context_cache"]["reused"] is False
+    assert current["trends"][0]["indicator_contract"]["version"] == "daily-indicators-0.4.0"
+    assert current["trends"][0]["metrics"]["ma30"] is not None
+    assert services.workflow.context_bundle(old["context_version"]) == {
+        key: value for key, value in old.items() if key != "context_cache"
+    }
+    assert (await services.workflow.prepare_context(now=MONDAY))["context_cache"]["reused"] is True
+    provider.daily.assert_not_awaited()
+
+
+async def test_valid_daily_data_is_reused_without_a_provider_call(reusable):
+    services, provider = reusable
+    first = await services.workflow_data.sync(now=MONDAY)
+    second = await services.workflow_data.sync(now=MONDAY + timedelta(minutes=1))
+    assert first["diagnostics"][0]["reused"] is True
+    assert first["diagnostics"][0]["attempts"] == []
+    assert second["diagnostics"][0]["reused"] is True
+    provider.daily.assert_not_awaited()
+
+
+async def test_context_reuses_an_immutable_bundle_across_sessions(
+    reusable, study, settings, monkeypatch
+):
+    services, provider = reusable
+    first = await services.workflow.prepare_context(now=MONDAY)
+    path = settings.research.storage_path() / "current_context.json"
+    contents = path.read_bytes()
+    timestamp = path.stat().st_mtime_ns
+    monkeypatch.setattr(
+        "app.services.trend.TrendService.research_snapshot",
+        AsyncMock(side_effect=AssertionError("unchanged context must not recompute indicators")),
+    )
+    engine = create_database_engine(settings)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with factory() as session:
+            second = await create_services(
+                session, settings, market_provider=provider
+            ).workflow.prepare_context(now=MONDAY + timedelta(minutes=1))
+    finally:
+        await engine.dispose()
+    assert first["context_version"] == second["context_version"]
+    assert second["context_cache"]["reused"] is True
+    assert path.read_bytes() == contents
+    assert path.stat().st_mtime_ns == timestamp
+    assert len(list((settings.research.storage_path() / "contexts").glob("*.json"))) == 1
+    assert (await study.scalar(select(ResearchReport.id))) is None
+    provider.daily.assert_not_awaited()
+
+
+async def test_only_missing_symbol_is_fetched_and_next_preparation_reuses_it(reusable):
+    services, provider = reusable
+    payload = await import_payload(services)
+    await services.targets.add(ResearchTargetInput(symbol="123456", name="合成缺口标的"))
+    provider.daily.side_effect = None
+    provider.daily.return_value = payload
+    first = await services.workflow_data.sync(now=MONDAY)
+    assert [row["reused"] for row in first["diagnostics"]] == [True, False]
+    assert provider.daily.await_args.args[0] == "123456"
+    await services.workflow_data.sync(now=MONDAY + timedelta(minutes=1))
+    provider.daily.assert_awaited_once()
+
+
+async def test_short_complete_history_is_waited_for_instead_of_refetched(reusable):
+    services, provider = reusable
+    payload = await import_payload(services, count=20)
+    await services.targets.add(ResearchTargetInput(symbol="123456", name="合成短历史ETF"))
+    provider.daily.side_effect = None
+    provider.daily.return_value = payload
+    await services.workflow_data.sync(now=MONDAY)
+    row = await services.materials.for_symbol("123456", MONDAY)
+    assert row["can_reuse"] is True
+    assert row["analysis_ready"] is False
+    assert row["needs_fetch"] is False
+    await services.workflow_data.sync(now=MONDAY + timedelta(minutes=1))
+    provider.daily.assert_awaited_once()
+    next_session = await services.materials.for_symbol("123456", MONDAY.replace(hour=16))
+    assert next_session["needs_fetch"] is True
+
+
+async def test_force_refresh_replaces_the_whole_adjusted_vintage(reusable):
+    services, provider = reusable
+    before = await services.workflow.prepare_context(now=MONDAY)
+    provider.daily.side_effect = None
+    provider.daily.return_value = await import_payload(services, close="2")
+    await services.workflow_data.sync(now=MONDAY, force=True)
+    after = await services.workflow.prepare_context(now=MONDAY)
+    assert before["context_version"] != after["context_version"]
+    assert after["context_changes"]["updated_materials"] == ["515880"]
+    bars = await services.market.bars_for("515880")
+    assert {row["close"] for row in bars} == {"2"}
+    assert {row["source"] for row in bars} == {"synthetic-refill-only"}
+
+
+async def test_parallel_preparations_do_not_duplicate_a_missing_dataset(reusable, settings):
+    services, provider = reusable
+    payload = await import_payload(services)
+    await services.targets.add(ResearchTargetInput(symbol="123456", name="合成并发补取标的"))
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def collect(_symbol, _now):
+        entered.set()
+        await release.wait()
+        return payload
+
+    provider.daily.side_effect = collect
+    engine = create_database_engine(settings)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with factory() as one, factory() as two:
+            first = asyncio.create_task(
+                create_services(one, settings, market_provider=provider).workflow_data.sync(
+                    now=MONDAY, symbols=["123456"]
+                )
+            )
+            await entered.wait()
+            second = asyncio.create_task(
+                create_services(two, settings, market_provider=provider).workflow_data.sync(
+                    now=MONDAY, symbols=["123456"]
+                )
+            )
+            release.set()
+            results = await asyncio.gather(first, second)
+    finally:
+        await engine.dispose()
+    provider.daily.assert_awaited_once()
+    assert sorted(result["diagnostics"][0]["reused"] for result in results) == [False, True]
+
+
+async def test_valid_midday_quote_is_reused_during_the_lunch_window(reusable):
+    services, provider = reusable
+    now = MONDAY.replace(hour=11, minute=40)
+    provider.snapshot.side_effect = None
+    provider.snapshot.return_value = {
+        "symbol": "515880",
+        "price": "1",
+        "as_of": now.replace(minute=30).isoformat(),
+        "fetched_at": now.isoformat(),
+        "adjustment": "raw",
+        "final_daily_bar": False,
+        "source": "synthetic-midday-only",
+        "timestamp_kind": "minute_bar_end",
+    }
+    await services.workflow_data.sync("midday", now=now)
+    await services.workflow_data.sync("midday", now=now + timedelta(minutes=1))
+    provider.snapshot.assert_awaited_once()
+    provider.daily.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {
+            "intraday": {"source": "sina", "fallback_source": "none"},
+        },
+        {"intraday": {"fallback_source": "none"}},
+        {"sources": {"sina": {"url_template": "https://synthetic.test/quotes/{symbol}"}}},
+        {"sources": {"sina": {"referer": "https://synthetic.test/funds"}}},
+    ],
+)
+async def test_changed_intraday_source_rejects_old_cache_without_refetching_daily(
+    reusable, study, settings, changes
+):
+    services, provider = reusable
+    now = MONDAY.replace(hour=11, minute=40)
+    provider.snapshot.side_effect = None
+    provider.snapshot.return_value = {
+        "symbol": "515880",
+        "price": "1",
+        "as_of": now.replace(minute=30).isoformat(),
+        "fetched_at": now.isoformat(),
+        "adjustment": "raw",
+        "final_daily_bar": False,
+        "source": "synthetic-midday-only",
+        "timestamp_kind": "provider_quote_time",
+    }
+    await services.workflow_data.sync("midday", now=now)
+    await services.workflow_data.sync("midday", now=now)
+    assert provider.snapshot.await_count == 1
+    configuration = read_config(settings._source_file)
+    for section, values in changes.items():
+        if section == "sources":
+            for source, connection in values.items():
+                configuration["research"]["data"]["sources"][source].update(connection)
+        else:
+            configuration["research"]["data"][section].update(values)
+    save_config(settings._source_file, configuration)
+    changed = load_settings(settings._source_file)
+    other = create_services(study, changed, market_provider=provider)
+    await other.workflow_data.sync("midday", now=now)
+    await other.workflow_data.sync("midday", now=now)
+    assert provider.snapshot.await_count == 2
+    provider.daily.assert_not_awaited()
+
+
+async def test_manual_report_preserves_its_evidence_version(reusable, settings):
+    services, provider = reusable
+    result = await services.workflow.analyze_session(
+        AnalysisInput(slot="premarket", request_id="synthetic-pinned-manual-report"), now=MONDAY
+    )
+    report = result["report"]
+    pinned = services.workflow.context_bundle(report["context_version"])
+    evidence_before = Path(pinned["market_evidence_file"]).read_bytes()
+    await services.market.replace_bars(
+        "515880", await import_payload(services, close="3"), now=MONDAY
+    )
+    assert services.workflow.context_bundle(report["context_version"]) == pinned
+    assert Path(pinned["market_evidence_file"]).read_bytes() == evidence_before
+    provider.daily.assert_not_awaited()
+
+
+def test_legacy_preferences_remain_stored_but_are_not_research_inputs(ready):
+    before = ready.get("/api/v1/workflow/context").json()
+    assert (
+        ready.put(
+            "/api/v1/preferences",
+            json={"horizon_months": 12, "monthly_min_fen": 12300, "monthly_max_fen": 45600},
+        ).status_code
+        == 200
+    )
+    after = ready.get("/api/v1/workflow/context").json()
+    assert after["context_version"] == before["context_version"]
+    assert "preferences" not in after
+    assert "monthly_min_fen" not in json.dumps(after)
+    assert ready.get("/api/v1/preferences").json()["horizon_months"] == 12
+    archived = ready.get(f"/api/v1/workflow/context/versions/{after['context_version']}").json()
+    assert {key: value for key, value in after.items() if key != "context_cache"} == archived
+
+
+def test_version_backfill_preserves_existing_market_data(configured_settings):
+    command.upgrade(migration_config(configured_settings), "0003")
+    with closing(sqlite3.connect(configured_settings.database_path, autocommit=True)) as db:
+        for adjustment in ("raw", "qfq"):
+            db.execute(
+                "INSERT INTO daily_bars "
+                "(symbol, trade_date, adjustment, open, high, low, close, "
+                "volume, source, fetched_at) "
+                "VALUES (?, ?, ?, '1', '1', '1', '1', '100', ?, ?)",
+                (
+                    "123456",
+                    "2026-01-02",
+                    adjustment,
+                    "synthetic-migration-only",
+                    "2026-01-02T16:00:00+08:00",
+                ),
+            )
+        previous = db.execute(
+            "SELECT symbol, trade_date, adjustment, open, high, low, close, volume, source "
+            "FROM daily_bars ORDER BY id"
+        ).fetchall()
+    upgrade_database(configured_settings)
+    with closing(sqlite3.connect(configured_settings.database_path)) as db:
+        assert (
+            db.execute(
+                "SELECT symbol, trade_date, adjustment, open, high, low, close, volume, source "
+                "FROM daily_bars ORDER BY id"
+            ).fetchall()
+            == previous
+        )
+        assert db.execute("SELECT DISTINCT fetched_at FROM daily_bars").fetchall() == [
+            ("2026-01-02 08:00:00.000000",)
+        ]
+        assert db.execute(
+            "SELECT symbol, revision, request_fingerprint FROM market_versions"
+        ).fetchall() == [("123456", 1, None)]
+
+
+async def test_an_unresolved_gap_is_not_repeatedly_fetched_from_the_same_complete_batch(reusable):
+    services, provider = reusable
+    payload = await import_payload(services)
+    missing = sorted({row.trade_date for row in payload.bars})[-10]
+    payload = payload.model_copy(
+        update={"bars": [row for row in payload.bars if row.trade_date != missing]}
+    )
+    await services.market.replace_bars("515880", payload, now=MONDAY)
+    provider.daily.side_effect = None
+    provider.daily.return_value = payload
+    await services.workflow_data.sync(now=MONDAY)
+    row = await services.materials.for_symbol("515880", MONDAY)
+    assert row["needs_fetch"] is False
+    assert row["analysis_ready"] is False
+    await services.workflow_data.sync(now=MONDAY + timedelta(minutes=1))
+    provider.daily.assert_awaited_once()
+    report = await services.workflow.analyze_session(
+        AnalysisInput(slot="premarket", request_id="synthetic-unresolved-gap"), now=MONDAY
+    )
+    assert report["report"]["status"] == "needs_data"
+    assert report["report"]["trends"][0]["action"] == "await_data"
+
+
+async def test_future_and_incomplete_bars_do_not_make_a_reusable_batch(reusable):
+    services, _ = reusable
+    payload = await import_payload(services)
+    extra = [
+        next(row for row in reversed(payload.bars) if row.adjustment == adjustment).model_copy(
+            update={"trade_date": MONDAY.date()}
+        )
+        for adjustment in ("raw", "qfq")
+    ]
+    await services.market.replace_bars(
+        "515880",
+        payload.model_copy(update={"bars": [*payload.bars, *extra]}),
+        now=MONDAY.replace(hour=16),
+    )
+    row = await services.materials.for_symbol("515880", MONDAY)
+    assert row["needs_fetch"] is True
+    assert row["analysis_ready"] is False
+    report = await services.workflow.analyze_session(
+        AnalysisInput(slot="premarket", request_id="synthetic-future-material"), now=MONDAY
+    )
+    assert report["report"]["status"] == "needs_data"
+
+
+def test_context_inspection_does_not_fetch_or_create_reports(ready, settings):
+    provider = AsyncMock(spec=MarketDataProvider)
+    provider.daily.side_effect = AssertionError("inspection must not fetch")
+    ready.app.dependency_overrides[get_market_provider] = lambda: provider
+    try:
+        first = ready.get("/api/v1/workflow/context").json()
+        second = ready.get("/api/v1/workflow/context").json()
+        assert first["context_version"] == second["context_version"]
+        assert second["context_cache"]["reused"] is True
+        assert ready.post("/api/v1/workflow/context/prepare").status_code == 200
+        provider.daily.assert_not_awaited()
+        with closing(sqlite3.connect(settings.database_path)) as db:
+            assert db.execute("SELECT COUNT(*) FROM research_reports").fetchone() == (0,)
+            assert db.execute("SELECT COUNT(*) FROM daily_bars").fetchone() == (0,)
+        portable = ready.get(
+            f"/api/v1/workflow/context/versions/{first['context_version']}/export"
+        ).json()
+        assert portable["context"]["context_hash"] == first["context_hash"]
+        assert "daily_evidence" in portable["market_evidence"]
+    finally:
+        ready.app.dependency_overrides.clear()
+
+
+def test_web_fills_one_symbol_with_a_bounded_attempt(ready):
+    provider = AsyncMock(spec=MarketDataProvider)
+    provider.daily.side_effect = CollectionError("synthetic temporary failure", retryable=True)
+    ready.app.dependency_overrides[get_market_provider] = lambda: provider
+    try:
+        result = ready.post("/api/v1/workflow/materials/prepare", json={"symbol": "515880"})
+        assert result.status_code == 200
+        assert len(result.json()["collection"]["diagnostics"][0]["attempts"]) == 1
+        provider.daily.assert_awaited_once()
+        assert result.json()["inventory"]["status"] == "needs_data"
+    finally:
+        ready.app.dependency_overrides.clear()
+
+
+async def test_scope_changes_do_not_restore_an_old_context_delta(reusable):
+    services, provider = reusable
+    first = await services.workflow.prepare_context(now=MONDAY)
+    await services.targets.add(ResearchTargetInput(symbol="123456", name="合成短暂观察"))
+    await services.workflow.prepare_context(now=MONDAY)
+    await services.targets.remove("123456")
+    latest = await services.workflow.prepare_context(now=MONDAY)
+    assert latest["context_version"] != first["context_version"]
+    assert latest["context_changes"]["removed_targets"] == ["123456"]
+    provider.daily.assert_not_awaited()
+
+
+def test_notes_can_reference_a_context_without_creating_a_report(ready):
+    context = ready.get("/api/v1/workflow/context").json()
+    note = {
+        "request_id": "synthetic-context-note",
+        "body": "合成待核实问题",
+        "context_version": context["context_version"],
+    }
+    assert ready.post("/api/v1/workflow/notes", json=note).status_code == 201
+    after = ready.get("/api/v1/workflow/context").json()
+    assert after["recent_notes"][0]["context_version"] == context["context_version"]
+    assert ready.get("/api/v1/workflow/reports").json() == []
+    assert (
+        ready.post(
+            "/api/v1/workflow/notes", json={**note, "context_version": after["context_version"]}
+        ).status_code
+        == 409
+    )
+    assert (
+        ready.post(
+            "/api/v1/workflow/notes",
+            json={**note, "request_id": "synthetic-unknown-context", "context_version": "a" * 64},
+        ).status_code
+        == 409
+    )
+
+
+def test_web_timeout_cancels_the_attempt_and_releases_the_dataset_lock(ready, settings):
+    cancelled = asyncio.Event()
+
+    async def pending(_symbol, _now):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    provider = AsyncMock(spec=MarketDataProvider)
+    provider.daily.side_effect = pending
+    changed = settings.model_copy(update={"material_prepare_timeout_seconds": 0.45})
+    ready.app.dependency_overrides[http_settings] = lambda: changed
+    ready.app.dependency_overrides[get_market_provider] = lambda: provider
+    try:
+        failed = ready.post("/api/v1/workflow/materials/prepare", json={"symbol": "515880"})
+        assert failed.status_code == 503
+        assert failed.json()["code"] == "COLLECTION_TIMEOUT"
+        assert cancelled.is_set()
+        provider.daily.side_effect = CollectionError("synthetic immediate failure", retryable=False)
+        retried = ready.post("/api/v1/workflow/materials/prepare", json={"symbol": "515880"})
+        assert retried.status_code == 200
+        assert provider.daily.await_count == 2
+    finally:
+        ready.app.dependency_overrides.clear()
+
+
+async def test_changing_the_requested_history_range_invalidates_reuse(reusable, study, settings):
+    services, provider = reusable
+    provider.daily.side_effect = None
+    provider.daily.return_value = await import_payload(services)
+    await services.workflow_data.sync(now=MONDAY, force=True)
+    new_data = settings.research.data.model_copy(
+        update={
+            "daily": settings.research.data.daily.model_copy(
+                update={
+                    "history_lookback_days": settings.research.data.daily.history_lookback_days + 1
+                }
+            )
+        }
+    )
+    changed = settings.model_copy(
+        update={"research": settings.research.model_copy(update={"data": new_data})}
+    )
+    other = create_services(study, changed, market_provider=provider)
+    row = await other.materials.for_symbol("515880", MONDAY)
+    assert row["needs_fetch"] is True
+    assert row["analysis_ready"] is False
+
+
+async def test_switching_daily_source_refetches_one_complete_batch_then_reuses(
+    reusable, study, settings
+):
+    services, provider = reusable
+    provider.daily.side_effect = None
+    provider.daily.return_value = await import_payload(services)
+    await services.workflow_data.sync(now=MONDAY, force=True)
+    config = read_config(settings._source_file)
+    config["research"]["data"]["daily"]["source"] = "eastmoney"
+    save_config(settings._source_file, config)
+    changed = load_settings(settings._source_file)
+    other = create_services(study, changed, market_provider=provider)
+    result = await other.workflow_data.sync(now=MONDAY)
+    assert not result["errors"]
+    assert result["diagnostics"][0]["reused"] is False
+    assert provider.daily.await_count == 2
+    repeated = await other.workflow_data.sync(now=MONDAY)
+    assert repeated["diagnostics"][0]["reused"] is True
+    assert provider.daily.await_count == 2
+    provider.snapshot.assert_not_awaited()

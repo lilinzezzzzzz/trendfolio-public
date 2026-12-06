@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ETF 趋势研究报告</title>
+    <link rel="stylesheet" href="../../volume-price/templates/report.css" />
+    <style>
+      /* 行序与 report.js 中的基准、改善、恶化一致。 */
+      #scenario-rows > tr:nth-child(1) {
+        --tone-text: #174d9c;
+        --tone-background: #eaf3ff;
+      }
+      #scenario-rows > tr:nth-child(2) {
+        --tone-text: #9e2038;
+        --tone-background: #fcecef;
+      }
+      #scenario-rows > tr:nth-child(3) {
+        --tone-text: #136145;
+        --tone-background: #e7f6ee;
+      }
+      #scenario-rows > tr:nth-child(-n + 3) > th {
+        border-inline-start: 4px solid currentColor;
+        background-color: var(--tone-background);
+        color: var(--tone-text);
+      }
+      #daily-chart .level-line b {
+        border-top: 2px dashed var(--tone-text);
+      }
+      #daily-chart .level-band b {
+        height: 0.65rem;
+        border: 1px dashed var(--tone-text);
+        background: var(--tone-background);
+      }
+      @media print {
+        #scenario-rows > tr:nth-child(-n + 3) > th {
+          background-color: var(--semi-color-bg-0);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="cover">
+      <div class="wrap">
+        <p class="meta" id="report-meta"></p>
+        <h1 id="report-title">ETF 趋势研究报告</h1>
+        <p class="report-summary" id="report-summary" data-tone="key">请填入本次研究资料。</p>
+      </div>
+    </header>
+
+    <main id="report" hidden>
+      <section class="panel wrap" id="forecast-scope" aria-labelledby="horizon-heading" hidden>
+        <h2 id="horizon-heading">预测期限与验证标准</h2>
+        <ul id="forecast-horizon"></ul>
+      </section>
+
+      <section class="panel wrap" id="daily-chart" aria-labelledby="daily-chart-heading" hidden>
+        <h2 id="daily-chart-heading">日线走势与关键价位</h2>
+        <figure class="chart" aria-labelledby="daily-chart-caption">
+          <div class="legend" id="daily-chart-legend">
+            <span><b aria-hidden="true"></b>前复权收盘价</span>
+          </div>
+          <canvas
+            id="daily-chart-canvas"
+            role="img"
+            aria-label="前复权日收盘价走势，单位为元"
+            aria-describedby="daily-chart-caption daily-chart-legend"
+          >
+            日收盘价和关键价位可在图例与下方数据表查看。
+          </canvas>
+          <figcaption id="daily-chart-caption"></figcaption>
+        </figure>
+        <details>
+          <summary>查看逐日收盘价</summary>
+          <div class="table-wrap" role="region" tabindex="0" aria-label="日线收盘价数据">
+            <table class="points">
+              <thead>
+                <tr>
+                  <th scope="col">交易日</th>
+                  <th scope="col">前复权收盘价（元）</th>
+                </tr>
+              </thead>
+              <tbody id="daily-chart-rows"></tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+
+      <section class="panel wrap" id="forecast-drivers" aria-labelledby="drivers-heading" hidden>
+        <h2 id="drivers-heading">趋势结构与主导证据</h2>
+        <ul id="driver-list"></ul>
+      </section>
+
+      <section class="panel wrap" id="scenarios" aria-labelledby="scenarios-heading" hidden>
+        <h2 id="scenarios-heading">情景与失效条件</h2>
+        <p class="scroll-hint">可横向滚动查看全部情景字段。</p>
+        <div class="table-wrap" role="region" tabindex="0" aria-labelledby="scenarios-heading">
+          <table class="dimensions">
+            <thead>
+              <tr>
+                <th scope="col">情景</th>
+                <th scope="col">预计表现</th>
+                <th scope="col">支持或触发条件</th>
+                <th scope="col">失效条件</th>
+                <th scope="col">复核时点与资料</th>
+              </tr>
+            </thead>
+            <tbody id="scenario-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel wrap" id="review-scope" aria-labelledby="original-heading" hidden>
+        <h2 id="original-heading">原预测与本次复核范围</h2>
+        <ul id="original-facts"></ul>
+        <p id="observed-window"></p>
+      </section>
+
+      <section class="panel wrap" id="review-checks" aria-labelledby="checks-heading" hidden>
+        <h2 id="checks-heading">原判断与实际结果</h2>
+        <p class="scroll-hint">可横向滚动查看全部核对项。</p>
+        <div class="table-wrap" role="region" tabindex="0" aria-labelledby="checks-heading">
+          <table class="dimensions">
+            <thead>
+              <tr>
+                <th scope="col">核对项</th>
+                <th scope="col">原判断及标准</th>
+                <th scope="col">事实与证据</th>
+                <th scope="col">判定及原因</th>
+              </tr>
+            </thead>
+            <tbody id="check-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel wrap" id="model" aria-labelledby="model-heading" hidden>
+        <h2 id="model-heading">独立模型参照</h2>
+        <ul id="model-facts"></ul>
+      </section>
+
+      <section class="panel wrap" aria-labelledby="evidence-heading">
+        <h2 id="evidence-heading">本次研究依据</h2>
+        <ul id="evidence-facts"></ul>
+      </section>
+
+      <section
+        class="panel wrap evidence-gaps"
+        id="gaps"
+        aria-labelledby="gaps-heading"
+        data-tone="caution"
+        hidden
+      >
+        <h2 id="gaps-heading">证据缺口与复核限制</h2>
+        <ul id="gap-list"></ul>
+      </section>
+    </main>
+
+    <footer class="wrap" id="sources" aria-label="公开资料来源" hidden>
+      <ul id="source-list"></ul>
+    </footer>
+
+    <script type="application/json" id="report-data">
+      {}
+    </script>
+    <script src="./report.js"></script>
+  </body>
+</html>

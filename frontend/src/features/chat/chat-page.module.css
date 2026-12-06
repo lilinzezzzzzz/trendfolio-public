@@ -1,0 +1,139 @@
+.projectConversation {
+  inline-size: 100%;
+  max-inline-size: 60rem;
+  margin-inline: auto;
+}
+
+.openAppLink {
+  inline-size: 32px;
+  justify-content: center;
+  padding-inline: 0;
+  color: var(--semi-color-text-1);
+}
+
+.openAppLink:active {
+  background: var(--semi-color-fill-1);
+}
+
+.chat {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.temporaryChat {
+  max-inline-size: 52rem;
+}
+
+.transcript {
+  max-height: 55dvh;
+  overflow-y: auto;
+  display: grid;
+  gap: 14px;
+}
+
+.transcript:not(:has(.message)) {
+  display: none;
+}
+
+.turn {
+  display: grid;
+  gap: 12px;
+}
+
+.message {
+  padding: 12px 16px;
+  border: 1px solid var(--semi-color-border);
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-bg-1);
+  min-width: 0;
+}
+
+.user {
+  background: var(--semi-color-primary-light-default);
+  margin-inline-start: min(12%, 5rem);
+}
+
+.text {
+  margin-block-start: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.markdown {
+  margin-block-start: 6px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.markdown > * {
+  margin-block: 0 10px;
+}
+
+.markdown > :last-child {
+  margin-block-end: 0;
+}
+
+.markdown :is(ol, ul) {
+  padding-inline-start: 1.5em;
+}
+
+.markdown h2 {
+  font-size: 1.15rem;
+}
+
+.markdown p {
+  white-space: pre-line;
+}
+
+.markdown a {
+  text-decoration: underline;
+}
+
+.markdown :not(pre) > code {
+  padding-inline: 4px;
+  border-radius: var(--semi-border-radius-small);
+  background: var(--semi-color-fill-0);
+}
+
+.markdown pre {
+  overflow: auto;
+  padding: 12px;
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-fill-0);
+  overflow-wrap: normal;
+}
+
+.markdown blockquote {
+  margin-inline: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--semi-color-border);
+  color: var(--semi-color-text-2);
+}
+
+.markdownTable {
+  overflow: auto;
+}
+
+.markdownTable table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+}
+
+.markdownTable :is(td, th) {
+  padding: 6px 8px;
+  border: 1px solid var(--semi-color-border);
+}
+
+.markdownTable th {
+  background: var(--semi-color-fill-0);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}

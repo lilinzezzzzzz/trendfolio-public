@@ -1,0 +1,136 @@
+import { expect, test } from '@playwright/test';
+
+test('从内置策略复制 Markdown，保存修订、导出历史并归档恢复', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/strategy');
+  const create = page.getByRole('link', { name: '新建策略' });
+  await create.hover();
+  await expect(page.getByRole('tooltip').filter({ hasText: '新建策略' })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: '名称', exact: true })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: '描述', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '刷新策略列表' })).toHaveCount(0);
+  await expect(page.getByRole('columnheader', { name: '适用标的' })).toHaveCount(0);
+  await page.getByRole('link', { name: '日线趋势分类' }).click();
+  await expect(page.getByRole('heading', { name: '日线趋势分类', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('textbox', { name: 'Markdown 正文' })).toBeVisible();
+  const name = page.getByRole('textbox', { name: '名称', exact: true });
+  const description = page.getByRole('textbox', { name: '描述', exact: true });
+  await expect(name).toHaveJSProperty('readOnly', true);
+  await expect(description).toHaveJSProperty('readOnly', true);
+  await expect(name).toHaveJSProperty('tagName', 'TEXTAREA');
+  await expect(description).toHaveJSProperty('tagName', 'TEXTAREA');
+  const readonlyColor = await description.evaluate((element) => getComputedStyle(element).color);
+  await expect(name).toHaveCSS('color', readonlyColor);
+  const nameBounds = await name.boundingBox();
+  const descriptionBounds = await description.boundingBox();
+  expect(
+    nameBounds && descriptionBounds && descriptionBounds.y >= nameBounds.y + nameBounds.height,
+  ).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('link', { name: '复制为新策略' }).click();
+  await expect(page.getByRole('form', { name: '新建策略' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '新建策略' })).toBeVisible();
+  await expect(page.getByLabel('适用标的')).toHaveCount(0);
+  await expect(name).toHaveJSProperty('tagName', 'INPUT');
+  await name.fill('合成 ETF 研究');
+  const multilineDescription = '合成研究说明\n先核对成交量。';
+  await description.fill(multilineDescription);
+  await page.getByRole('textbox', { name: 'Markdown 正文' }).fill('# 合成规则\n\n先核对成交量。');
+  const edit = page.getByRole('tab', { name: '编辑正文' });
+  await edit.focus();
+  await edit.press('ArrowRight');
+  const preview = page.getByRole('tab', { name: '预览' });
+  await expect(preview).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(preview).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: '合成规则' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Markdown 正文' })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect(page.getByRole('heading', { name: '合成 ETF 研究', exact: true })).toBeVisible();
+  await expect(description).toHaveValue(multilineDescription);
+  await page.getByRole('textbox', { name: 'Markdown 正文' }).fill('# 第二版');
+  await page.getByRole('button', { name: '保存策略' }).click();
+  const version = page.getByRole('combobox', { name: '查看版本' });
+  await expect(version).toContainText('当前 v2');
+  await version.click();
+  await page.getByRole('option', { name: 'v1', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '合成规则' })).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', { name: '导出 Markdown' }).click();
+  expect((await download).suggestedFilename()).toMatch(/1.md$/);
+  await version.click();
+  await page.getByRole('option', { name: '当前 v2', exact: true }).click();
+  await page.getByRole('button', { name: '归档策略' }).click();
+  await page.getByRole('button', { name: '恢复策略' }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown 正文' })).toHaveValue('# 第二版');
+});
+
+test('内置预测文档可编辑和恢复默认，历史修订保留', async ({ page }) => {
+  await page.goto('/strategy');
+  await page.getByRole('link', { name: '60 日对数趋势外推', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '60 日对数趋势外推', exact: true })).toBeVisible();
+  await expect(page.getByText('内置默认', { exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '名称', exact: true })).toHaveJSProperty(
+    'readOnly',
+    true,
+  );
+  await expect(page.getByRole('textbox', { name: '描述', exact: true })).toHaveJSProperty(
+    'readOnly',
+    true,
+  );
+  const markdown = page.getByRole('textbox', { name: 'Markdown 正文' });
+  await expect(markdown).toHaveValue(/log-trend-0\.1\.0/);
+  await markdown.fill('# 合成预测说明');
+  await page.getByRole('button', { name: '保存策略' }).click();
+  const version = page.getByRole('combobox', { name: '查看版本' });
+  await expect(version).toContainText('当前 v2');
+  await expect(page.getByRole('button', { name: '归档策略' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: '恢复默认', exact: true }).click();
+  const restore = page.getByRole('dialog', { name: '恢复默认策略' });
+  await expect(restore.getByRole('button', { name: '取消', exact: true })).toBeFocused();
+  await restore.getByRole('button', { name: '确认恢复默认' }).click();
+  await expect(markdown).toHaveValue(/log-trend-0\.1\.0/);
+  await expect(version).toContainText('当前 v3');
+  await version.click();
+  await page.getByRole('option', { name: 'v2', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '合成预测说明' })).toBeVisible();
+});
+
+test('策略列表读取失败后可以重试', async ({ page }) => {
+  await page.route(
+    '**/api/v1/strategies',
+    (route) => route.fulfill({ status: 400, json: { message: '读取策略失败' } }),
+    { times: 1 },
+  );
+  await page.goto('/strategy');
+  await expect(page.getByRole('alert')).toContainText('读取策略失败');
+  await page.getByRole('button', { name: '重试读取策略' }).click();
+  await expect(page.getByRole('link', { name: '日线趋势分类' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重试读取策略' })).toHaveCount(0);
+});
+
+test('旧编辑版本保存冲突保留用户草稿', async ({ page, request }) => {
+  const doc = { name: '合成并发策略', description: '并发回归', symbols: [], markdown: '初版' };
+  const result = await request.post('/api/v1/strategies', {
+    data: { ...doc, request_id: crypto.randomUUID() },
+  });
+  const saved = await result.json();
+  await page.goto('/strategy/' + saved.id);
+  await page.getByRole('textbox', { name: 'Markdown 正文' }).fill('本地草稿');
+  expect(
+    (
+      await request.put('/api/v1/strategies/' + saved.id, {
+        data: { ...doc, markdown: '另一编辑器的修订', expected_generation: 1 },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect(page.getByRole('alert')).toContainText('策略已变化');
+  await expect(page.getByRole('textbox', { name: 'Markdown 正文' })).toHaveValue('本地草稿');
+  await page.getByRole('button', { name: '舍弃草稿并重新载入' }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown 正文' })).toHaveValue(
+    '另一编辑器的修订',
+  );
+});

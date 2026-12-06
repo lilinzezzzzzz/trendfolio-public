@@ -1,0 +1,105 @@
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
+from pydantic import ValidationError
+
+from app.domain.forecast import METHOD_NAME, METHOD_VERSION
+from app.errors import AppError
+from app.services.market import MarketServiceDep
+from app.services.trend import TrendServiceDep
+
+from ..imports import parse_market_csv
+from ..schemas import CalendarInput, MarketImport
+from ..schemas.forecast import TrendForecast
+from ..schemas.research import ResearchSnapshot
+from ..schemas.responses import BarHistory, CalendarStatus, MarketResult, SyncRunOutput
+
+router = APIRouter(tags=["market"])
+Symbol = Annotated[str, Path(pattern=r"^\d{6}$")]
+
+
+@router.get("/market/{symbol}/bars", response_model=BarHistory)
+async def get_bars(
+    symbol: Symbol, market_service: MarketServiceDep, adjustment: Literal["raw", "qfq"] = "qfq"
+):
+    await market_service.known_symbol(symbol)
+    return {
+        "symbol": symbol,
+        "adjustment": adjustment,
+        "bars": await market_service.bars_for(symbol, adjustment),
+    }
+
+
+@router.get("/market/{symbol}/research", response_model=ResearchSnapshot)
+async def market_research(
+    symbol: Symbol, market_service: MarketServiceDep, trend_service: TrendServiceDep
+):
+    await market_service.known_symbol(symbol)
+    snapshot = await trend_service.research_snapshot(symbol)
+    return {
+        **snapshot,
+        "forecast_method": {"name": METHOD_NAME, "version": METHOD_VERSION},
+    }
+
+
+@router.post("/market/{symbol}/import", response_model=MarketResult)
+async def import_market(symbol: Symbol, payload: MarketImport, market_service: MarketServiceDep):
+    return await market_service.replace_bars(symbol, payload)
+
+
+@router.get("/market/{symbol}/forecast", response_model=TrendForecast)
+async def market_forecast(
+    symbol: Symbol,
+    market_service: MarketServiceDep,
+    trend_service: TrendServiceDep,
+    response: Response,
+    request: Request,
+    expected_revision: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+):
+    response.headers["Cache-Control"] = "no-store"
+    await market_service.known_symbol(symbol)
+    result = await trend_service.forecast(symbol, expected_revision)
+    current_strategy = request.app.state.settings.research.strategy.parameters()
+    if result.strategy_profile_hash != current_strategy.fingerprint:
+        raise AppError("FORECAST_STALE", "预测期间策略参数发生变化，请刷新后重新预测", 409)
+    return result
+
+
+@router.post("/market/{symbol}/import-csv", response_model=MarketResult)
+async def import_csv(
+    symbol: Symbol,
+    request: Request,
+    market_service: MarketServiceDep,
+    source: str = Query(min_length=3, max_length=160),
+):
+    body = await request.body()
+    if len(body) > 4_000_000:
+        raise HTTPException(413, "CSV不能超过4MB")
+    try:
+        payload = parse_market_csv(body.decode("utf-8-sig"), source)
+    except (UnicodeDecodeError, ValidationError) as exc:
+        raise HTTPException(422, "CSV校验失败，请检查字段、数值与日期格式") from exc
+    return await market_service.replace_bars(symbol, payload)
+
+
+@router.post("/market/{symbol}/sync", response_model=MarketResult)
+async def sync(symbol: Symbol, market_service: MarketServiceDep):
+    return await market_service.sync_symbol(symbol)
+
+
+@router.get("/sync-runs", response_model=list[SyncRunOutput])
+async def sync_runs(
+    market_service: MarketServiceDep,
+    symbol: Annotated[str | None, Query(pattern=r"^\d{6}$")] = None,
+):
+    return await market_service.sync_runs(symbol=symbol)
+
+
+@router.get("/calendar", response_model=CalendarStatus)
+async def get_calendar(market_service: MarketServiceDep):
+    return await market_service.calendar_status()
+
+
+@router.put("/calendar", response_model=CalendarInput)
+async def put_calendar(payload: CalendarInput, market_service: MarketServiceDep):
+    return await market_service.save_calendar(payload)

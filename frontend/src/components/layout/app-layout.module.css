@@ -1,0 +1,6 @@
+.footer {
+  padding: 12px clamp(16px, 3vw, 40px);
+  border-block-start: 1px solid var(--semi-color-border);
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+}

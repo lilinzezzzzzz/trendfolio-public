@@ -1,0 +1,104 @@
+# Python 字节码与打包产物
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+build/
+dist/
+.eggs/
+*.egg-info/
+*.egg
+
+# 虚拟环境与本机环境变量
+.venv/
+venv/
+env/
+ENV/
+__pypackages__/
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+!.env.*.example
+/.aws/
+/.codex/
+/.agents/
+/.netrc
+/.npmrc
+
+# 测试、覆盖率和分析缓存
+.pytest_cache/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+.pyre/
+.pytype/
+.ipynb_checkpoints/
+
+# PyCharm 本机工作区、任务与历史记录
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/usage.statistics.xml
+.idea/dictionaries/
+.idea/shelf/
+.idea/httpRequests/
+http-client.private.env.json
+.idea/dataSources/
+.idea/dataSources.local.xml
+# 项目约定所有 PyCharm 设置都只在本机使用时，可启用下面的规则。
+# .idea/
+
+# VS Code 本机工作区配置
+.vscode/
+
+# 系统元数据
+.DS_Store
+Thumbs.db
+
+# 项目专用规则
+**/node_modules/
+*.tsbuildinfo
+*.sqlite3
+*.sqlite3-*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+/.data/
+private/
+exports/
+*.log
+
+# 本地文档归档目录仅跟踪占位文件。
+/docs/archive/*
+!/docs/archive/.gitkeep
+
+# PDF 导出目录仅跟踪占位文件。
+/output/pdf/*
+!/output/pdf/.gitkeep
+
+# HTML 导出目录仅跟踪公开的项目介绍。
+/output/html/*
+!/output/html/Trendfolio 项目介绍.html
+
+# 原始交付压缩包包含私人持仓信息。
+trendfolio-v*.zip
+
+# 脚手架服务、pnpm 和验证流程产生的运行文件。
+/.run/
+logs/
+*.pid
+*.pid.lock
+**/.pnpm-store/
+frontend/test-results/
+frontend/playwright-report/
+configs/*.local.toml
+configs/*.local.json
+frontend/configs/*.local.toml

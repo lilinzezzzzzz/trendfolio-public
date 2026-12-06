@@ -1,0 +1,10 @@
+# Vite 开发服务器配置。修改后重启 Vite。
+# 修改开发页面地址时，同步检查后端 allowed_origins。
+host = "127.0.0.1"
+port = 5173
+# 修改后端监听地址时，同步更新 /api 代理目标。
+proxy_target = "http://127.0.0.1:8000"
+# 端口占用时直接失败，以免实际来源与允许来源不一致。
+strict_port = true
+# 是否将转发的 Host 请求头重写为后端目标。
+change_origin = true
