@@ -69,6 +69,8 @@ test('标的中心列表添加和移出标的，详情可直达且不改变账�
   const dialog = page.getByRole('dialog', { name: '添加 ETF', exact: true });
   await expect(dialog.getByLabel('ETF代码', { exact: true })).toBeFocused();
   await expect(hint).toBeHidden();
+  const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+  await expect(cancel).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
   await dialog.getByRole('button', { name: '确认添加', exact: true }).click();
   await expect(dialog.getByLabel('ETF代码', { exact: true })).toBeFocused();
   expect(
@@ -114,14 +116,16 @@ test('标的中心列表添加和移出标的，详情可直达且不改变账�
   await expect(refresh).toHaveClass(/semi-button-light/);
   const refreshBackground = await refresh.evaluate((el) => getComputedStyle(el).backgroundColor);
   await expect(remove).toHaveCSS('background-color', refreshBackground);
-  const removeColor = await remove.evaluate((el) => getComputedStyle(el).color);
-  await expect(remove).toHaveCSS('border-top-color', removeColor);
   for (const control of [refresh, remove]) {
+    await expect(control).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+    await expect(control).toHaveCSS('background-clip', 'border-box');
     await expect(control).toHaveCSS('border-top-width', '1px');
     await expect(control).toHaveCSS('width', '32px');
     await expect(control).toHaveCSS('height', '32px');
   }
   await remove.hover();
+  await expect(remove).not.toHaveCSS('background-color', refreshBackground);
+  await expect(remove).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
   await expect(page.getByRole('tooltip').filter({ hasText: '移出 123456' })).toBeVisible();
   await remove.click();
   const confirmation = page.getByRole('dialog', { name: '移出观察列表', exact: true });

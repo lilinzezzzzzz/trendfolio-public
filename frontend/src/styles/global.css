@@ -60,6 +60,11 @@ a:hover {
   outline-offset: 2px;
 }
 
+.semi-button.semi-button-outline {
+  /* 保留描边占位，按钮自身的背景绘制到边框外沿。 */
+  border-color: transparent;
+}
+
 .sr-only {
   position: absolute;
   inline-size: 1px;

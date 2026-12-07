@@ -2,7 +2,6 @@ import { Button } from '@douyinfe/semi-ui';
 import type {
   AriaAttributes,
   ComponentProps,
-  CSSProperties,
   MouseEventHandler,
   ReactElement,
   ReactNode,
@@ -42,10 +41,6 @@ export function IconActionButton(props: IconActionButtonProps) {
     style,
   } = props;
   const controlClass = className ? `${styles.control} ${className}` : styles.control;
-  const controlStyle: CSSProperties & { '--icon-action-border': string } = {
-    '--icon-action-border': `var(--semi-color-${type})`,
-    ...style,
-  };
   let control: ReactElement<AriaAttributes>;
 
   if (props.to !== undefined || props.href !== undefined) {
@@ -62,7 +57,7 @@ export function IconActionButton(props: IconActionButtonProps) {
       ]
         .filter(Boolean)
         .join(' '),
-      style: controlStyle,
+      style,
       children: <span className="semi-button-content">{icon}</span>,
     };
     control =
@@ -75,7 +70,7 @@ export function IconActionButton(props: IconActionButtonProps) {
     control = (
       <Button
         className={controlClass}
-        style={controlStyle}
+        style={style}
         theme={theme}
         type={type}
         size={size}
