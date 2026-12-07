@@ -6,6 +6,7 @@ import { Feedback } from '@/components/feedback-message';
 import { codexNavigationItem } from '@/components/layout/navigation';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { ChatComposer } from '@/features/chat/chat-composer';
+import { statusToast } from '@/lib/status-toast';
 import type { components } from '@/types/api.generated';
 import styles from './chat-page.module.css';
 
@@ -18,7 +19,6 @@ export default function ChatPage() {
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
   const [ended, setEnded] = useState(false);
-  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
   const composer = useRef<HTMLFormElement>(null);
@@ -36,7 +36,6 @@ export default function ChatPage() {
     request.current = controller;
     setPending(true);
     setError('');
-    setNotice('');
     try {
       const result = await api<ChatReply>('/chat/messages', {
         method: 'POST',
@@ -72,7 +71,7 @@ export default function ChatPage() {
     setTurns([]);
     setEnded(false);
     setError('');
-    setNotice('已新建对话。');
+    statusToast.info('已新建对话。');
     composer.current?.querySelector('textarea')?.focus();
   }
 
@@ -103,7 +102,6 @@ export default function ChatPage() {
           <div ref={latest} />
         </div>
         {pending && <Feedback title="Codex 正在回复" />}
-        {notice && <Feedback title={notice} />}
         {error && <Feedback tone="error" title={error} />}
         {ended && !pending && (
           <p className="secondary-text">新建对话后可以继续发送，输入框中的文字会保留。</p>
@@ -118,7 +116,7 @@ export default function ChatPage() {
           onStop={() => {
             request.current?.abort();
             setEnded(true);
-            setNotice('已请求停止回复。');
+            statusToast.info('已请求停止回复。');
           }}
         />
       </section>

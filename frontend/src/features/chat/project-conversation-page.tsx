@@ -28,6 +28,7 @@ import { EmptyState, Failure, Loading } from '@/components/query-state';
 import { RefreshButton } from '@/components/refresh-button';
 import { ChatComposer } from '@/features/chat/chat-composer';
 import { useProjectAgentTask } from '@/features/chat/use-project-agent-task';
+import { statusToast } from '@/lib/status-toast';
 import styles from './chat-page.module.css';
 
 function ConversationMarkdown() {
@@ -79,7 +80,6 @@ function ProjectConversation({
   const [draft, setDraft] = useState('');
   const [legacyPending, setLegacyPending] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const [streamMessages, setStreamMessages] = useState<AgentMessage[]>([]);
   const request = useRef<AbortController | null>(null);
   const mounted = useRef(false);
@@ -129,7 +129,6 @@ function ProjectConversation({
     request.current = controller;
     setLegacyPending(true);
     setError('');
-    setNotice('');
     setStreamMessages([]);
     try {
       const conversationId = await streamAgentMessage(
@@ -185,7 +184,7 @@ function ProjectConversation({
     onCancel: () => {
       if (!legacyPending) return task.stop();
       request.current?.abort();
-      setNotice('已请求停止回复。');
+      statusToast.info('已请求停止回复。');
       return Promise.resolve();
     },
   });
@@ -283,7 +282,6 @@ function ProjectConversation({
             <Feedback tone="warning" title="上一轮已中断，未生成完整回复" />
           )}
           {!pending && lastTurn === 'failed' && <Feedback tone="warning" title="上一轮生成失败" />}
-          {notice && <Feedback title={notice} />}
           {error && <Feedback tone="error" title={error} />}
           <ChatComposer
             draft={draft}

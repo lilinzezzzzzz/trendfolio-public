@@ -1,0 +1,45 @@
+.region {
+  position: fixed;
+  inset-block-start: 12px;
+  inset-inline: 0;
+  z-index: 1010;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding-inline: 16px;
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-inline-size: min(450px, 100%);
+  padding: 10px 12px;
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-bg-3);
+  color: var(--semi-color-text-0);
+  box-shadow: var(--semi-shadow-elevated);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--semi-color-info);
+}
+
+.icon[data-tone='success'] {
+  color: var(--semi-color-success);
+}
+
+.message {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.close {
+  flex-shrink: 0;
+}

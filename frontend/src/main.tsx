@@ -7,6 +7,7 @@ import { RouterProvider } from 'react-router-dom';
 import ReactDOM from 'react-dom/client';
 
 import { applicationInfo } from '@/config';
+import { StatusToastRegion } from '@/components/status-toast';
 import { queryClient } from '@/lib/query-client';
 import { router } from '@/router';
 
@@ -22,6 +23,7 @@ ReactDOM.createRoot(container).render(
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={router} />
       </QueryClientProvider>
+      <StatusToastRegion />
     </ConfigProvider>
   </React.StrictMode>,
 );
