@@ -17,6 +17,7 @@ import { MaterialState } from '@/features/data-center/components/material-state'
 import { RemoveTargetDialog } from '@/features/data-center/components/remove-target-dialog';
 import { useMaterialUpdate } from '@/features/data-center/use-material-update';
 import { marketTimestamp } from '@/lib/format';
+import { statusToast } from '@/lib/status-toast';
 
 export default function TargetListPage() {
   const [params] = useSearchParams();
@@ -32,7 +33,7 @@ function TargetList() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const search = params.get('q') ?? '';
-  const [notice, setNotice] = useState<{ message: string; warning: string | null }>();
+  const [warning, setWarning] = useState<string | null>(null);
   const [removing, setRemoving] = useState<ResearchTarget>();
   const searchInput = useRef<HTMLInputElement>(null);
   const removeTrigger = useRef<HTMLButtonElement>(null);
@@ -45,10 +46,8 @@ function TargetList() {
     onSuccess: async (result, symbol) => {
       await invalidateResearchData(cache);
       setRemoving(undefined);
-      setNotice({
-        message: `已从观察列表移出 ${symbol}，已有行情和研究记录保留`,
-        warning: result.context_warning,
-      });
+      setWarning(result.context_warning);
+      statusToast.success(`已从观察列表移出 ${symbol}，已有行情和研究记录保留`);
     },
   });
   const rows = (targets.data ?? []).filter((row) =>
@@ -83,16 +82,13 @@ function TargetList() {
             !targets.data || !!targets.error || update.mutation.isPending || remove.isPending
           }
           onAdded={({ target, context_warning }) => {
-            setNotice({
-              message: `已添加 ${target.name}（${target.symbol}）`,
-              warning: context_warning,
-            });
+            setWarning(context_warning);
+            statusToast.success(`已添加 ${target.name}（${target.symbol}）`);
           }}
         />
       }
     >
-      {notice && <Feedback tone="success" title={notice.message} />}
-      {notice?.warning && <Feedback tone="warning" title={notice.warning} />}
+      {warning && <Feedback tone="warning" title={warning} />}
       {inventory.error ? (
         <Failure
           error={inventory.error}

@@ -51,7 +51,7 @@ FastAPI (127.0.0.1:8000)
 
 前端使用 [Semi Design](https://github.com/DouyinFE/semi-design)，提供标的中心、策略中心、Codex 对话和本地设置。`src/main.tsx` 在应用入口加载 Semi Design 的 React 19 适配器，并通过 `ConfigProvider` 设置简体中文。桌面使用可折叠的 `Layout.Sider` 与 `Nav`，窄屏通过 `Modal` 显示侧边导航。路由切换聚焦主内容。TanStack Query 管理服务端状态，React Router 负责导航，原生表单约束与 React 草稿状态承接编辑，后端继续验证业务约束。Markdown 草稿可预览和导出，版本冲突保留本地编辑。前端不直接调用行情网站或外部模型。
 
-`components/data-table.tsx` 使用 Semi Design 的 `Table`、`Pagination` 和空状态，列表页把页码交给 URL。窄屏表格保留列标题，并在可聚焦的表格区域内横向滚动。`Section` 组织标题与操作，`Feedback` 用 `Banner` 显示警告和错误，用状态区域提示操作结果。添加与移出使用 `Modal`，支持键盘关闭，移出默认聚焦取消，提交中防止重复操作。本地设置提供本机 Codex 开关和项目连接检查。服务要求 API 访问令牌时，页面另显示会话令牌设置。会话令牌存于 sessionStorage，存储失败明确反馈。更新令牌取消并重置查询缓存，防止沿用旧连接数据。
+`components/data-table.tsx` 使用 Semi Design 的 `Table`、`Pagination` 和空状态，列表页把页码交给 URL。窄屏表格保留列标题，并在可聚焦的表格区域内横向滚动。`Section` 组织标题与操作，`Feedback` 用 `Banner` 显示警告和错误，用状态区域提示进行中或行内状态，瞬时完成回执使用 `role="status"` 的浮层提示。添加与移出使用 `Modal`，支持键盘关闭，移出默认聚焦取消，提交中防止重复操作。本地设置提供本机 Codex 开关和项目连接检查。服务要求 API 访问令牌时，页面另显示会话令牌设置。会话令牌存于 sessionStorage，存储失败明确反馈。更新令牌取消并重置查询缓存，防止沿用旧连接数据。
 
 `features/trends/components/market-evidence.tsx` 在标的详情的「趋势与预测」中展示 K 线、均线、成交量和关键高低点，ECharts 按页签挂载并随容器调整尺寸。`api/research.ts` 的查询定义读取统一已收盘快照，趋势状态与预测共享资料版本；预测仅由按钮触发，数据、策略或观察范围变化后结果清除。标的详情通过同页页签切换「趋势与预测」和「行情资料」，后者按标的读取采集记录。策略目录 `/strategy` 按策略 ID 链接 `/strategy/:strategyId`。预览读取当前草稿，保存用 `expected_generation` 校验编辑版本，冲突时保留草稿。详情共用 `Breadcrumbs`，上层链接保留分页信息，当前项为带 aria-current 的文本。首页搜索使用 `q` 查询参数，输入采用 replace 导航。列表通过 `page` 保存页码，详情导航通过历史状态携带列表筛选和页码。React Router 按列表地址恢复滚动位置。标的详情位于 `/targets/:symbol`，`?tab=materials` 可直达行情资料。旧 `/data`、`/research` 跳转列表，`/data/:symbol` 跳转行情资料，`/?symbol=六位代码` 跳转对应标的趋势。
 

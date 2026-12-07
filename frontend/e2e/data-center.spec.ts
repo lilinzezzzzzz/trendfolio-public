@@ -394,9 +394,70 @@ test('列表逐标的更新，详情更新复用有效行情并保留来源', as
   await update.hover();
   await expect(updateHint).toBeVisible();
   await update.click();
-  await expect(page.getByRole('status').filter({ hasText: '已复用本地有效行情' })).toBeVisible();
+  const receipt = '515880：已复用本地有效行情';
+  await expect(page.getByRole('status').filter({ hasText: receipt })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: receipt })).toHaveCount(0);
   expect((await refreshed).status()).toBe(200);
   await expect(trend.getByText(updatedLabel, { exact: true })).toBeVisible();
+});
+
+test('详情页发起更新后切换标的，旧请求完成不误报为当前标的回执', async ({ page, request }) => {
+  const inventory = await (await request.get('/api/v1/workflow/materials')).json();
+  expect(inventory.materials).toContainEqual(
+    expect.objectContaining({ symbol: '515880', analysis_ready: true }),
+  );
+  let releasePrepare: (() => void) | undefined;
+  const prepareHeld = new Promise<void>((resolve) => {
+    releasePrepare = resolve;
+  });
+  let prepareReceived = 0;
+  let resolveReceived!: () => void;
+  const received = new Promise<void>((resolve) => {
+    resolveReceived = resolve;
+  });
+  await page.route('**/api/v1/workflow/materials/prepare', async (route) => {
+    prepareReceived += 1;
+    resolveReceived();
+    await prepareHeld;
+    await route.fulfill({
+      json: {
+        inventory,
+        collection: {
+          errors: [],
+          diagnostics: [{ symbol: '515880', reused: true }],
+        },
+      },
+    });
+  });
+
+  try {
+    await page.goto('/targets/515880');
+    await expect(
+      page.getByRole('heading', { name: '515880 · 合成通信测试ETF', exact: true }),
+    ).toBeVisible();
+    const update = page.getByRole('button', { name: '更新行情', exact: true });
+    await update.click();
+    await received;
+    expect(prepareReceived).toBe(1);
+
+    await page.getByRole('combobox', { name: '研究标的', exact: true }).click();
+    await page.getByRole('option', { name: /^588170/ }).click();
+    await expect(page).toHaveURL(/\/targets\/588170$/);
+    await expect(
+      page.getByRole('heading', { name: '588170 · 合成半导体测试ETF', exact: true }),
+    ).toBeVisible();
+
+    const prepared = page.waitForResponse((response) =>
+      response.url().endsWith('/workflow/materials/prepare'),
+    );
+    releasePrepare?.();
+    expect((await prepared).status()).toBe(200);
+    await expect(update).toBeEnabled();
+    await expect(page.getByText('已复用本地有效行情')).toHaveCount(0);
+  } finally {
+    releasePrepare?.();
+    await page.unroute('**/api/v1/workflow/materials/prepare');
+  }
 });
 
 test('列表更新失败按行反馈，详情保留本地行情并支持手动重试', async ({ page, request }) => {
