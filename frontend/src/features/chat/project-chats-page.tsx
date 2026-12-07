@@ -7,6 +7,7 @@ import { ApiError } from '@/api/client';
 import { AddButton } from '@/components/add-button';
 import { CodexAppLink } from '@/components/codex-app-link';
 import { DataTable } from '@/components/data-table';
+import { codexNavigationItem } from '@/components/layout/navigation';
 import { ListPage } from '@/components/list-page';
 import { EmptyState, Failure } from '@/components/query-state';
 import { marketTimestamp } from '@/lib/format';
@@ -24,7 +25,7 @@ export default function ProjectChatsPage() {
   const errorCode = query.error instanceof ApiError ? query.error.code : undefined;
   if (errorCode === 'AGENT_NOT_CONFIGURED') {
     return (
-      <ListPage title="Codex 对话">
+      <ListPage title={codexNavigationItem.label}>
         <EmptyState>
           <Link to="/settings">在本地设置选择 Codex</Link>
         </EmptyState>
@@ -36,7 +37,7 @@ export default function ProjectChatsPage() {
   const canCreate = query.data !== undefined || errorCode === 'AGENT_UNAVAILABLE';
   return (
     <ListPage
-      title="Codex 对话"
+      title={codexNavigationItem.label}
       actionsLabel="会话列表操作"
       actions={canCreate ? newConversationAction : undefined}
     >

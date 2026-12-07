@@ -1,9 +1,11 @@
 import { IconComment, IconList, IconSetting, IconChecklistStroked } from '@douyinfe/semi-icons';
 
+export const codexNavigationItem = { to: '/chat', label: 'Codex 对话', icon: IconComment } as const;
+
 export const navigationItems = [
   { to: '/', label: '标的中心', icon: IconList },
   { to: '/strategy', label: '策略中心', icon: IconChecklistStroked },
-  { to: '/chat', label: 'Codex 对话', icon: IconComment },
+  codexNavigationItem,
   { to: '/settings', label: '本地设置', icon: IconSetting },
 ] as const;
 

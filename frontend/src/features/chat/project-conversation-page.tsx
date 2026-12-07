@@ -22,6 +22,7 @@ import {
 import { AddButton } from '@/components/add-button';
 import { CodexAppLink } from '@/components/codex-app-link';
 import { Feedback } from '@/components/feedback-message';
+import { codexNavigationItem } from '@/components/layout/navigation';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { EmptyState, Failure, Loading } from '@/components/query-state';
 import { RefreshButton } from '@/components/refresh-button';
@@ -190,10 +191,10 @@ function ProjectConversation({
   });
 
   return (
-    <div className={`page-stack ${styles.projectConversation}`}>
+    <div className={styles.projectConversation}>
       <header className="page-toolbar">
         <h1 className="sr-only">{title}</h1>
-        <Breadcrumbs parents={[{ label: '项目会话', to: '/chat' }]} current={title} />
+        <Breadcrumbs parents={[codexNavigationItem]} current={title} />
         {visibleId && (
           <div className="inline-controls" role="group" aria-label="会话操作">
             <RefreshButton
@@ -207,7 +208,11 @@ function ProjectConversation({
         )}
       </header>
       <AssistantRuntimeProvider runtime={runtime}>
-        <ThreadPrimitive.Root className={styles.chat} role="region" aria-label="项目对话内容">
+        <ThreadPrimitive.Root
+          className={styles.projectChat}
+          role="region"
+          aria-label="项目对话内容"
+        >
           {id && history.isPending && <Loading />}
           {(id || task.task?.status === 'succeeded') && history.isError && (
             <Failure error={history.error} onRetry={() => void history.refetch()} />

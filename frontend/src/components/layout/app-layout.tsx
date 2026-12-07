@@ -8,7 +8,6 @@ import { ConnectionStatus } from '@/components/layout/connection-status';
 import { Loading } from '@/components/query-state';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { applicationInfo } from '@/config';
-import styles from './app-layout.module.css';
 
 export default function AppLayout() {
   const location = useLocation();
@@ -78,9 +77,6 @@ export default function AppLayout() {
             </Suspense>
           </main>
         </Layout.Content>
-        <Layout.Footer className={styles.footer}>
-          趋势规则未经样本外回测，研究结果仅供参考。
-        </Layout.Footer>
       </Layout>
     </Layout>
   );

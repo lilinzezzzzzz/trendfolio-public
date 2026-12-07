@@ -1,7 +1,47 @@
+:global(.app-shell):has(.projectConversation) {
+  block-size: 100dvh;
+  min-block-size: 0;
+}
+
+:global(.app-column):has(.projectConversation),
+:global(.app-content):has(.projectConversation) {
+  min-block-size: 0;
+}
+
+:global(.app-content):has(.projectConversation) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: auto;
+}
+
+:global(.app-main):has(.projectConversation) {
+  display: flex;
+}
+
+.projectConversation,
+.projectChat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
 .projectConversation {
-  inline-size: 100%;
-  max-inline-size: 60rem;
-  margin-inline: auto;
+  gap: 16px;
+}
+
+.projectChat {
+  gap: 12px;
+}
+
+.projectConversation > header,
+.projectChat > :not(.transcript) {
+  flex: none;
+}
+
+.projectChat > form {
+  margin-block-start: auto;
 }
 
 .chat {
@@ -23,6 +63,12 @@
 
 .transcript:not(:has(.message)) {
   display: none;
+}
+
+.projectChat > .transcript {
+  flex: 1 0 8rem;
+  max-block-size: none;
+  align-content: start;
 }
 
 .turn {
