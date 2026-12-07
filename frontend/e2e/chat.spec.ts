@@ -114,6 +114,12 @@ test('本机 Codex 保存启用和停用状态，连接检查失败后可重试'
 });
 
 test('项目会话列表提供新建入口和桌面深链接，刷新页面会重新读取数据', async ({ page, request }) => {
+  const connectionReads: string[] = [];
+  page.on('request', (sent) => {
+    if (sent.method() === 'GET' && new URL(sent.url()).pathname === '/api/v1/agent/connection') {
+      connectionReads.push(sent.url());
+    }
+  });
   expect((await request.put('/api/v1/agent/connection', { data: { harness: null } })).ok()).toBe(
     true,
   );
@@ -127,15 +133,27 @@ test('项目会话列表提供新建入口和桌面深链接，刷新页面会�
   );
   const threadId = '00000000-0000-7000-8000-000000000001';
   let title = '合成项目会话';
-  await page.route('**/api/v1/agent/conversations', (route) =>
-    route.fulfill({
+  let listUnavailable = true;
+  await page.route('**/api/v1/agent/conversations', (route) => {
+    if (listUnavailable) {
+      return route.fulfill({
+        status: 503,
+        json: { code: 'AGENT_UNAVAILABLE', message: '合成会话读取失败' },
+      });
+    }
+    return route.fulfill({
       json: {
         conversations: [{ id: threadId, title, updated_at: '2026-11-23T08:00:00Z' }],
         next_cursor: null,
       },
-    }),
-  );
+    });
+  });
   await page.reload();
+  const failure = page.getByRole('alert').filter({ hasText: '合成会话读取失败' });
+  await expect(failure).toBeVisible();
+  await expect(page.getByRole('link', { name: '新建对话', exact: true })).toBeVisible();
+  listUnavailable = false;
+  await failure.getByRole('button', { name: '重试', exact: true }).click();
   await expect(page.getByRole('link', { name: '合成项目会话', exact: true })).toHaveAttribute(
     'href',
     `/chat/conversations/${threadId}`,
@@ -173,9 +191,19 @@ test('项目会话列表提供新建入口和桌面深链接，刷新页面会�
   title = '刷新后的合成项目会话';
   await page.reload();
   await expect(table.getByRole('link', { name: title, exact: true })).toBeVisible();
-  expect((await request.put('/api/v1/agent/connection', { data: { harness: null } })).ok()).toBe(
-    true,
-  );
+  expect(connectionReads).toEqual([]);
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const navigation = page.getByRole('navigation', { name: '主导航' });
+  await navigation.getByRole('link', { name: '本地设置', exact: true }).click();
+  const enable = page.getByRole('switch', { name: '启用本机 Codex' });
+  await expect(enable).toBeChecked();
+  await enable.press('Space');
+  await expect(page.getByRole('status').filter({ hasText: '已停用' })).toBeVisible();
+  await page.unroute('**/api/v1/agent/conversations');
+  await navigation.getByRole('link', { name: 'Codex 对话', exact: true }).click();
+  await expect(page.getByRole('link', { name: '在本地设置选择 Codex' })).toBeVisible();
+  await expect(table).toHaveCount(0);
 });
 
 test('项目会话可在网页读取、续聊和新建，刷新后仍可查看', async ({ page, request }) => {

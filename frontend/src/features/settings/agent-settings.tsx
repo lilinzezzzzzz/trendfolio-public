@@ -30,7 +30,7 @@ function CodexConnectionCard({ connection }: { connection: AgentConnection }) {
     mutationFn: saveAgentSelection,
     onSuccess: (saved) => {
       cache.setQueryData(agentConnection.queryKey, saved);
-      void cache.invalidateQueries({ queryKey: agentConversationsKey });
+      void cache.resetQueries({ queryKey: agentConversationsKey });
       check.reset();
       if (saved.harness === 'codex') check.mutate();
     },
