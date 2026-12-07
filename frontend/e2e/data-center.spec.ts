@@ -175,6 +175,41 @@ test('标的中心列表添加和移出标的，详情可直达且不改变账�
   expect(writes).toEqual([]);
 });
 
+test('同页移出标的成功后清除上次添加的上下文警告', async ({ page, request }) => {
+  const symbol = '650101';
+  const warning = '合成警告：添加后上下文未刷新';
+  await page.route('**/api/v1/research-targets', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    return route.fulfill({
+      response,
+      json: { ...(await response.json()), context_warning: warning },
+    });
+  });
+  try {
+    await page.goto('/');
+    await page.getByRole('button', { name: '添加 ETF', exact: true }).click();
+    const add = page.getByRole('dialog', { name: '添加 ETF', exact: true });
+    await add.getByLabel('ETF代码').fill(symbol);
+    await add.getByLabel('标的名称').fill('合成反馈测试 ETF');
+    await add.getByRole('button', { name: '确认添加' }).click();
+    const previousWarning = page.getByText(warning, { exact: true });
+    await expect(previousWarning).toBeVisible();
+
+    await page.getByRole('button', { name: `移出 ${symbol}`, exact: true }).click();
+    await page
+      .getByRole('dialog', { name: '移出观察列表' })
+      .getByRole('button', { name: '确认移出' })
+      .click();
+    await expect(
+      page.getByRole('status').filter({ hasText: `已从观察列表移出 ${symbol}` }),
+    ).toBeVisible();
+    await expect(previousWarning).toHaveCount(0);
+  } finally {
+    await request.delete(`/api/v1/research-targets/${symbol}`);
+  }
+});
+
 test('列表显示 50 只 ETF 时仍可添加并搜索新标的', async ({ page, request }) => {
   const additionalTargets = Array.from({ length: 48 }, (_, index) => ({
     symbol: String(650000 + index),

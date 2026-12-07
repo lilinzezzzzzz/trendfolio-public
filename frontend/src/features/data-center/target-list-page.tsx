@@ -32,8 +32,7 @@ function TargetList() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const search = params.get('q') ?? '';
-  const [notice, setNotice] = useState('');
-  const [addWarning, setAddWarning] = useState('');
+  const [notice, setNotice] = useState<{ message: string; warning: string | null }>();
   const [removing, setRemoving] = useState<ResearchTarget>();
   const searchInput = useRef<HTMLInputElement>(null);
   const removeTrigger = useRef<HTMLButtonElement>(null);
@@ -46,9 +45,10 @@ function TargetList() {
     onSuccess: async (result, symbol) => {
       await invalidateResearchData(cache);
       setRemoving(undefined);
-      setNotice(
-        `已从观察列表移出 ${symbol}，已有行情和研究记录保留${result.context_warning ? `。${result.context_warning}` : ''}`,
-      );
+      setNotice({
+        message: `已从观察列表移出 ${symbol}，已有行情和研究记录保留`,
+        warning: result.context_warning,
+      });
     },
   });
   const rows = (targets.data ?? []).filter((row) =>
@@ -83,14 +83,16 @@ function TargetList() {
             !targets.data || !!targets.error || update.mutation.isPending || remove.isPending
           }
           onAdded={({ target, context_warning }) => {
-            setNotice(`已添加 ${target.name}（${target.symbol}）`);
-            setAddWarning(context_warning ?? '');
+            setNotice({
+              message: `已添加 ${target.name}（${target.symbol}）`,
+              warning: context_warning,
+            });
           }}
         />
       }
     >
-      {notice && <Feedback tone="success" title={notice} />}
-      {addWarning && <Feedback tone="warning" title={addWarning} />}
+      {notice && <Feedback tone="success" title={notice.message} />}
+      {notice?.warning && <Feedback tone="warning" title={notice.warning} />}
       {inventory.error ? (
         <Failure
           error={inventory.error}
