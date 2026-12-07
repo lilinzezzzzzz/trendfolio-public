@@ -207,6 +207,8 @@ test('项目会话列表提供新建入口和桌面深链接，刷新页面会�
 });
 
 test('项目会话可在网页读取、续聊和新建，刷新后仍可查看', async ({ page, request }) => {
+  const desktopViewport = { width: 1440, height: 900 };
+  await page.setViewportSize(desktopViewport);
   expect((await request.put('/api/v1/agent/connection', { data: { harness: 'codex' } })).ok()).toBe(
     true,
   );
@@ -231,7 +233,7 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
         '| 合成标的 | 已完成 |',
         '',
         '```text',
-        '合成长代码'.repeat(32),
+        Array.from({ length: 32 }, () => '合成长代码'.repeat(32)).join('\n'),
         '```',
         '',
         '![合成图像](https://example.invalid/synthetic.png)',
@@ -287,6 +289,34 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
   await page.getByRole('link', { name: '已有项目会话', exact: true }).click();
   await expect(page.getByText('已保存的桌面回复')).toBeVisible();
   const transcript = page.getByRole('log', { name: '消息' });
+  const thread = page.getByRole('region', { name: '项目对话内容' });
+  const composer = thread.locator('form');
+  await expect
+    .poll(async () => {
+      const [threadBox, composerBox, contentWidth] = await Promise.all([
+        thread.boundingBox(),
+        composer.boundingBox(),
+        page.getByRole('main').evaluate((main) => {
+          const { paddingLeft, paddingRight } = getComputedStyle(main);
+          return main.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+        }),
+      ]);
+      return {
+        fullWidth: threadBox !== null && Math.abs(threadBox.width - contentWidth) < 1,
+        composerAtBottom:
+          composerBox !== null &&
+          Math.abs(desktopViewport.height - composerBox.y - composerBox.height - 16) < 1,
+      };
+    })
+    .toEqual({ fullWidth: true, composerAtBottom: true });
+  await expect
+    .poll(() =>
+      transcript.evaluate((element) => ({
+        fillsAvailableHeight: element.clientHeight > innerHeight * 0.55,
+        scrolls: element.scrollHeight > element.clientHeight,
+      })),
+    )
+    .toEqual({ fillsAvailableHeight: true, scrolls: true });
   await expect(transcript.getByRole('heading', { name: '合成消息标题' })).toBeAttached();
   await expect(transcript.getByRole('listitem')).toHaveText('合成列表项');
   await expect(transcript.getByRole('table').getByRole('columnheader')).toHaveText([
@@ -298,8 +328,8 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
   await page.getByRole('button', { name: '加载更早的消息' }).click();
   await expect(transcript.getByText('较早的合成提问')).toBeAttached();
   await expect(transcript.getByText('已保存的桌面回复')).toBeAttached();
-  const desktopViewport = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 844 });
+  await expect(composer).toBeInViewport({ ratio: 1 });
   const actions = page.getByRole('group', { name: '会话操作' });
   const refresh = actions.getByRole('button', { name: '刷新消息' });
   const openApp = actions.getByRole('link', { name: '在 Codex App 中打开' });
@@ -330,14 +360,15 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
   existingMessages.push({ id: 'refreshed', role: 'assistant', text: '刷新后的桌面回复' });
   await refresh.click();
   await expect(page.getByText('刷新后的桌面回复')).toBeVisible();
-  if (desktopViewport) await page.setViewportSize(desktopViewport);
+  await page.setViewportSize(desktopViewport);
   const input = page.getByRole('textbox', { name: '消息' });
   await input.fill('合成追问');
   await input.press('Enter');
   await expect(page.getByText('网页回复 1')).toBeVisible();
   const breadcrumbs = page.getByRole('navigation', { name: '面包屑' });
   await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText('已有项目会话');
-  await breadcrumbs.getByRole('link', { name: '项目会话', exact: true }).press('Enter');
+  await breadcrumbs.getByRole('link', { name: 'Codex 对话', exact: true }).press('Enter');
+  await expect(page).toHaveURL(/\/chat$/);
   const create = page.getByRole('link', { name: '新建对话', exact: true });
   await create.focus();
   const createHint = page.getByRole('tooltip').filter({ hasText: '新建对话' });
@@ -396,7 +427,7 @@ test('重新打开会话回读新消息，页内离开时已发送的请求继�
   const open = page.getByRole('link', { name: '合成同步会话', exact: true });
   const back = page
     .getByRole('navigation', { name: '面包屑' })
-    .getByRole('link', { name: '项目会话', exact: true });
+    .getByRole('link', { name: 'Codex 对话', exact: true });
   await open.click();
   await expect(page.getByText('上一轮已中断，未生成完整回复')).toBeVisible();
   await back.click();

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, api } from '@/api/client';
 import { AddButton } from '@/components/add-button';
 import { Feedback } from '@/components/feedback-message';
+import { codexNavigationItem } from '@/components/layout/navigation';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { ChatComposer } from '@/features/chat/chat-composer';
 import type { components } from '@/types/api.generated';
@@ -79,7 +80,7 @@ export default function ChatPage() {
     <div className="page-stack">
       <header className="page-toolbar">
         <h1 className="sr-only">临时对话</h1>
-        <Breadcrumbs parents={[{ label: 'Codex 对话', to: '/chat' }]} current="临时对话" />
+        <Breadcrumbs parents={[codexNavigationItem]} current="临时对话" />
         <AddButton label="新建对话" disabled={pending} onClick={newChat} />
       </header>
       <section className={`${styles.chat} ${styles.temporaryChat}`} aria-label="Codex 对话内容">

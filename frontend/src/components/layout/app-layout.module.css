@@ -1,7 +1,0 @@
-.footer {
-  padding-block: 12px;
-  padding-inline: var(--app-inline-padding);
-  border-block-start: 1px solid var(--semi-color-border);
-  color: var(--semi-color-text-2);
-  font-size: 12px;
-}

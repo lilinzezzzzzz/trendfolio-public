@@ -92,13 +92,14 @@ test('折叠侧栏保留品牌可访问名称，移动导航提供可见关闭�
   await expect(toggle).toBeFocused();
 });
 
-test('顶栏、列表与页脚在手机、桌面和宽屏对齐', async ({ page }) => {
+test('顶栏和列表在手机、桌面和宽屏对齐', async ({ page }) => {
   await page.goto('/');
   const main = page.getByRole('main');
   const toolbar = main.locator('header.page-toolbar');
   const list = main.getByRole('region', { name: 'ETF 观察列表' });
-  const sections = [page.getByRole('banner'), main, page.getByRole('contentinfo')];
+  const sections = [page.getByRole('banner'), main];
   await expect(list).toBeVisible();
+  await expect(page.getByText('趋势规则未经样本外回测，研究结果仅供参考。')).toHaveCount(0);
 
   for (const { width, gutter } of [
     { width: 1280, gutter: 24 },

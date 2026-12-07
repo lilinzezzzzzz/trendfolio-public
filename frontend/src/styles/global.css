@@ -91,7 +91,7 @@ a:hover {
 
 .app-shell {
   --app-gutter: 24px;
-  /* 宽屏上保持顶栏、内容区和页脚沿同一条内容边缘对齐。 */
+  /* 宽屏上保持顶栏和内容区沿同一条内容边缘对齐。 */
   --app-inline-padding: max(var(--app-gutter), calc((100% - 1440px) / 2 + var(--app-gutter)));
   min-height: 100vh;
 }
