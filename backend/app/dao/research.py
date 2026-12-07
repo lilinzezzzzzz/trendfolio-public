@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import database_time, timestamp
@@ -37,6 +38,31 @@ class ResearchDao:
             .order_by(ResearchReport.created_at.desc(), ResearchReport.id.desc())
             .limit(limit)
         )
+        return [self._record(row) for row in rows]
+
+    async def note_index_rows(self, limit: int) -> list[dict[str, Any]]:
+        payload = ResearchReport.payload
+        rows = await self.session.execute(
+            select(
+                ResearchReport.id,
+                ResearchReport.created_at,
+                payload["category"].as_string().label("category"),
+                payload["author"].as_string().label("author"),
+                payload["resolves_note_id"].as_string().label("resolves_note_id"),
+                payload["based_on_report_id"].as_string().label("based_on_report_id"),
+                payload["context_version"].as_string().label("context_version"),
+            )
+            .where(payload["kind"].as_string() == "agent_note")
+            .order_by(ResearchReport.created_at.desc(), ResearchReport.id.desc())
+            .limit(limit)
+        )
+        return [
+            {**row, "id": str(row["id"]), "created_at": timestamp(row["created_at"])}
+            for row in rows.mappings()
+        ]
+
+    async def by_ids(self, ids: list[UUID]) -> list[ResearchRecord]:
+        rows = await self._reports.query_by_ids(ids, session=self.session)
         return [self._record(row) for row in rows]
 
     async def get(self, report_id: UUID | str) -> ResearchRecord | None:

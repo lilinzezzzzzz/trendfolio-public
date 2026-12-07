@@ -17,10 +17,18 @@ import {
   type AgentTaskRequest,
 } from '@/api/agent';
 import { ApiError } from '@/api/client';
+import { submitTargetResearch, type TargetResearchSubmission } from '@/api/research';
 
 const RETRY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 type SubmissionReceipt = Pick<AgentTaskRequest, 'task_scope_id' | 'client_request_id'>;
+type ReceiptLookupStatus = 'checking' | 'complete' | 'missing';
+type TaskRequest = AgentTaskRequest | (TargetResearchSubmission & { symbol: string });
+type TaskInput =
+  | Pick<AgentTaskRequest, 'message' | 'conversation_id'>
+  | { symbol: string; context_version: string };
+
+const targetReceiptKey = (symbol: string) => `trendfolio.agent-task.target.${symbol}`;
 
 function loadReceipt(key: string): SubmissionReceipt | null {
   try {
@@ -50,20 +58,51 @@ function definitiveRejection(problem: unknown) {
 }
 
 export function useProjectAgentTask(conversationId: string | undefined, scope: string | null) {
+  const task = useAgentTask({ conversationId, scope });
+  return {
+    ...task,
+    submit: (message: string, nativeId: string | undefined) =>
+      task.submit({ message, conversation_id: nativeId }),
+  };
+}
+
+export function hasTargetResearchReceipt(symbol: string) {
+  return loadReceipt(targetReceiptKey(symbol)) !== null;
+}
+
+export function useTargetAgentTask(symbol: string, scope: string | null) {
+  const task = useAgentTask({ symbol, scope });
+  return {
+    ...task,
+    submit: (contextVersion: string) => task.submit({ symbol, context_version: contextVersion }),
+  };
+}
+
+function useAgentTask({
+  conversationId,
+  symbol,
+  scope,
+}: {
+  conversationId?: string;
+  symbol?: string;
+  scope: string | null;
+}) {
   const cache = useQueryClient();
   const [search, setSearch] = useSearchParams();
-  const routeTaskId = search.get('task');
-  const storageKey = `trendfolio.agent-task.${conversationId ?? 'new'}`;
+  const routeTaskId = symbol ? null : search.get('task');
+  const storageKey = symbol
+    ? targetReceiptKey(symbol)
+    : `trendfolio.agent-task.${conversationId ?? 'new'}`;
   const [receipt, setReceipt] = useState(() => loadReceipt(storageKey));
   const [task, setTask] = useState<AgentTask | null>(null);
   const [preview, setPreview] = useState<AgentMessage[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [lookupVersion, setLookupVersion] = useState(0);
-  const [lookupComplete, setLookupComplete] = useState(false);
+  const [lookupStatus, setLookupStatus] = useState<ReceiptLookupStatus>('checking');
   const [error, setError] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const [pendingInput, setPendingInput] = useState<AgentTaskRequest | null>(null);
+  const [pendingInput, setPendingInput] = useState<TaskRequest | null>(null);
   const pendingSince = useRef(0);
   const commands = useRef<AbortController | null>(null);
   const cancelCommand = useRef<AbortController | null>(null);
@@ -104,7 +143,10 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
   useEffect(() => {
     const controller = new AbortController();
     const previous = receiptRef.current;
+    const canRestore = () =>
+      !controller.signal.aborted && !commands.current && receiptRef.current === previous;
     async function restore() {
+      let outcome: ReceiptLookupStatus = 'complete';
       try {
         if (!scope || (previous && previous.task_scope_id !== scope)) return;
         const next = previous
@@ -114,11 +156,14 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
             : conversationId
               ? await findActiveConversationTask(conversationId, controller.signal)
               : undefined;
-        if (!controller.signal.aborted && !commands.current && next) adopt(next);
+        if (canRestore()) {
+          if (next) adopt(next);
+          else if (previous) outcome = 'missing';
+        }
       } catch (problem) {
-        if (!controller.signal.aborted) setError(problemText(problem));
+        if (canRestore()) setError(problemText(problem));
       } finally {
-        if (!controller.signal.aborted) setLookupComplete(true);
+        if (canRestore()) setLookupStatus(outcome);
       }
     }
     void restore();
@@ -176,12 +221,12 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
   }, [cache, terminal]);
 
   useEffect(() => {
-    if (!conversationId && task && routeTaskId !== task.task_id) {
+    if (!symbol && !conversationId && task && routeTaskId !== task.task_id) {
       setSearch({ task: task.task_id }, { replace: true });
     }
-  }, [conversationId, routeTaskId, setSearch, task]);
+  }, [conversationId, routeTaskId, setSearch, symbol, task]);
 
-  async function sendRequest(input: AgentTaskRequest, attempt: 'initial' | 'retry') {
+  async function sendRequest(input: TaskRequest, attempt: 'initial' | 'retry') {
     if (commands.current) return;
     const controller = new AbortController();
     commands.current = controller;
@@ -190,8 +235,15 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
     setError('');
     setReconnecting(false);
     let accepted = false;
+    let outcome: ReceiptLookupStatus = 'complete';
     try {
-      const next = await submitAgentTask(input, controller.signal);
+      let next: AgentTask;
+      if ('symbol' in input) {
+        const { symbol: target, ...request } = input;
+        next = await submitTargetResearch(target, request, controller.signal);
+      } else {
+        next = await submitAgentTask(input, controller.signal);
+      }
       if (!controller.signal.aborted) {
         adopt(next);
         accepted = true;
@@ -214,9 +266,13 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
             },
             controller.signal,
           );
-          if (!controller.signal.aborted && next) {
-            adopt(next);
-            accepted = true;
+          if (!controller.signal.aborted) {
+            if (next) {
+              adopt(next);
+              accepted = true;
+            } else {
+              outcome = 'missing';
+            }
           }
         } catch (lookupError) {
           if (!controller.signal.aborted) setError(problemText(lookupError));
@@ -226,14 +282,14 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
       if (!controller.signal.aborted) {
         commands.current = null;
         setSubmitting(false);
-        setLookupComplete(true);
+        setLookupStatus(outcome);
       }
     }
     if (accepted) setPendingInput(null);
     return accepted;
   }
 
-  async function submit(message: string, nativeId: string | undefined) {
+  async function submit(input: TaskInput) {
     if (!scope || commands.current || taskIsActive(latestTask.current)) return false;
     const identifiers = { task_scope_id: scope, client_request_id: crypto.randomUUID() };
     try {
@@ -247,7 +303,7 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
     setTask(null);
     setPreview([]);
     pendingSince.current = Date.now();
-    return sendRequest({ ...identifiers, conversation_id: nativeId, message }, 'initial');
+    return sendRequest({ ...identifiers, ...input }, 'initial');
   }
 
   async function stop() {
@@ -282,7 +338,8 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
     scopeChanged,
     submitting,
     unresolved,
-    restoring: !!scope && !lookupComplete,
+    restoring: !!scope && lookupStatus === 'checking',
+    receiptNotFound: lookupStatus === 'missing',
     pending: submitting || taskIsActive(task),
     canRetry:
       unresolved &&
@@ -298,7 +355,7 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
     },
     lookup: () => {
       setError('');
-      setLookupComplete(false);
+      setLookupStatus('checking');
       setLookupVersion((version) => version + 1);
     },
     clear: () => {
@@ -309,7 +366,8 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
         setTask(null);
         setPreview([]);
         setError('');
-        setSearch({}, { replace: true });
+        setLookupStatus('complete');
+        if (!symbol) setSearch({}, { replace: true });
       } catch {
         setError('浏览器无法清除待确认回执。');
       }

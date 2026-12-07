@@ -1,7 +1,244 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import type { components } from '../src/types/api.generated';
 import { seedResearchData } from './fixtures/research-data';
 
 test.beforeAll(seedResearchData);
+
+async function openCompletedResearch(
+  page: Page,
+  request: APIRequestContext,
+  noteExportPending = false,
+) {
+  const scope = 'a'.repeat(64);
+  const taskId = '11111111-1111-4111-8111-111111111111';
+  const requestId = '22222222-2222-4222-8222-222222222222';
+  const conversationId = '33333333-3333-4333-8333-333333333333';
+  const completedAt = '2026-06-08T02:00:00Z';
+  const targetRoute = '/targets/515880';
+  const marketRoute = '/api/v1/market/515880/research';
+  const snapshot: components['schemas']['ResearchSnapshot'] = await (
+    await request.get(marketRoute)
+  ).json();
+  const task: components['schemas']['AgentTaskSnapshot'] = {
+    task_id: taskId,
+    task_scope_id: scope,
+    conversation_id: conversationId,
+    status: 'succeeded',
+    cancel_requested: false,
+    error_code: null,
+    error_message: null,
+    created_at: completedAt,
+    updated_at: completedAt,
+    last_seq: 3,
+  };
+  const scenario: components['schemas']['ForecastScenario'] = {
+    direction: 'flat',
+    condition: '合成条件',
+    outlook: '合成判断',
+    invalidation: '合成失效条件',
+    supporting_evidence: [{ ref: 'indicators', observation: '合成支持证据' }],
+    opposing_evidence: [{ ref: 'indicators', observation: '合成反向证据' }],
+  };
+  const result: components['schemas']['TargetResearchResult'] = {
+    archived_note_id: null,
+    note_export_pending: noteExportPending,
+    evidence: {
+      symbol: '515880',
+      context_version: 'b'.repeat(64),
+      evidence_version: 'c'.repeat(64),
+      framework_version: 'synthetic',
+      framework_revision: 'd'.repeat(64),
+      strategy_revision: 1,
+      calculation_revision: 'e'.repeat(64),
+      prepared_at: completedAt,
+      evidence_cutoff: '2026-06-05T15:00:00+08:00',
+      calendar_source: 'synthetic',
+      calendar_coverage_start: '2026-06-01',
+      calendar_coverage_end: '2026-06-30',
+      forecast_sessions: ['2026-06-08', '2026-06-09', '2026-06-10', '2026-06-11', '2026-06-12'],
+      qfq: snapshot.bars.slice(-1),
+      metrics: snapshot.trend.metrics,
+      indicator_contract: snapshot.trend.indicator_contract,
+      key_levels: snapshot.trend.key_levels,
+      gaps: [],
+    },
+    forecast: {
+      schema_version: 'etf-forecast-1',
+      symbol: '515880',
+      start_session: '2026-06-08',
+      end_session: '2026-06-12',
+      verification: '合成复核标准',
+      scenarios: { baseline: scenario, improvement: scenario, deterioration: scenario },
+    },
+  };
+  await page.route(`**${marketRoute}`, (route) =>
+    route.fulfill({ json: { ...snapshot, agent_target_research_enabled: true } }),
+  );
+  await page.route('**/api/v1/agent/connection', (route) =>
+    route.fulfill({ json: { task_scope_id: scope, task_submission_enabled: true } }),
+  );
+  await page.route('**/api/v1/agent/tasks?*', (route) =>
+    route.fulfill({ json: { tasks: [task], next_cursor: null } }),
+  );
+  await page.route(`**/api/v1/market/515880/agent-research/tasks/${taskId}/result`, (route) =>
+    route.fulfill({ json: result }),
+  );
+  await page.goto(targetRoute);
+  await page.evaluate(
+    (receipt) =>
+      sessionStorage.setItem('trendfolio.agent-task.target.515880', JSON.stringify(receipt)),
+    { task_scope_id: scope, client_request_id: requestId },
+  );
+  await page.reload();
+  return { taskId, conversationId, evidence: result.evidence };
+}
+
+test('返回材料准备前明确确认放弃未留档的预测', async ({ page, request }) => {
+  const { conversationId } = await openCompletedResearch(page, request);
+  const returnButton = page.getByRole('button', { name: '返回材料准备', exact: true });
+  const archive = page.getByRole('button', { name: '确认并留档', exact: true });
+  await expect(archive).toBeVisible();
+  const openConversation = page.getByRole('link', { name: '在 Codex App 中打开' });
+  await expect(openConversation).toHaveAttribute('href', `codex://threads/${conversationId}`);
+  await expect(openConversation).toHaveClass(/semi-button-with-icon-only/);
+  await expect(openConversation).toHaveText('');
+  const openHint = page.getByRole('tooltip').filter({ hasText: '在 Codex App 中打开' });
+  await expect(openHint).toBeHidden();
+  await openConversation.hover();
+  await expect(openHint).toBeVisible();
+  await returnButton.click();
+  const confirm = page.getByRole('dialog', { name: '放弃本次研究结果？' });
+  const keep = confirm.getByRole('button', { name: '继续查看', exact: true });
+  await expect(keep).toBeFocused();
+  await keep.click();
+  await expect(confirm).toBeHidden();
+  await page.reload();
+  await expect(archive).toBeVisible();
+
+  await returnButton.click();
+  await confirm.getByRole('button', { name: '放弃结果', exact: true }).click();
+  await expect(page.getByRole('button', { name: '准备研究材料', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: '准备研究材料', exact: true })).toBeVisible();
+  await expect(archive).toHaveCount(0);
+});
+
+test('笔记已入库且文件异常时需确认后从数据库重新导出', async ({ page, request }) => {
+  const { taskId, evidence } = await openCompletedResearch(page, request, true);
+  const noteId = '44444444-4444-4444-8444-444444444444';
+  const requests: string[] = [];
+  await page.route(`**/api/v1/market/515880/agent-research/tasks/${taskId}/archive*`, (route) => {
+    requests.push(new URL(route.request().url()).search);
+    return route.fulfill({
+      json: {
+        note_id: noteId,
+        created: false,
+        context_version: evidence.context_version,
+        evidence_version: evidence.evidence_version,
+      },
+    });
+  });
+
+  await expect(page.getByText('笔记已入库，本地文件需要重新导出。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '确认并留档', exact: true })).toHaveCount(0);
+  const repair = page.getByRole('button', { name: '从数据库重新导出', exact: true });
+  const confirm = page.getByRole('dialog', { name: '重新导出研究笔记？' });
+  await repair.click();
+  await confirm.getByRole('button', { name: /^取\s*消$/ }).click();
+  await expect(confirm).toBeHidden();
+  expect(requests).toEqual([]);
+
+  await repair.click();
+  await confirm.getByRole('button', { name: '确认重新导出', exact: true }).click();
+  await expect(page.getByText('研究笔记已留档', { exact: true })).toBeVisible();
+  await expect(page.getByText(noteId, { exact: true })).toBeVisible();
+  await expect(repair).toHaveCount(0);
+  expect(requests).toEqual(['?repair_export=true']);
+});
+
+test('重新导出遇到网络错误后仍可在原页面重试', async ({ page, request }) => {
+  const { taskId, evidence } = await openCompletedResearch(page, request);
+  const noteId = '44444444-4444-4444-8444-444444444444';
+  const requests: string[] = [];
+  await page.route(`**/api/v1/market/515880/agent-research/tasks/${taskId}/archive*`, (route) => {
+    requests.push(new URL(route.request().url()).search);
+    if (requests.length === 1) {
+      return route.fulfill({
+        status: 503,
+        json: { code: 'TARGET_RESEARCH_NOTE_EXPORT_FAILED', message: '合成笔记导出失败' },
+      });
+    }
+    if (requests.length === 2) return route.abort('failed');
+    return route.fulfill({
+      json: {
+        note_id: noteId,
+        created: false,
+        context_version: evidence.context_version,
+        evidence_version: evidence.evidence_version,
+      },
+    });
+  });
+
+  const archive = page.getByRole('button', { name: '确认并留档', exact: true });
+  const repair = page.getByRole('button', { name: '从数据库重新导出', exact: true });
+  const confirm = page
+    .getByRole('dialog', { name: '重新导出研究笔记？' })
+    .getByRole('button', { name: '确认重新导出', exact: true });
+
+  await archive.click();
+  await expect(page.getByRole('alert').filter({ hasText: '合成笔记导出失败' })).toBeVisible();
+  await repair.click();
+  await confirm.click();
+  await expect(page.getByRole('alert').filter({ hasText: '无法连接后端' })).toBeVisible();
+  await expect(repair).toBeVisible();
+  await expect(repair).toBeEnabled();
+  await expect(archive).toHaveCount(0);
+
+  await repair.click();
+  await confirm.click();
+  await expect(page.getByText('研究笔记已留档', { exact: true })).toBeVisible();
+  await expect(page.getByText(noteId, { exact: true })).toBeVisible();
+  await expect(repair).toHaveCount(0);
+  expect(requests).toEqual(['', '?repair_export=true', '?repair_export=true']);
+});
+
+test('查询不到原任务时提示回执可能过期，并可关闭回执', async ({ page, request }) => {
+  const symbol = '515880';
+  const marketRoute = `/api/v1/market/${symbol}/research`;
+  const snapshot = await (await request.get(marketRoute)).json();
+  const scope = 'a'.repeat(64);
+  await page.addInitScript(
+    ({ key, receipt }) => sessionStorage.setItem(key, JSON.stringify(receipt)),
+    {
+      key: `trendfolio.agent-task.target.${symbol}`,
+      receipt: { task_scope_id: scope, client_request_id: '22222222-2222-4222-8222-222222222222' },
+    },
+  );
+  await page.route(`**${marketRoute}`, (route) =>
+    route.fulfill({ json: { ...snapshot, agent_target_research_enabled: true } }),
+  );
+  await page.route('**/api/v1/agent/connection', (route) =>
+    route.fulfill({ json: { task_scope_id: scope, task_submission_enabled: true } }),
+  );
+  let lookupFails = true;
+  await page.route('**/api/v1/agent/tasks?*', (route) =>
+    lookupFails
+      ? route.fulfill({ status: 503, json: { message: '合成回执查询失败' } })
+      : route.fulfill({ json: { tasks: [], next_cursor: null } }),
+  );
+
+  await page.goto(`/targets/${symbol}`);
+  const section = page.getByRole('region', { name: 'Codex 趋势研究' });
+  const missing = section.getByText('当前找不到原任务，回执可能已过期。');
+  await expect(section.getByText('合成回执查询失败')).toBeVisible();
+  await expect(missing).toBeHidden();
+  lookupFails = false;
+  await section.getByRole('button', { name: '查询原任务' }).click();
+  await expect(missing).toBeVisible();
+  await section.getByRole('button', { name: '关闭回执' }).click();
+  await expect(missing).toBeHidden();
+  await expect(section.getByRole('button', { name: '准备研究材料' })).toBeVisible();
+});
 
 test('均线开关重绘图表且切换标的保持正确口径', async ({ page, request }) => {
   await page.goto('/targets/515880');
@@ -118,6 +355,7 @@ test('本地趋势预测手动生成三个周期，版本或标的变化后清�
       json: { ...snapshot, revision: 'f'.repeat(64) },
     }),
   );
+  await page.getByText('趋势依据与数据质量', { exact: true }).click();
   await page.getByRole('button', { name: '刷新本地结果', exact: true }).click();
   await expect(panel.getByRole('button', { name: '生成趋势预测', exact: true })).toBeVisible();
   await expect(panel.getByRole('article')).toHaveCount(0);
@@ -222,7 +460,7 @@ test('趋势预测行情读取失败时仍可手动刷新恢复', async ({ page 
     page.getByRole('alert').filter({ hasText: 'synthetic-research-read-failure' }),
   ).toBeVisible();
   await page.unroute('**/api/v1/market/*/research');
-  await page.getByRole('button', { name: '刷新本地结果', exact: true }).click();
+  await page.getByRole('button', { name: '重试读取趋势', exact: true }).click();
   await expect(page.getByRole('heading', { name: '当前趋势状态', exact: true })).toBeVisible();
   await expect(
     page.getByRole('alert').filter({ hasText: 'synthetic-research-read-failure' }),

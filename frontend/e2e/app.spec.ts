@@ -57,10 +57,13 @@ test('页面空闲不轮询或采集，手动刷新仍读取本地结果', async
   const before = [...calls];
   await page.clock.fastForward('02:00');
   expect(calls).toEqual(before);
+  const refresh = page.getByRole('button', { name: '刷新本地结果', exact: true });
+  await expect(refresh).toBeHidden();
+  await page.getByText('趋势依据与数据质量', { exact: true }).click();
   const refreshed = page.waitForResponse((response) =>
     /\/api\/v1\/market\/\d+\/research$/.test(new URL(response.url()).pathname),
   );
-  await page.getByRole('button', { name: '刷新本地结果', exact: true }).click();
+  await refresh.click();
   expect((await refreshed).status()).toBe(200);
   expect(calls.length).toBe(before.length + 1);
   expect(writes).toEqual([]);

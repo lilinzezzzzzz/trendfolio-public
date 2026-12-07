@@ -112,3 +112,4 @@ class ResearchSnapshot(StrictModel):
     trend: TrendAnalysis
     bars: list[ResearchBar]
     forecast_method: ForecastMethod
+    agent_target_research_enabled: bool = False

@@ -120,6 +120,42 @@ def test_repository_migrations_replay_and_match_models_without_creating_runtime_
     assert list(migration_settings.testing.temporary_directory.iterdir()) == []
 
 
+def test_target_research_migration_protects_saved_results_on_downgrade(
+    migration_settings: Settings,
+) -> None:
+    config = migration_config(migration_settings)
+    command.upgrade(config, "0009")
+    task_id = "1" * 32
+    with closing(sqlite3.connect(migration_settings.database_path)) as db:
+        db.execute(
+            """
+            INSERT INTO agent_tasks (
+                id, project, harness, scope_id, client_request_id, request_digest, status,
+                cancel_requested, created_at, updated_at, last_seq
+            ) VALUES (?, '/synthetic', 'codex', ?, ?, ?, 'succeeded', 0,
+                      '2026-06-08 04:00:00', '2026-06-08 04:00:01', 2)
+            """,
+            (task_id, "a" * 64, "2" * 32, "b" * 64),
+        )
+        db.commit()
+
+    command.upgrade(config, "0010")
+    command.downgrade(config, "0009")
+    command.upgrade(config, "0010")
+    result = '{"forecast":{"schema_version":"etf-forecast-1"}}'
+    query = "SELECT status, research_result FROM agent_tasks WHERE id = ?"
+    with closing(sqlite3.connect(migration_settings.database_path)) as db:
+        assert db.execute(query, (task_id,)).fetchone() == ("succeeded", None)
+        db.execute("UPDATE agent_tasks SET research_result = ? WHERE id = ?", (result, task_id))
+        db.commit()
+
+    with pytest.raises(RuntimeError, match="Validated target research exists"):
+        command.downgrade(config, "0009")
+    with closing(sqlite3.connect(migration_settings.database_path)) as db:
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == ("0010",)
+        assert db.execute(query, (task_id,)).fetchone() == ("succeeded", result)
+
+
 @pytest.mark.parametrize("target", [None, Path("relative.sqlite3"), "/not-a-Path.sqlite3"])
 def test_online_migrations_require_explicit_target_without_database_fallback(
     migration_settings: Settings, target: object

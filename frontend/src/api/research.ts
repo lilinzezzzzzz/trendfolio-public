@@ -1,6 +1,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { api } from '@/api/client';
+import type { AgentTask } from '@/api/agent';
 import type {
   MaterialInventory,
   MaterialUpdateResult,
@@ -12,6 +13,40 @@ import type {
   SyncRun,
   TrendForecast,
 } from '@/api/types';
+import type { components } from '@/types/api.generated';
+
+export type TargetResearchEvidence = components['schemas']['TargetResearchEvidence'];
+export type TargetResearchSubmission = components['schemas']['TargetResearchSubmission'];
+export type TargetResearchResult = components['schemas']['TargetResearchResult'];
+type TargetResearchArchiveReceipt = components['schemas']['TargetResearchArchiveReceipt'];
+
+const targetResearchPath = (symbol: string) =>
+  `/market/${encodeURIComponent(symbol)}/agent-research`;
+const targetResearchTaskPath = (symbol: string, taskId: string) =>
+  `${targetResearchPath(symbol)}/tasks/${encodeURIComponent(taskId)}`;
+
+export const prepareTargetResearch = (symbol: string) =>
+  api<TargetResearchEvidence>(`${targetResearchPath(symbol)}/prepare`, { method: 'POST' });
+
+export const submitTargetResearch = (
+  symbol: string,
+  input: TargetResearchSubmission,
+  signal: AbortSignal,
+) =>
+  api<AgentTask>(`${targetResearchPath(symbol)}/tasks`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+    signal,
+  });
+
+export const readTargetResearch = (symbol: string, taskId: string, signal: AbortSignal) =>
+  api<TargetResearchResult>(`${targetResearchTaskPath(symbol, taskId)}/result`, { signal });
+
+export const archiveTargetResearch = (symbol: string, taskId: string, repairExport = false) =>
+  api<TargetResearchArchiveReceipt>(
+    `${targetResearchTaskPath(symbol, taskId)}/archive${repairExport ? '?repair_export=true' : ''}`,
+    { method: 'POST' },
+  );
 
 export const researchKeys = {
   targets: ['research-targets'] as const,

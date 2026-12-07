@@ -35,6 +35,10 @@ class ResearchTargetService:
         row = await self._dao.find(symbol)
         return row is not None and row.deleted_at is None
 
+    async def get(self, symbol: str) -> dict[str, Any] | None:
+        row = await self._dao.find(symbol)
+        return self.output(row) if row is not None and row.deleted_at is None else None
+
     async def scope_revision(self) -> dict[str, int]:
         return await self._dao.scope_revision()
 

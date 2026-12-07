@@ -13,6 +13,10 @@ from app.errors import DomainError
 from .files import FileStorage
 
 
+class NoteExportConflict(DomainError):
+    """已存在的本地导出与数据库笔记不一致。"""
+
+
 class ResearchArchive:
     def __init__(self, storage: FileStorage) -> None:
         self._storage = storage
@@ -21,17 +25,49 @@ class ResearchArchive:
     def directory(self) -> Path:
         return self._storage.directory
 
-    def context_lock(self) -> AbstractAsyncContextManager[None]:
-        return self._storage.lock(self.directory / ".export.lock")
+    def context_lock(self, *, wait: bool = True) -> AbstractAsyncContextManager[None]:
+        return self._storage.lock(self.directory / ".export.lock", wait=wait)
 
     def configuration_lock(self) -> AbstractAsyncContextManager[None]:
         return self._storage.lock(self.directory / ".strategy-configuration.lock")
 
+    def _note_file(self, note_id: str) -> Path:
+        return self.directory / "notes" / f"{note_id}.json"
+
+    def note_export_matches(self, note: dict[str, Any]) -> bool:
+        path = self._note_file(note["id"])
+        if path.is_symlink() or path.parent.is_symlink():
+            return False
+        try:
+            exported = self._storage.read_optional_json(path)
+            # 比较 JSON 内容，保留布尔值与数字的类型差异。
+            return json.dumps(exported, sort_keys=True) == json.dumps(note, sort_keys=True)
+        except OSError, ValueError:
+            return False
+
+    def export_note(self, note: dict[str, Any], *, repair: bool = False) -> None:
+        path = self._note_file(note["id"])
+        if path.is_symlink() or path.parent.is_symlink():
+            raise NoteExportConflict("笔记导出路径包含符号链接，请先核对本地目录和文件。")
+        if self.note_export_matches(note):
+            return
+        if path.exists():
+            if not path.is_file():
+                raise NoteExportConflict("笔记导出位置被非普通文件占用，请先核对本地路径。")
+            if not repair:
+                raise NoteExportConflict("本地笔记文件与数据库记录不一致，请确认重新导出。")
+        self._storage.write_json(path, note)
+
+    def note_export_missing(self, note_id: str) -> bool:
+        path = self._note_file(note_id)
+        return not (path.exists() or path.is_symlink() or path.parent.is_symlink())
+
+    def export_missing_note(self, note: dict[str, Any]) -> None:
+        if self.note_export_missing(note["id"]):
+            self._storage.write_json(self._note_file(note["id"]), note)
+
     def note_reference(self, note: dict[str, Any]) -> dict[str, Any]:
         """保留原始笔记，默认研究输入只附带索引，避免重带历史账户正文。"""
-        path = self.directory / "notes" / f"{note['id']}.json"
-        if not self._storage.exists(path):
-            self._storage.write_json(path, note)
         keys = {
             "id",
             "created_at",
@@ -43,7 +79,7 @@ class ResearchArchive:
         }
         return {
             **{key: value for key, value in note.items() if key in keys},
-            "note_file": str(path),
+            "note_file": str(self._note_file(note["id"])),
         }
 
     @staticmethod

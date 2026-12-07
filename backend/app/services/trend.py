@@ -58,6 +58,8 @@ class TrendService:
         self,
         symbol: str,
         now: datetime | None = None,
+        *,
+        verified_target_revision: int | None = None,
     ) -> dict[str, Any]:
         """返回图表日线和兼容既有趋势字段的同源研究快照。"""
         now = (now or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
@@ -88,6 +90,13 @@ class TrendService:
                     <= payload.coverage_end.isoformat()
                     and b["trade_date"] not in calendar_sessions
                 )
+            ]
+        if verified_target_revision is not None:
+            # 网页预测的指标只使用交易日历已确认且已经收盘的日线。
+            bars = [
+                bar
+                for bar in bars
+                if expected and payload and bar["trade_date"] in calendar_sessions
             ]
         excluded = len(stored) - len(bars)
         p = self._parameters
@@ -212,7 +221,9 @@ class TrendService:
             "bars": bars,
             "strategy": p.fingerprint,
             "market_status": market_status.model_dump(),
-            "scope": await self._market.research_scope_revision(),
+            "scope": await self._market.research_scope_revision()
+            if verified_target_revision is None
+            else verified_target_revision,
         }
         revision = hashlib.sha256(
             json.dumps(revision_material, sort_keys=True).encode(),

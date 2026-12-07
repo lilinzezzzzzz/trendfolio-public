@@ -83,6 +83,18 @@ sh backend/entrypoints/research.sh analyze --slot close --offline --request-id r
 
 用户询问未来走势或周度展望时，先[准备上下文](#agent-如何承接上下文)，按[ETF 趋势预测策略](../../strategies/analysis/trend-forecast/README.md)确定期限和原始证据，用[预测模板](../../strategies/analysis/trend-forecast/templates/forecast.md)形成并保存判断。用户要求验证既有预测时，先定位原笔记，再按[验证模板](../../strategies/analysis/trend-forecast/templates/review.md)追加到期或阶段复核。两种用途默认按[趋势研究 HTML 流程](../../strategies/analysis/trend-forecast/templates/output.md)生成报告并在笔记中记录路径。只要求复盘某只 ETF 时，默认走[量价策略三时段研究](#量价策略三时段研究)。
 
+### 网页标的研究
+
+启用 [Codex 标的研究](../technical/configuration.md#agent-任务)后，在标的详情的「趋势与预测」中选择「准备研究材料」。页面冻结该 ETF 的已收盘前复权日线、指标和交易日历，并标出资料缺口。交易日历必须覆盖最近已收盘日和接下来五个预测交易日。政策、两融等未提供的公开资料会列为待核实。
+
+北京时间 15:00 收盘时，以当日为首个预测日的材料失效。15:15 后核对当日日线并重新准备，预测从下一交易日起算。
+
+核对资料后选择「确认并提交给 Codex」。可离开页面后回到同一标的恢复任务状态，也可在运行时请求取消。回复通过结构和证据引用校验后，页面展示基准、改善、恶化三个情景及到期复核标准。未留档时，选择「返回材料准备」后须确认放弃才会清除回执。
+
+已完成并通过校验的预测可以跨日留档，按原冻结上下文保存为历史研究记录。确认留档会入库，并把本条笔记导出到配置的工作流目录 `notes/<笔记 ID>.json`。笔记引用原证据版本和策略修订。若本地文件缺失或内容与数据库不一致，选择「从数据库重新导出」，确认后会重新生成文件并替换不一致的导出副本。
+
+「本地趋势外推」提供原有的 60 日模型。关闭 Codex 标的研究开关后，标的详情恢复以本地外推为默认入口，已有笔记仍可按原上下文版本复盘。 [本地趋势预测](../technical/trend-analysis.md#本地趋势预测)
+
 ## 规则上下文
 
 在网页策略中心创建或复制 Markdown 策略，详情地址的最后一段为策略 ID。需要选用时，从项目根执行 `sh backend/entrypoints/research.sh context --strategy-id <策略ID> --symbol <观察标的代码>`，多个标的重复传入 `--symbol`。输出中的 `frozen_path` 指向该次冻结包，保存研究笔记时传入对应的 `context_version`。省略选择的 `make context` 使用内置日线策略。详见[策略操作](../technical/research-strategy.md)。

@@ -1,0 +1,50 @@
+.evidence {
+  max-height: 28rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.identifier {
+  overflow-wrap: anywhere;
+}
+
+.resultHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.resultHeading {
+  flex: none;
+}
+
+.resultActions {
+  min-inline-size: 0;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 420px) {
+  .resultActions {
+    column-gap: 6px;
+  }
+
+  .resultActions > button {
+    padding-inline: 6px;
+  }
+}
+
+@media (max-width: 360px) {
+  .resultActions {
+    align-items: stretch;
+  }
+
+  .resultActions > button {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    block-size: auto;
+    min-block-size: 32px;
+    white-space: normal;
+  }
+}
