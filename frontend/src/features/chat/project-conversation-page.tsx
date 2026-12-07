@@ -6,7 +6,6 @@ import {
   useExternalStoreRuntime,
 } from '@assistant-ui/react';
 import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown';
-import { IconExternalOpen, IconRefresh } from '@douyinfe/semi-icons';
 import { Button } from '@douyinfe/semi-ui';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -20,10 +19,12 @@ import {
   streamAgentMessage,
   type AgentMessage,
 } from '@/api/agent';
+import { AddButton } from '@/components/add-button';
+import { CodexAppLink } from '@/components/codex-app-link';
 import { Feedback } from '@/components/feedback-message';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
-import { IconActionTooltip } from '@/components/icon-action-tooltip';
 import { EmptyState, Failure, Loading } from '@/components/query-state';
+import { RefreshButton } from '@/components/refresh-button';
 import { ChatComposer } from '@/features/chat/chat-composer';
 import { useProjectAgentTask } from '@/features/chat/use-project-agent-task';
 import styles from './chat-page.module.css';
@@ -195,29 +196,13 @@ function ProjectConversation({
         <Breadcrumbs parents={[{ label: '项目会话', to: '/chat' }]} current={title} />
         {visibleId && (
           <div className="inline-controls" role="group" aria-label="会话操作">
-            <IconActionTooltip label="刷新消息">
-              <Button
-                type="tertiary"
-                theme="outline"
-                icon={
-                  <IconRefresh
-                    aria-hidden
-                    className={history.isFetching ? 'is-spinning' : undefined}
-                  />
-                }
-                aria-busy={history.isFetching}
-                disabled={history.isFetching || pending}
-                onClick={() => void history.refetch()}
-              />
-            </IconActionTooltip>
-            <IconActionTooltip label="在 Codex App 中打开">
-              <a
-                className={`action-link ${styles.openAppLink}`}
-                href={`codex://threads/${visibleId}`}
-              >
-                <IconExternalOpen aria-hidden />
-              </a>
-            </IconActionTooltip>
+            <RefreshButton
+              label="刷新消息"
+              busy={history.isFetching}
+              disabled={history.isFetching || pending}
+              onClick={() => void history.refetch()}
+            />
+            <CodexAppLink conversationId={visibleId} />
           </div>
         )}
       </header>
@@ -286,7 +271,7 @@ function ProjectConversation({
                   打开原生会话
                 </Button>
               )}
-              <Button onClick={task.clear}>新建对话</Button>
+              <AddButton label="新建对话" onClick={task.clear} />
             </div>
           )}
           {!pending && lastTurn === 'interrupted' && (

@@ -1,13 +1,13 @@
-import { Button, Select, Tabs, TabPane } from '@douyinfe/semi-ui';
+import { Select, Tabs, TabPane } from '@douyinfe/semi-ui';
 import { lazy, Suspense, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { IconRefresh } from '@douyinfe/semi-icons';
 
 import { researchQueries } from '@/api/research';
 import { Feedback } from '@/components/feedback-message';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { Failure, Loading } from '@/components/query-state';
+import { RefreshButton } from '@/components/refresh-button';
 import { SyncRunHistory } from '@/features/data-center/components/sync-run-history';
 import { TargetMaterials } from '@/features/data-center/components/target-materials';
 import { useMaterialUpdate } from '@/features/data-center/use-material-update';
@@ -81,19 +81,12 @@ export default function TargetDetailPage() {
                   void navigate(`/targets/${value}${location.search}`, { state: location.state });
               }}
             />
-            <Button
-              theme="solid"
-              icon={
-                <IconRefresh
-                  aria-hidden
-                  className={update.mutation.isPending ? 'is-spinning' : undefined}
-                />
-              }
+            <RefreshButton
+              label="更新行情"
+              busy={update.mutation.isPending}
               disabled={update.mutation.isPending}
               onClick={() => update.mutation.mutate(symbol)}
-            >
-              {update.mutation.isPending ? '正在更新…' : '更新行情'}
-            </Button>
+            />
           </div>
         )}
       </header>
@@ -145,9 +138,12 @@ export default function TargetDetailPage() {
                 ) : inventory.error ? (
                   <div className="content-stack">
                     <Failure error={inventory.error} />
-                    <Button theme="outline" onClick={() => void inventory.refetch()}>
-                      重新读取资料状态
-                    </Button>
+                    <RefreshButton
+                      label="重新读取资料状态"
+                      busy={inventory.isFetching}
+                      disabled={inventory.isFetching}
+                      onClick={() => void inventory.refetch()}
+                    />
                   </div>
                 ) : (
                   inventory.data && (

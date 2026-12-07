@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { IconPlus } from '@douyinfe/semi-icons';
 import { Button, Input, Modal } from '@douyinfe/semi-ui';
 
 import { addResearchTarget, invalidateResearchData } from '@/api/research';
 import type { ResearchTarget } from '@/api/types';
+import { AddButton } from '@/components/add-button';
 import { Feedback } from '@/components/feedback-message';
-import { IconActionTooltip } from '@/components/icon-action-tooltip';
 import { Failure } from '@/components/query-state';
 import styles from './add-target-dialog.module.css';
 
@@ -40,17 +39,14 @@ export function AddTargetDialog({
 
   return (
     <>
-      <IconActionTooltip label="添加 ETF">
-        <Button
-          theme="solid"
-          icon={<IconPlus aria-hidden />}
-          disabled={disabled}
-          onClick={() => {
-            add.reset();
-            setOpen(true);
-          }}
-        />
-      </IconActionTooltip>
+      <AddButton
+        label="添加 ETF"
+        disabled={disabled}
+        onClick={() => {
+          add.reset();
+          setOpen(true);
+        }}
+      />
       <Modal
         title="添加 ETF"
         className={styles.dialog}

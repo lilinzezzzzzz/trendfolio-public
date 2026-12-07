@@ -1,15 +1,17 @@
-import { Button, Input } from '@douyinfe/semi-ui';
+import { Input } from '@douyinfe/semi-ui';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
-import { IconRefresh, IconSearch } from '@douyinfe/semi-icons';
+import { IconSearch } from '@douyinfe/semi-icons';
 
 import { researchQueries, removeResearchTarget, invalidateResearchData } from '@/api/research';
+import { RefreshButton } from '@/components/refresh-button';
 import type { ResearchTarget } from '@/api/types';
 import { DataTable } from '@/components/data-table';
 import { Feedback } from '@/components/feedback-message';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { Failure } from '@/components/query-state';
+import { RemoveButton } from '@/components/remove-button';
 import { AddTargetDialog } from '@/features/data-center/components/add-target-dialog';
 import { MaterialState } from '@/features/data-center/components/material-state';
 import { RemoveTargetDialog } from '@/features/data-center/components/remove-target-dialog';
@@ -184,39 +186,21 @@ function TargetList() {
               title: '操作',
               cell: (row) => (
                 <div className="row-actions">
-                  <Button
-                    theme="outline"
-                    size="small"
-                    icon={
-                      <IconRefresh
-                        aria-hidden
-                        className={
-                          update.mutation.isPending && update.mutation.variables === row.symbol
-                            ? 'is-spinning'
-                            : undefined
-                        }
-                      />
-                    }
-                    aria-label={`更新 ${row.symbol}`}
+                  <RefreshButton
+                    label={`更新 ${row.symbol}`}
+                    busy={update.mutation.isPending && update.mutation.variables === row.symbol}
                     disabled={update.mutation.isPending || remove.isPending}
                     onClick={() => update.mutation.mutate(row.symbol)}
-                  >
-                    更新
-                  </Button>
-                  <Button
-                    theme="borderless"
-                    size="small"
-                    type="danger"
-                    aria-label={`移出 ${row.symbol}`}
+                  />
+                  <RemoveButton
+                    label={`移出 ${row.symbol}`}
                     disabled={remove.isPending || update.mutation.isPending}
                     onClick={(event) => {
                       removeTrigger.current = event.currentTarget;
                       remove.reset();
                       setRemoving(row);
                     }}
-                  >
-                    移出
-                  </Button>
+                  />
                 </div>
               ),
             },

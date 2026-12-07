@@ -11,13 +11,22 @@ test('搜索框和添加 ETF 在宽屏和窄屏均保持同行', async ({ page }
 
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    const inputBox = await search.boundingBox();
-    const addBox = await add.boundingBox();
-    if (!inputBox || !addBox) throw new Error('搜索框和添加 ETF 按钮应可见');
-    expect(addBox.x).toBeGreaterThanOrEqual(inputBox.x + inputBox.width);
-    expect(addBox.x + addBox.width).toBeLessThanOrEqual(width);
-    expect(addBox.y + addBox.height / 2).toBeGreaterThan(inputBox.y);
-    expect(addBox.y + addBox.height / 2).toBeLessThan(inputBox.y + inputBox.height);
+    // 视口切换后，控件可能要到后续布局帧才完成对齐。
+    await expect
+      .poll(
+        async () => {
+          const [inputBox, addBox] = await Promise.all([search.boundingBox(), add.boundingBox()]);
+          if (!inputBox || !addBox) return null;
+          const buttonCenterY = addBox.y + addBox.height / 2;
+          return {
+            buttonAfterInput: addBox.x >= inputBox.x + inputBox.width,
+            buttonWithinViewport: addBox.x + addBox.width <= width,
+            sameRow: buttonCenterY > inputBox.y && buttonCenterY < inputBox.y + inputBox.height,
+          };
+        },
+        { message: `${width}px 下搜索框和添加 ETF 按钮应同行，按钮不超出视口` },
+      )
+      .toEqual({ buttonAfterInput: true, buttonWithinViewport: true, sameRow: true });
   }
 
   await search.focus();
@@ -97,13 +106,31 @@ test('标的中心列表添加和移出标的，详情可直达且不改变账�
     .getByRole('navigation', { name: '面包屑' })
     .getByRole('link', { name: '标的中心' })
     .click();
-  await page.getByRole('button', { name: '移出 123456', exact: true }).click();
+  const remove = page.getByRole('button', { name: '移出 123456', exact: true });
+  const refresh = page.getByRole('button', { name: '更新 123456', exact: true });
+  await expect(remove).toHaveText('');
+  await expect(remove).toHaveClass(/semi-button-danger/);
+  await expect(remove).toHaveClass(/semi-button-light/);
+  await expect(refresh).toHaveClass(/semi-button-light/);
+  const refreshBackground = await refresh.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await expect(remove).toHaveCSS('background-color', refreshBackground);
+  const removeColor = await remove.evaluate((el) => getComputedStyle(el).color);
+  await expect(remove).toHaveCSS('border-top-color', removeColor);
+  for (const control of [refresh, remove]) {
+    await expect(control).toHaveCSS('border-top-width', '1px');
+    await expect(control).toHaveCSS('width', '32px');
+    await expect(control).toHaveCSS('height', '32px');
+  }
+  await remove.hover();
+  await expect(page.getByRole('tooltip').filter({ hasText: '移出 123456' })).toBeVisible();
+  await remove.click();
   const confirmation = page.getByRole('dialog', { name: '移出观察列表', exact: true });
   await expect(confirmation.getByRole('button', { name: /^取\s*消$/ })).toBeFocused();
   await expect(confirmation.getByText(/已有行情和研究记录会保留/)).toBeVisible();
   await confirmation.getByRole('button', { name: /^取\s*消$/ }).click();
   await expect(targetLink).toBeVisible();
-  await page.getByRole('button', { name: '移出 123456', exact: true }).click();
+  await expect(remove).toBeFocused();
+  await remove.click();
   await confirmation.getByRole('button', { name: '确认移出', exact: true }).click();
   await expect(targetLink).toHaveCount(0);
   await expect(
@@ -282,8 +309,28 @@ test('列表逐标的更新，详情更新复用有效行情并保留来源', as
   expect(await (await request.get('/api/v1/market/515880/bars')).json()).toEqual(bars);
   expect(await (await request.get('/api/v1/sync-runs')).json()).toEqual(runs);
   await page.getByRole('link', { name: /515880.*合成通信测试ETF/ }).click();
-  await page.getByRole('button', { name: '更新行情', exact: true }).click();
+  const trend = page.getByRole('region', { name: '当前趋势状态', exact: true });
+  await expect(trend).toBeVisible();
+  const snapshotPath = '/api/v1/market/515880/research';
+  const snapshot = await (await request.get(snapshotPath)).json();
+  const updatedLabel = '合成更新后的趋势状态';
+  await page.route(`**${snapshotPath}`, (route) =>
+    route.fulfill({
+      json: { ...snapshot, trend: { ...snapshot.trend, state_label: updatedLabel } },
+    }),
+  );
+  const refreshed = page.waitForResponse((response) => response.url().endsWith(snapshotPath));
+  const update = page.getByRole('button', { name: '更新行情', exact: true });
+  await expect(update).toHaveClass(/semi-button-with-icon-only/);
+  await expect(update).toHaveText('');
+  const updateHint = page.getByRole('tooltip').filter({ hasText: '更新行情' });
+  await expect(updateHint).toBeHidden();
+  await update.hover();
+  await expect(updateHint).toBeVisible();
+  await update.click();
   await expect(page.getByRole('status').filter({ hasText: '已复用本地有效行情' })).toBeVisible();
+  expect((await refreshed).status()).toBe(200);
+  await expect(trend.getByText(updatedLabel, { exact: true })).toBeVisible();
 });
 
 test('列表更新失败按行反馈，详情保留本地行情并支持手动重试', async ({ page, request }) => {

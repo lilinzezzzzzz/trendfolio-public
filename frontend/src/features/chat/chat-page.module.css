@@ -4,17 +4,6 @@
   margin-inline: auto;
 }
 
-.openAppLink {
-  inline-size: 32px;
-  justify-content: center;
-  padding-inline: 0;
-  color: var(--semi-color-text-1);
-}
-
-.openAppLink:active {
-  background: var(--semi-color-fill-1);
-}
-
 .chat {
   display: grid;
   gap: 16px;

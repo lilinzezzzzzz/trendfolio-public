@@ -1,18 +1,19 @@
-import { IconRefresh, IconTerminal } from '@douyinfe/semi-icons';
-import { Button, Switch, Tag } from '@douyinfe/semi-ui';
+import { IconTerminal } from '@douyinfe/semi-icons';
+import { Switch, Tag } from '@douyinfe/semi-ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
   agentConnection,
   agentConversationsKey,
   listAgentConversations,
-  openCodexProject,
   saveAgentSelection,
   type AgentConnection,
 } from '@/api/agent';
+import { CodexAppLink } from '@/components/codex-app-link';
 import { Section } from '@/components/content-section';
 import { Feedback } from '@/components/feedback-message';
 import { Failure, Loading } from '@/components/query-state';
+import { RefreshButton } from '@/components/refresh-button';
 import styles from './agent-settings.module.css';
 
 const checkStatuses = {
@@ -77,17 +78,13 @@ function CodexConnectionCard({ connection }: { connection: AgentConnection }) {
       {enabled && check.isError && <Feedback tone="error" title={check.error.message} />}
       {enabled && (
         <div className="inline-controls">
-          <Button
-            theme="outline"
-            icon={<IconRefresh aria-hidden />}
+          <RefreshButton
+            label="检查连接"
+            busy={check.isPending}
             disabled={busy}
             onClick={() => check.mutate()}
-          >
-            检查连接
-          </Button>
-          <a className="action-link" href={openCodexProject(connection.project_directory)}>
-            在 Codex App 中打开
-          </a>
+          />
+          <CodexAppLink projectDirectory={connection.project_directory} />
         </div>
       )}
     </article>

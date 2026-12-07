@@ -552,22 +552,6 @@ details[open] > summary {
   text-decoration: none;
 }
 
-.icon-action-link {
-  inline-size: 32px;
-  justify-content: center;
-  padding-inline: 0;
-}
-
-.primary-action {
-  border-color: transparent;
-  background: var(--semi-color-primary);
-  color: var(--semi-color-white);
-}
-
-.primary-action:hover {
-  background: var(--semi-color-primary-hover);
-}
-
 .page-recovery {
   max-inline-size: 640px;
   margin-inline: auto;

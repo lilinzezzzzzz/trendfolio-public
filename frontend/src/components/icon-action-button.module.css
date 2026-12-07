@@ -1,0 +1,13 @@
+.control {
+  box-sizing: border-box;
+  flex: none;
+  align-self: center;
+}
+
+.control:global(.semi-button-light):is(:enabled, :any-link) {
+  border: 1px solid var(--icon-action-border);
+}
+
+a.control:hover {
+  text-decoration: none;
+}
