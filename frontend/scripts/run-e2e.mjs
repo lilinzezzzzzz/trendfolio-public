@@ -111,9 +111,7 @@ try {
   settings.frontend_dir = join(workDir, 'dist');
   settings.frontend_clean_output = false;
   await writeFile(configFile, stringify(settings));
-  await run(process.execPath, [packageCLI('typescript', 'bin/tsc'), '--noEmit'], {
-    cwd: frontendRoot,
-  });
+  await run('pnpm', ['run', 'typecheck'], { cwd: frontendRoot });
   const generatedViteConfig = join(workDir, 'vite.config.mjs');
   const viteFactory = pathToFileURL(join(frontendRoot, 'scripts/vite-settings.mjs')).href;
   const settingsReader = pathToFileURL(join(frontendRoot, 'scripts/project-config.mjs')).href;

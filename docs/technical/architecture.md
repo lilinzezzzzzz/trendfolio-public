@@ -80,7 +80,7 @@ pnpm --dir frontend test:config
 pnpm --dir frontend api:types:check
 ```
 
-API 契约变化时，运行 `pnpm --dir frontend api:types` 更新前端类型。生成工具通过 CLI 导出 OpenAPI，使用独立的配置读取流程，无需网页服务。`format:check` 同时检查前端、根 README、`docs/` 与 `strategies/` 下的 Markdown，以及各级 `AGENTS.md`。
+前端入口 `dev`、`typecheck`、`build` 和 `test:e2e` 会生成本地的 `frontend/src/types/api.generated.d.ts`，该文件由 Git 忽略。CI 安装后端和前端依赖后，调用 `typecheck` 或 `build` 即可生成。生成工具通过后端 CLI 导出 OpenAPI，无需启动网页服务。开发服务器运行期间若 API 契约变化，可运行 `pnpm --dir frontend api:types` 刷新。`format:check` 同时检查前端、根 README、`docs/` 与 `strategies/` 下的 Markdown，以及各级 `AGENTS.md`。
 
 ```bash
 pnpm --dir frontend exec playwright install chromium

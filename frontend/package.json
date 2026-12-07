@@ -9,12 +9,12 @@
     "pnpm": ">=9.12.2 <10"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev": "pnpm run api:types && vite",
+    "build": "pnpm run typecheck && vite build",
     "format": "prettier . ../README.md \"../docs/**/*.md\" \"../strategies/**/*.md\" \"../**/AGENTS.md\" --ignore-path ../.prettierignore --ignore-path ../.gitignore --write",
     "format:check": "prettier . ../README.md \"../docs/**/*.md\" \"../strategies/**/*.md\" \"../**/AGENTS.md\" --ignore-path ../.prettierignore --ignore-path ../.gitignore --check",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "pnpm run api:types && tsc --noEmit",
     "api:types": "node scripts/generate-api-types.mjs",
     "api:types:check": "node scripts/generate-api-types.mjs --check",
     "test:config": "node --test scripts/vite-settings.test.mjs",
