@@ -90,6 +90,9 @@ a:hover {
 }
 
 .app-shell {
+  --app-gutter: 24px;
+  /* 宽屏上保持顶栏、内容区和页脚沿同一条内容边缘对齐。 */
+  --app-inline-padding: max(var(--app-gutter), calc((100% - 1440px) / 2 + var(--app-gutter)));
   min-height: 100vh;
 }
 
@@ -130,7 +133,7 @@ a:hover {
   z-index: 10;
   inset-block-start: 0;
   min-block-size: 63px;
-  padding-inline: clamp(14px, 3vw, 32px);
+  padding-inline: var(--app-inline-padding);
   border-block-end: 1px solid var(--semi-color-border);
   background: var(--semi-color-bg-0);
 }
@@ -153,9 +156,8 @@ a:hover {
 
 .app-main {
   box-sizing: border-box;
-  max-inline-size: 1440px;
-  margin-inline: auto;
-  padding: clamp(16px, 3vw, 40px);
+  padding-block: 16px;
+  padding-inline: var(--app-inline-padding);
 }
 
 .app-main:focus {
@@ -550,6 +552,10 @@ details[open] > summary {
 }
 
 @media (max-width: 767px) {
+  .app-shell {
+    --app-gutter: 16px;
+  }
+
   .material-grid,
   .forecast-grid {
     grid-template-columns: minmax(0, 1fr);
