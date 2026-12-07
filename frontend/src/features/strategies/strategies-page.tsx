@@ -5,7 +5,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { strategyQueries } from '@/api/strategies';
 import { AddButton } from '@/components/add-button';
 import { DataTable } from '@/components/data-table';
-import { Breadcrumbs } from '@/components/page-breadcrumbs';
+import { ListPage } from '@/components/list-page';
 import { Failure } from '@/components/query-state';
 
 export default function StrategiesPage() {
@@ -13,12 +13,12 @@ export default function StrategiesPage() {
   const location = useLocation();
   const query = useQuery(strategyQueries.list);
   return (
-    <div className="page-stack">
-      <header className="page-toolbar">
-        <h1 className="sr-only">策略中心</h1>
-        <Breadcrumbs current="策略中心" />
+    <ListPage
+      title="策略中心"
+      actions={
         <AddButton label="新建策略" to="/strategy/new" state={{ listSearch: location.search }} />
-      </header>
+      }
+    >
       {query.error ? (
         <Failure
           error={query.error}
@@ -62,6 +62,6 @@ export default function StrategiesPage() {
           ]}
         />
       )}
-    </div>
+    </ListPage>
   );
 }

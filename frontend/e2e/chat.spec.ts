@@ -113,7 +113,7 @@ test('本机 Codex 保存启用和停用状态，连接检查失败后可重试'
   expect((await (await request.get('/api/v1/agent/connection')).json()).harness).toBeNull();
 });
 
-test('项目会话列表提供网页入口和已有会话的桌面深链接', async ({ page, request }) => {
+test('项目会话列表提供新建入口和桌面深链接，刷新页面会重新读取数据', async ({ page, request }) => {
   expect((await request.put('/api/v1/agent/connection', { data: { harness: null } })).ok()).toBe(
     true,
   );
@@ -126,12 +126,11 @@ test('项目会话列表提供网页入口和已有会话的桌面深链接', as
     true,
   );
   const threadId = '00000000-0000-7000-8000-000000000001';
+  let title = '合成项目会话';
   await page.route('**/api/v1/agent/conversations', (route) =>
     route.fulfill({
       json: {
-        conversations: [
-          { id: threadId, title: '合成项目会话', updated_at: '2026-11-23T08:00:00Z' },
-        ],
+        conversations: [{ id: threadId, title, updated_at: '2026-11-23T08:00:00Z' }],
         next_cursor: null,
       },
     }),
@@ -144,35 +143,36 @@ test('项目会话列表提供网页入口和已有会话的桌面深链接', as
   await expect(
     page.getByRole('link', { name: '在 Codex App 中打开 合成项目会话' }),
   ).toHaveAttribute('href', `codex://threads/${threadId}`);
-  const actions = page.getByRole('group', { name: '会话列表操作', exact: true });
-  const refresh = actions.getByRole('button', { name: '刷新会话', exact: true });
+  const header = page.getByRole('main').locator('header.page-toolbar');
+  const breadcrumbs = header.getByRole('navigation', { name: '面包屑' });
+  const actions = header.getByRole('group', { name: '会话列表操作', exact: true });
   const create = actions.getByRole('link', { name: '新建对话', exact: true });
-  await expect(refresh).toHaveClass(/semi-button-light/);
+  const table = page.getByRole('region', { name: '项目会话', exact: true });
+  await expect(header.getByRole('button', { name: '刷新会话', exact: true })).toHaveCount(0);
   await expect(create).toHaveClass(/semi-button-light/);
-  await expect(refresh).toBeEnabled();
-  const refreshBackground = await refresh.evaluate((el) => getComputedStyle(el).backgroundColor);
-  await expect(create).toHaveCSS('background-color', refreshBackground);
   await expect(create).toHaveAttribute('href', '/chat/conversations');
-  for (const control of [refresh, create]) {
-    await expect(control).toHaveCSS('width', '32px');
-    await expect(control).toHaveCSS('height', '32px');
-    await expect(control).toHaveCSS('border-top-width', '1px');
-  }
+  await expect(create).toHaveCSS('width', '32px');
+  await expect(create).toHaveCSS('height', '32px');
+  await expect(create).toHaveCSS('border-top-width', '1px');
   await page.setViewportSize({ width: 320, height: 844 });
   await expect
     .poll(async () => {
-      const [a, b] = await Promise.all([refresh.boundingBox(), create.boundingBox()]);
-      return !!(a && b && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) <= 1);
+      const [crumbBox, createBox, tableBox] = await Promise.all([
+        breadcrumbs.boundingBox(),
+        create.boundingBox(),
+        table.boundingBox(),
+      ]);
+      if (!crumbBox || !createBox || !tableBox) return null;
+      return {
+        belowBreadcrumbs: createBox.y >= crumbBox.y + crumbBox.height,
+        alignedRight: Math.abs(createBox.x + createBox.width - tableBox.x - tableBox.width) <= 1,
+      };
     })
-    .toBe(true);
-  const refreshed = page.waitForResponse((response) =>
-    response.url().endsWith('/api/v1/agent/conversations'),
-  );
-  await refresh.click();
-  expect((await refreshed).ok()).toBe(true);
+    .toEqual({ belowBreadcrumbs: true, alignedRight: true });
   await expect(page.getByRole('link', { name: '在 Codex App 中新建' })).toHaveCount(0);
+  title = '刷新后的合成项目会话';
   await page.reload();
-  await expect(page.getByRole('link', { name: '合成项目会话', exact: true })).toBeVisible();
+  await expect(table.getByRole('link', { name: title, exact: true })).toBeVisible();
   expect((await request.put('/api/v1/agent/connection', { data: { harness: null } })).ok()).toBe(
     true,
   );

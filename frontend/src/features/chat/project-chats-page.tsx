@@ -1,37 +1,16 @@
 import { Button } from '@douyinfe/semi-ui';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { agentConnection, agentConversationsKey, listAgentConversations } from '@/api/agent';
 import { AddButton } from '@/components/add-button';
 import { CodexAppLink } from '@/components/codex-app-link';
 import { DataTable } from '@/components/data-table';
-import { Breadcrumbs } from '@/components/page-breadcrumbs';
+import { ListPage } from '@/components/list-page';
 import { EmptyState, Failure, Loading } from '@/components/query-state';
-import { RefreshButton } from '@/components/refresh-button';
 import { marketTimestamp } from '@/lib/format';
 
-function ProjectChatsHeader({
-  showActions,
-  refresh,
-}: {
-  showActions: boolean;
-  refresh?: ReactNode;
-}) {
-  return (
-    <header className="page-toolbar">
-      <h1 className="sr-only">Codex 对话</h1>
-      <Breadcrumbs current="Codex 对话" />
-      {showActions && (
-        <div className="inline-controls" role="group" aria-label="会话列表操作">
-          {refresh}
-          <AddButton label="新建对话" to="/chat/conversations" />
-        </div>
-      )}
-    </header>
-  );
-}
+const newConversationAction = <AddButton label="新建对话" to="/chat/conversations" />;
 
 function ProjectChats({ directory }: { directory: string }) {
   const query = useInfiniteQuery({
@@ -43,20 +22,7 @@ function ProjectChats({ directory }: { directory: string }) {
   });
   const rows = query.data?.pages.flatMap((page) => page.conversations) ?? [];
   return (
-    <>
-      <ProjectChatsHeader
-        showActions
-        refresh={
-          !query.isError && (
-            <RefreshButton
-              label="刷新会话"
-              busy={query.isFetching}
-              disabled={query.isFetching}
-              onClick={() => void query.refetch()}
-            />
-          )
-        }
-      />
+    <ListPage title="Codex 对话" actionsLabel="会话列表操作" actions={newConversationAction}>
       <section className="content-stack" aria-label="Trendfolio 会话">
         {query.isError && (
           <Failure
@@ -104,31 +70,31 @@ function ProjectChats({ directory }: { directory: string }) {
           </div>
         )}
       </section>
-    </>
+    </ListPage>
   );
 }
 
 export default function ProjectChatsPage() {
   const connection = useQuery(agentConnection);
   const selected = connection.data?.harness ? connection.data : null;
+  if (connection.isSuccess && selected) {
+    return <ProjectChats directory={selected.project_directory} />;
+  }
   return (
-    <div className="page-stack">
-      {connection.isSuccess && selected ? (
-        <ProjectChats directory={selected.project_directory} />
+    <ListPage
+      title="Codex 对话"
+      actionsLabel="会话列表操作"
+      actions={selected && newConversationAction}
+    >
+      {connection.isPending ? (
+        <Loading />
+      ) : connection.isError ? (
+        <Failure error={connection.error} onRetry={() => void connection.refetch()} />
       ) : (
-        <>
-          <ProjectChatsHeader showActions={!!selected} />
-          {connection.isPending ? (
-            <Loading />
-          ) : connection.isError ? (
-            <Failure error={connection.error} onRetry={() => void connection.refetch()} />
-          ) : (
-            <EmptyState>
-              <Link to="/settings">在本地设置选择 Codex</Link>
-            </EmptyState>
-          )}
-        </>
+        <EmptyState>
+          <Link to="/settings">在本地设置选择 Codex</Link>
+        </EmptyState>
       )}
-    </div>
+    </ListPage>
   );
 }

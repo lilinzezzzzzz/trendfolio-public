@@ -3,11 +3,18 @@ import { seedResearchData } from './fixtures/research-data';
 
 test.beforeAll(seedResearchData);
 
-test('搜索框和添加 ETF 在宽屏和窄屏均保持同行', async ({ page }) => {
+test('宽屏和窄屏的列表页头将搜索和添加 ETF 放在面包屑下方的同一行', async ({ page }) => {
   await page.goto('/');
-  const search = page.getByRole('searchbox', { name: '搜索研究标的' });
-  const add = page.getByRole('button', { name: '添加 ETF', exact: true });
+  const header = page.getByRole('main').locator('header.page-toolbar');
+  const breadcrumbs = header.getByRole('navigation', { name: '面包屑' });
+  const search = header.getByRole('search');
+  const input = search.getByRole('searchbox', { name: '搜索研究标的' });
+  const add = header.getByRole('button', { name: '添加 ETF', exact: true });
+  const table = page.getByRole('region', { name: 'ETF 观察列表' });
   await expect(add).toBeEnabled();
+  await expect(table).toBeVisible();
+  await expect(page.getByText('日历可用', { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/最近应完成交易日/)).toHaveCount(0);
 
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 800 });
@@ -15,23 +22,43 @@ test('搜索框和添加 ETF 在宽屏和窄屏均保持同行', async ({ page }
     await expect
       .poll(
         async () => {
-          const [inputBox, addBox] = await Promise.all([search.boundingBox(), add.boundingBox()]);
-          if (!inputBox || !addBox) return null;
-          const buttonCenterY = addBox.y + addBox.height / 2;
+          const [crumbBox, searchBox, addBox, tableBox] = await Promise.all([
+            breadcrumbs.boundingBox(),
+            search.boundingBox(),
+            add.boundingBox(),
+            table.boundingBox(),
+          ]);
+          if (!crumbBox || !searchBox || !addBox || !tableBox) return null;
           return {
-            buttonAfterInput: addBox.x >= inputBox.x + inputBox.width,
-            buttonWithinViewport: addBox.x + addBox.width <= width,
-            sameRow: buttonCenterY > inputBox.y && buttonCenterY < inputBox.y + inputBox.height,
+            belowBreadcrumbs: searchBox.y >= crumbBox.y + crumbBox.height,
+            sameRow:
+              Math.abs(searchBox.y + searchBox.height / 2 - (addBox.y + addBox.height / 2)) <= 1,
+            aboveTable: searchBox.y + searchBox.height <= tableBox.y,
+            alignedWithTable: Math.abs(searchBox.x - tableBox.x) <= 1,
+            buttonAfterSearch: addBox.x >= searchBox.x + searchBox.width,
+            buttonAlignedRight:
+              Math.abs(addBox.x + addBox.width - tableBox.x - tableBox.width) <= 1,
+            withinViewport: addBox.x + addBox.width <= width,
           };
         },
-        { message: `${width}px 下搜索框和添加 ETF 按钮应同行，按钮不超出视口` },
+        { message: `${width}px 下搜索框和添加按钮应在第二行分别对齐列表两侧` },
       )
-      .toEqual({ buttonAfterInput: true, buttonWithinViewport: true, sameRow: true });
+      .toEqual({
+        belowBreadcrumbs: true,
+        sameRow: true,
+        aboveTable: true,
+        alignedWithTable: true,
+        buttonAfterSearch: true,
+        buttonAlignedRight: true,
+        withinViewport: true,
+      });
   }
 
-  await search.focus();
+  await input.focus();
   await page.keyboard.press('Tab');
   await expect(add).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(table).toBeFocused();
 });
 
 test('新增 ETF 只悬停时可按 Esc 关闭提示并保留搜索框焦点', async ({ page }) => {
@@ -376,7 +403,7 @@ test('列表更新失败按行反馈，详情保留本地行情并支持手动�
   ).toHaveCount(0);
 });
 
-test('空列表提供添加弹窗，日历读取失败不冒充可用', async ({ page, request }) => {
+test('空列表提供添加弹窗，日历异常和资料读取失败继续可见', async ({ page, request }) => {
   const syncRequests: string[] = [];
   page.on('request', (request) => {
     if (new URL(request.url()).pathname === '/api/v1/sync-runs') syncRequests.push(request.url());
@@ -397,6 +424,8 @@ test('空列表提供添加弹窗，日历读取失败不冒充可用', async ({
   await page.goto('/');
   await expect(page.getByText('尚无研究标的，点击 + 添加 ETF。', { exact: true })).toBeVisible();
   await expect(page.getByText('日历待核实', { exact: true })).toBeVisible();
+  await expect(page.getByText('synthetic-calendar-missing', { exact: true })).toBeVisible();
+  await expect(page.getByText(/最近应完成交易日/)).toHaveCount(0);
   await page.getByRole('button', { name: '添加 ETF', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '添加 ETF', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');

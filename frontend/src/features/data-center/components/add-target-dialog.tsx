@@ -3,9 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, Input, Modal } from '@douyinfe/semi-ui';
 
 import { addResearchTarget, invalidateResearchData } from '@/api/research';
-import type { ResearchTarget } from '@/api/types';
+import type { ResearchTargetResult } from '@/api/types';
 import { AddButton } from '@/components/add-button';
-import { Feedback } from '@/components/feedback-message';
 import { Failure } from '@/components/query-state';
 import styles from './add-target-dialog.module.css';
 
@@ -14,12 +13,11 @@ export function AddTargetDialog({
   onAdded,
 }: {
   disabled: boolean;
-  onAdded: (target: ResearchTarget) => void;
+  onAdded: (result: ResearchTargetResult) => void;
 }) {
   const [symbol, setSymbol] = useState('');
   const [name, setName] = useState('');
   const [open, setOpen] = useState(false);
-  const [warning, setWarning] = useState('');
   const cache = useQueryClient();
   const add = useMutation({
     mutationFn: addResearchTarget,
@@ -28,8 +26,7 @@ export function AddTargetDialog({
       setOpen(false);
       setSymbol('');
       setName('');
-      onAdded(result.target);
-      setWarning(result.context_warning ?? '');
+      onAdded(result);
     },
   });
 
@@ -130,7 +127,6 @@ export function AddTargetDialog({
           </div>
         </form>
       </Modal>
-      {warning && <Feedback tone="warning" title={warning} />}
     </>
   );
 }

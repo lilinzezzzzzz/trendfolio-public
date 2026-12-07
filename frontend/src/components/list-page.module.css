@@ -1,0 +1,21 @@
+.toolbar:global(.page-toolbar) {
+  flex-flow: column nowrap;
+  align-items: stretch;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search {
+  flex: 0 1 360px;
+  min-inline-size: 0;
+}
+
+.actions {
+  flex: none;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+}

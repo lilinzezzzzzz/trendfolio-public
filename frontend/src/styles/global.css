@@ -378,19 +378,6 @@ a:hover {
   font-weight: 400;
 }
 
-.target-list-controls {
-  display: grid;
-  flex: 0 1 360px;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  min-inline-size: 0;
-  gap: 8px;
-}
-
-.target-list-controls > .feedback-banner {
-  grid-column: 1 / -1;
-}
-
 .target-actions {
   display: grid;
   grid-template-columns: minmax(0, 208px) auto;

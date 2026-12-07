@@ -9,7 +9,7 @@ import { RefreshButton } from '@/components/refresh-button';
 import type { ResearchTarget } from '@/api/types';
 import { DataTable } from '@/components/data-table';
 import { Feedback } from '@/components/feedback-message';
-import { Breadcrumbs } from '@/components/page-breadcrumbs';
+import { ListPage } from '@/components/list-page';
 import { Failure } from '@/components/query-state';
 import { RemoveButton } from '@/components/remove-button';
 import { AddTargetDialog } from '@/features/data-center/components/add-target-dialog';
@@ -33,6 +33,7 @@ function TargetList() {
   const location = useLocation();
   const search = params.get('q') ?? '';
   const [notice, setNotice] = useState('');
+  const [addWarning, setAddWarning] = useState('');
   const [removing, setRemoving] = useState<ResearchTarget>();
   const searchInput = useRef<HTMLInputElement>(null);
   const removeTrigger = useRef<HTMLButtonElement>(null);
@@ -55,39 +56,41 @@ function TargetList() {
   );
   const materials = new Map(inventory.data?.materials.map((row) => [row.symbol, row]));
   return (
-    <div className="page-stack">
-      <header className="page-toolbar">
-        <h1 className="sr-only">标的中心</h1>
-        <Breadcrumbs current="标的中心" />
-        <div className="target-list-controls">
-          <search>
-            <Input
-              ref={searchInput}
-              type="search"
-              prefix={<IconSearch aria-hidden />}
-              aria-label="搜索研究标的"
-              placeholder="搜索名称或代码…"
-              name="q"
-              value={search}
-              onChange={(value) => {
-                // 输入值由 URL 驱动；同步导航，避免过渡期间旧值覆盖连续键入。
-                setParams(value ? { q: value } : {}, {
-                  replace: true,
-                  preventScrollReset: true,
-                  flushSync: true,
-                });
-              }}
-            />
-          </search>
-          <AddTargetDialog
-            disabled={
-              !targets.data || !!targets.error || update.mutation.isPending || remove.isPending
-            }
-            onAdded={(target) => setNotice(`已添加 ${target.name}（${target.symbol}）`)}
-          />
-        </div>
-      </header>
+    <ListPage
+      title="标的中心"
+      search={
+        <Input
+          ref={searchInput}
+          type="search"
+          prefix={<IconSearch aria-hidden />}
+          aria-label="搜索研究标的"
+          placeholder="搜索名称或代码…"
+          name="q"
+          value={search}
+          onChange={(value) => {
+            // 输入值由 URL 驱动；同步导航，避免过渡期间旧值覆盖连续键入。
+            setParams(value ? { q: value } : {}, {
+              replace: true,
+              preventScrollReset: true,
+              flushSync: true,
+            });
+          }}
+        />
+      }
+      actions={
+        <AddTargetDialog
+          disabled={
+            !targets.data || !!targets.error || update.mutation.isPending || remove.isPending
+          }
+          onAdded={({ target, context_warning }) => {
+            setNotice(`已添加 ${target.name}（${target.symbol}）`);
+            setAddWarning(context_warning ?? '');
+          }}
+        />
+      }
+    >
       {notice && <Feedback tone="success" title={notice} />}
+      {addWarning && <Feedback tone="warning" title={addWarning} />}
       {inventory.error ? (
         <Failure
           error={inventory.error}
@@ -96,14 +99,10 @@ function TargetList() {
           retrying={inventory.isFetching}
         />
       ) : (
-        inventory.data && (
-          <div className="metadata">
-            <span>{inventory.data.calendar_warning ? '日历待核实' : '日历可用'}</span>
-            <span>最近应完成交易日：{inventory.data.expected_session ?? '无法确认'}</span>
-            {inventory.data.calendar_warning && (
-              <span className="warning-text">{inventory.data.calendar_warning}</span>
-            )}
-          </div>
+        inventory.data?.calendar_warning && (
+          <Feedback tone="warning" title="日历待核实">
+            {inventory.data.calendar_warning}
+          </Feedback>
         )
       )}
       {targets.error ? (
@@ -220,6 +219,6 @@ function TargetList() {
           else searchInput.current?.focus();
         }}
       />
-    </div>
+    </ListPage>
   );
 }
