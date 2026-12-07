@@ -92,6 +92,41 @@ test('折叠侧栏保留品牌可访问名称，移动导航提供可见关闭�
   await expect(toggle).toBeFocused();
 });
 
+test('顶栏、列表与页脚在手机、桌面和宽屏对齐', async ({ page }) => {
+  await page.goto('/');
+  const main = page.getByRole('main');
+  const toolbar = main.locator('header.page-toolbar');
+  const list = main.getByRole('region', { name: 'ETF 观察列表' });
+  const sections = [page.getByRole('banner'), main, page.getByRole('contentinfo')];
+  await expect(list).toBeVisible();
+
+  for (const { width, gutter } of [
+    { width: 1280, gutter: 24 },
+    { width: 1920, gutter: 24 },
+    { width: 390, gutter: 16 },
+  ]) {
+    await page.setViewportSize({ width, height: 844 });
+    const columnWidth = await page
+      .locator('.app-column')
+      .evaluate((element) => element.clientWidth);
+    const inset = gutter + Math.max(0, (columnWidth - 1440) / 2);
+    for (const section of sections) {
+      await expect(section).toHaveCSS('padding-inline-start', `${inset}px`);
+      await expect(section).toHaveCSS('padding-inline-end', `${inset}px`);
+    }
+    await expect(main).toHaveCSS('padding-block-start', '16px');
+    await expect
+      .poll(async () => {
+        const [toolbarBox, listBox] = await Promise.all([
+          toolbar.boundingBox(),
+          list.boundingBox(),
+        ]);
+        return toolbarBox && listBox ? listBox.y - toolbarBox.y - toolbarBox.height : null;
+      })
+      .toBe(16);
+  }
+});
+
 test('主导航页面可直达并刷新', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));

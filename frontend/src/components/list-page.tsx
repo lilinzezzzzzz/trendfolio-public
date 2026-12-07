@@ -17,7 +17,7 @@ export function ListPage({
   children: ReactNode;
 }) {
   return (
-    <div className="page-stack">
+    <div className="content-stack">
       <header className={`page-toolbar ${styles.toolbar}`}>
         <h1 className="sr-only">{title}</h1>
         <Breadcrumbs current={title} />
