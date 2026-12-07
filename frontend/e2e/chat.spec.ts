@@ -91,7 +91,11 @@ test('本机 Codex 保存启用和停用状态，连接检查失败后可重试'
   await expect(enable).toBeChecked();
   await expect(page.getByRole('status').filter({ hasText: '连接检查失败' })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: '合成 Codex 连接失败' })).toBeVisible();
-  await expect(page.getByRole('link', { name: '在 Codex App 中打开', exact: true })).toBeVisible();
+  const openProject = page.getByRole('link', { name: '在 Codex App 中打开', exact: true });
+  await expect(openProject).toHaveAttribute(
+    'href',
+    `codex://threads/new?${new URLSearchParams({ path: connection.project_directory })}`,
+  );
   expect(requests).toBe(1);
   rejectCheck = false;
   await page.getByRole('button', { name: '检查连接' }).click();
@@ -109,7 +113,13 @@ test('本机 Codex 保存启用和停用状态，连接检查失败后可重试'
   expect((await (await request.get('/api/v1/agent/connection')).json()).harness).toBeNull();
 });
 
-test('项目会话列表提供网页入口和已有会话的桌面深链接', async ({ page, request }) => {
+test('项目会话列表提供新建入口和桌面深链接，刷新页面会重新读取数据', async ({ page, request }) => {
+  const connectionReads: string[] = [];
+  page.on('request', (sent) => {
+    if (sent.method() === 'GET' && new URL(sent.url()).pathname === '/api/v1/agent/connection') {
+      connectionReads.push(sent.url());
+    }
+  });
   expect((await request.put('/api/v1/agent/connection', { data: { harness: null } })).ok()).toBe(
     true,
   );
@@ -122,17 +132,28 @@ test('项目会话列表提供网页入口和已有会话的桌面深链接', as
     true,
   );
   const threadId = '00000000-0000-7000-8000-000000000001';
-  await page.route('**/api/v1/agent/conversations', (route) =>
-    route.fulfill({
+  let title = '合成项目会话';
+  let listUnavailable = true;
+  await page.route('**/api/v1/agent/conversations', (route) => {
+    if (listUnavailable) {
+      return route.fulfill({
+        status: 503,
+        json: { code: 'AGENT_UNAVAILABLE', message: '合成会话读取失败' },
+      });
+    }
+    return route.fulfill({
       json: {
-        conversations: [
-          { id: threadId, title: '合成项目会话', updated_at: '2026-11-23T08:00:00Z' },
-        ],
+        conversations: [{ id: threadId, title, updated_at: '2026-11-23T08:00:00Z' }],
         next_cursor: null,
       },
-    }),
-  );
+    });
+  });
   await page.reload();
+  const failure = page.getByRole('alert').filter({ hasText: '合成会话读取失败' });
+  await expect(failure).toBeVisible();
+  await expect(page.getByRole('link', { name: '新建对话', exact: true })).toBeVisible();
+  listUnavailable = false;
+  await failure.getByRole('button', { name: '重试', exact: true }).click();
   await expect(page.getByRole('link', { name: '合成项目会话', exact: true })).toHaveAttribute(
     'href',
     `/chat/conversations/${threadId}`,
@@ -140,16 +161,49 @@ test('项目会话列表提供网页入口和已有会话的桌面深链接', as
   await expect(
     page.getByRole('link', { name: '在 Codex App 中打开 合成项目会话' }),
   ).toHaveAttribute('href', `codex://threads/${threadId}`);
-  await expect(page.getByRole('link', { name: '新建对话', exact: true })).toHaveAttribute(
-    'href',
-    '/chat/conversations',
-  );
+  const header = page.getByRole('main').locator('header.page-toolbar');
+  const breadcrumbs = header.getByRole('navigation', { name: '面包屑' });
+  const actions = header.getByRole('group', { name: '会话列表操作', exact: true });
+  const create = actions.getByRole('link', { name: '新建对话', exact: true });
+  const table = page.getByRole('region', { name: '项目会话', exact: true });
+  await expect(header.getByRole('button', { name: '刷新会话', exact: true })).toHaveCount(0);
+  await expect(create).toHaveClass(/semi-button-light/);
+  await expect(create).toHaveAttribute('href', '/chat/conversations');
+  await expect(create).toHaveCSS('width', '32px');
+  await expect(create).toHaveCSS('height', '32px');
+  await expect(create).toHaveCSS('border-top-width', '1px');
+  await page.setViewportSize({ width: 320, height: 844 });
+  await expect
+    .poll(async () => {
+      const [crumbBox, createBox, tableBox] = await Promise.all([
+        breadcrumbs.boundingBox(),
+        create.boundingBox(),
+        table.boundingBox(),
+      ]);
+      if (!crumbBox || !createBox || !tableBox) return null;
+      return {
+        belowBreadcrumbs: createBox.y >= crumbBox.y + crumbBox.height,
+        alignedRight: Math.abs(createBox.x + createBox.width - tableBox.x - tableBox.width) <= 1,
+      };
+    })
+    .toEqual({ belowBreadcrumbs: true, alignedRight: true });
   await expect(page.getByRole('link', { name: '在 Codex App 中新建' })).toHaveCount(0);
+  title = '刷新后的合成项目会话';
   await page.reload();
-  await expect(page.getByRole('link', { name: '合成项目会话', exact: true })).toBeVisible();
-  expect((await request.put('/api/v1/agent/connection', { data: { harness: null } })).ok()).toBe(
-    true,
-  );
+  await expect(table.getByRole('link', { name: title, exact: true })).toBeVisible();
+  expect(connectionReads).toEqual([]);
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const navigation = page.getByRole('navigation', { name: '主导航' });
+  await navigation.getByRole('link', { name: '本地设置', exact: true }).click();
+  const enable = page.getByRole('switch', { name: '启用本机 Codex' });
+  await expect(enable).toBeChecked();
+  await enable.press('Space');
+  await expect(page.getByRole('status').filter({ hasText: '已停用' })).toBeVisible();
+  await page.unroute('**/api/v1/agent/conversations');
+  await navigation.getByRole('link', { name: 'Codex 对话', exact: true }).click();
+  await expect(page.getByRole('link', { name: '在本地设置选择 Codex' })).toBeVisible();
+  await expect(table).toHaveCount(0);
 });
 
 test('项目会话可在网页读取、续聊和新建，刷新后仍可查看', async ({ page, request }) => {
@@ -250,6 +304,10 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
   const refresh = actions.getByRole('button', { name: '刷新消息' });
   const openApp = actions.getByRole('link', { name: '在 Codex App 中打开' });
   await expect(openApp).toHaveAttribute('href', `codex://threads/${existing}`);
+  await expect(openApp).toHaveClass(/semi-button-light/);
+  await expect(openApp).toHaveCSS('border-top-width', '1px');
+  await expect(openApp).toHaveCSS('width', '32px');
+  await expect(openApp).toHaveCSS('height', '32px');
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);

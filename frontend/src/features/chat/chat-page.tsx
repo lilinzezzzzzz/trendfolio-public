@@ -1,10 +1,8 @@
-import { IconPlus } from '@douyinfe/semi-icons';
-import { Button } from '@douyinfe/semi-ui';
 import { useEffect, useRef, useState } from 'react';
 
 import { ApiError, api } from '@/api/client';
+import { AddButton } from '@/components/add-button';
 import { Feedback } from '@/components/feedback-message';
-import { IconActionTooltip } from '@/components/icon-action-tooltip';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { ChatComposer } from '@/features/chat/chat-composer';
 import type { components } from '@/types/api.generated';
@@ -82,14 +80,7 @@ export default function ChatPage() {
       <header className="page-toolbar">
         <h1 className="sr-only">临时对话</h1>
         <Breadcrumbs parents={[{ label: 'Codex 对话', to: '/chat' }]} current="临时对话" />
-        <IconActionTooltip label="新建对话">
-          <Button
-            theme="outline"
-            icon={<IconPlus aria-hidden />}
-            disabled={pending}
-            onClick={newChat}
-          />
-        </IconActionTooltip>
+        <AddButton label="新建对话" disabled={pending} onClick={newChat} />
       </header>
       <section className={`${styles.chat} ${styles.temporaryChat}`} aria-label="Codex 对话内容">
         <p className="secondary-text small-text">

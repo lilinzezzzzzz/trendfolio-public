@@ -123,6 +123,7 @@ class Settings(ConfigSection):
     _source_file: Path | None = PrivateAttr(default=None)
     research: ResearchSettings
     agent_tasks_enabled: bool = False
+    agent_target_research_enabled: bool = False
     agent_task_codex_version: str | None = Field(default=None, min_length=1)
     security: SecuritySettings
     data_dir: ProjectPath
@@ -162,6 +163,10 @@ class Settings(ConfigSection):
             },
         )
         return self
+
+    @property
+    def target_research_submission_enabled(self) -> bool:
+        return self.agent_tasks_enabled and self.agent_target_research_enabled
 
     @property
     def database_path(self) -> Path:

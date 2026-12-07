@@ -1,15 +1,17 @@
-import { Button, Input } from '@douyinfe/semi-ui';
+import { Input } from '@douyinfe/semi-ui';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
-import { IconRefresh, IconSearch } from '@douyinfe/semi-icons';
+import { IconSearch } from '@douyinfe/semi-icons';
 
 import { researchQueries, removeResearchTarget, invalidateResearchData } from '@/api/research';
+import { RefreshButton } from '@/components/refresh-button';
 import type { ResearchTarget } from '@/api/types';
 import { DataTable } from '@/components/data-table';
 import { Feedback } from '@/components/feedback-message';
-import { Breadcrumbs } from '@/components/page-breadcrumbs';
+import { ListPage } from '@/components/list-page';
 import { Failure } from '@/components/query-state';
+import { RemoveButton } from '@/components/remove-button';
 import { AddTargetDialog } from '@/features/data-center/components/add-target-dialog';
 import { MaterialState } from '@/features/data-center/components/material-state';
 import { RemoveTargetDialog } from '@/features/data-center/components/remove-target-dialog';
@@ -30,7 +32,7 @@ function TargetList() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const search = params.get('q') ?? '';
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ message: string; warning: string | null }>();
   const [removing, setRemoving] = useState<ResearchTarget>();
   const searchInput = useRef<HTMLInputElement>(null);
   const removeTrigger = useRef<HTMLButtonElement>(null);
@@ -43,9 +45,10 @@ function TargetList() {
     onSuccess: async (result, symbol) => {
       await invalidateResearchData(cache);
       setRemoving(undefined);
-      setNotice(
-        `已从观察列表移出 ${symbol}，已有行情和研究记录保留${result.context_warning ? `。${result.context_warning}` : ''}`,
-      );
+      setNotice({
+        message: `已从观察列表移出 ${symbol}，已有行情和研究记录保留`,
+        warning: result.context_warning,
+      });
     },
   });
   const rows = (targets.data ?? []).filter((row) =>
@@ -53,39 +56,43 @@ function TargetList() {
   );
   const materials = new Map(inventory.data?.materials.map((row) => [row.symbol, row]));
   return (
-    <div className="page-stack">
-      <header className="page-toolbar">
-        <h1 className="sr-only">标的中心</h1>
-        <Breadcrumbs current="标的中心" />
-        <div className="target-list-controls">
-          <search>
-            <Input
-              ref={searchInput}
-              type="search"
-              prefix={<IconSearch aria-hidden />}
-              aria-label="搜索研究标的"
-              placeholder="搜索名称或代码…"
-              name="q"
-              value={search}
-              onChange={(value) => {
-                // 输入值由 URL 驱动；同步导航，避免过渡期间旧值覆盖连续键入。
-                setParams(value ? { q: value } : {}, {
-                  replace: true,
-                  preventScrollReset: true,
-                  flushSync: true,
-                });
-              }}
-            />
-          </search>
-          <AddTargetDialog
-            disabled={
-              !targets.data || !!targets.error || update.mutation.isPending || remove.isPending
-            }
-            onAdded={(target) => setNotice(`已添加 ${target.name}（${target.symbol}）`)}
-          />
-        </div>
-      </header>
-      {notice && <Feedback tone="success" title={notice} />}
+    <ListPage
+      title="标的中心"
+      search={
+        <Input
+          ref={searchInput}
+          type="search"
+          prefix={<IconSearch aria-hidden />}
+          aria-label="搜索研究标的"
+          placeholder="搜索名称或代码…"
+          name="q"
+          value={search}
+          onChange={(value) => {
+            // 输入值由 URL 驱动；同步导航，避免过渡期间旧值覆盖连续键入。
+            setParams(value ? { q: value } : {}, {
+              replace: true,
+              preventScrollReset: true,
+              flushSync: true,
+            });
+          }}
+        />
+      }
+      actions={
+        <AddTargetDialog
+          disabled={
+            !targets.data || !!targets.error || update.mutation.isPending || remove.isPending
+          }
+          onAdded={({ target, context_warning }) => {
+            setNotice({
+              message: `已添加 ${target.name}（${target.symbol}）`,
+              warning: context_warning,
+            });
+          }}
+        />
+      }
+    >
+      {notice && <Feedback tone="success" title={notice.message} />}
+      {notice?.warning && <Feedback tone="warning" title={notice.warning} />}
       {inventory.error ? (
         <Failure
           error={inventory.error}
@@ -94,14 +101,10 @@ function TargetList() {
           retrying={inventory.isFetching}
         />
       ) : (
-        inventory.data && (
-          <div className="metadata">
-            <span>{inventory.data.calendar_warning ? '日历待核实' : '日历可用'}</span>
-            <span>最近应完成交易日：{inventory.data.expected_session ?? '无法确认'}</span>
-            {inventory.data.calendar_warning && (
-              <span className="warning-text">{inventory.data.calendar_warning}</span>
-            )}
-          </div>
+        inventory.data?.calendar_warning && (
+          <Feedback tone="warning" title="日历待核实">
+            {inventory.data.calendar_warning}
+          </Feedback>
         )
       )}
       {targets.error ? (
@@ -184,39 +187,21 @@ function TargetList() {
               title: '操作',
               cell: (row) => (
                 <div className="row-actions">
-                  <Button
-                    theme="outline"
-                    size="small"
-                    icon={
-                      <IconRefresh
-                        aria-hidden
-                        className={
-                          update.mutation.isPending && update.mutation.variables === row.symbol
-                            ? 'is-spinning'
-                            : undefined
-                        }
-                      />
-                    }
-                    aria-label={`更新 ${row.symbol}`}
+                  <RefreshButton
+                    label={`更新 ${row.symbol}`}
+                    busy={update.mutation.isPending && update.mutation.variables === row.symbol}
                     disabled={update.mutation.isPending || remove.isPending}
                     onClick={() => update.mutation.mutate(row.symbol)}
-                  >
-                    更新
-                  </Button>
-                  <Button
-                    theme="borderless"
-                    size="small"
-                    type="danger"
-                    aria-label={`移出 ${row.symbol}`}
+                  />
+                  <RemoveButton
+                    label={`移出 ${row.symbol}`}
                     disabled={remove.isPending || update.mutation.isPending}
                     onClick={(event) => {
                       removeTrigger.current = event.currentTarget;
                       remove.reset();
                       setRemoving(row);
                     }}
-                  >
-                    移出
-                  </Button>
+                  />
                 </div>
               ),
             },
@@ -236,6 +221,6 @@ function TargetList() {
           else searchInput.current?.focus();
         }}
       />
-    </div>
+    </ListPage>
   );
 }

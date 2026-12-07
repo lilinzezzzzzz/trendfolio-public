@@ -1,12 +1,10 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { IconPlus } from '@douyinfe/semi-icons';
 import { Button, Input, Modal } from '@douyinfe/semi-ui';
 
 import { addResearchTarget, invalidateResearchData } from '@/api/research';
-import type { ResearchTarget } from '@/api/types';
-import { Feedback } from '@/components/feedback-message';
-import { IconActionTooltip } from '@/components/icon-action-tooltip';
+import type { ResearchTargetResult } from '@/api/types';
+import { AddButton } from '@/components/add-button';
 import { Failure } from '@/components/query-state';
 import styles from './add-target-dialog.module.css';
 
@@ -15,12 +13,11 @@ export function AddTargetDialog({
   onAdded,
 }: {
   disabled: boolean;
-  onAdded: (target: ResearchTarget) => void;
+  onAdded: (result: ResearchTargetResult) => void;
 }) {
   const [symbol, setSymbol] = useState('');
   const [name, setName] = useState('');
   const [open, setOpen] = useState(false);
-  const [warning, setWarning] = useState('');
   const cache = useQueryClient();
   const add = useMutation({
     mutationFn: addResearchTarget,
@@ -29,8 +26,7 @@ export function AddTargetDialog({
       setOpen(false);
       setSymbol('');
       setName('');
-      onAdded(result.target);
-      setWarning(result.context_warning ?? '');
+      onAdded(result);
     },
   });
 
@@ -40,17 +36,14 @@ export function AddTargetDialog({
 
   return (
     <>
-      <IconActionTooltip label="添加 ETF">
-        <Button
-          theme="solid"
-          icon={<IconPlus aria-hidden />}
-          disabled={disabled}
-          onClick={() => {
-            add.reset();
-            setOpen(true);
-          }}
-        />
-      </IconActionTooltip>
+      <AddButton
+        label="添加 ETF"
+        disabled={disabled}
+        onClick={() => {
+          add.reset();
+          setOpen(true);
+        }}
+      />
       <Modal
         title="添加 ETF"
         className={styles.dialog}
@@ -134,7 +127,6 @@ export function AddTargetDialog({
           </div>
         </form>
       </Modal>
-      {warning && <Feedback tone="warning" title={warning} />}
     </>
   );
 }

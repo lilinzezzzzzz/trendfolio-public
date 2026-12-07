@@ -114,6 +114,8 @@ TRENDFOLIO_VITE_CONFIG_FILE=frontend/configs/vite.local.toml pnpm --dir frontend
 
 将 `agent_tasks_enabled` 设为 `false` 后按服务契约重启，可在当前数据库 revision 中切回旧网页发送。保留已验收的版本配置，使原范围仍可查询任务和复核遗留执行占用。执行状态未确认的项目仍返回忙碌。 [任务验收与回退](../plans/agent-tasks.md#四验收与回退)
 
+`agent_target_research_enabled` 是独立的根字段，默认关闭。Agent 任务和标的研究同时启用时，标的详情使用 Codex 研究作为默认预测入口。将标的研究开关设为 `false` 后按服务契约重启，暂停新研究提交并恢复默认的本地趋势外推。任务订阅和原版本证据继续可读。 [网页标的研究](../guides/agent-workflow.md#网页标的研究)
+
 ## 存储与配置边界
 
 本地数据库为 `.data/trendfolio.sqlite3`，研究资料为 `private/workflow`，备份为 `private/backups`；均不纳入 Git。配置严格拒绝缺项、未知字段和错误类型，相对路径以项目根解析；源码、公开构建、数据、备份、日志和研究私有路径保持双向隔离。根目录 `strategies/` 纳入源码路径保护。量价证据默认写入 `private/volume-price/`，缓存写入工作流目录。临时迁移目标也执行路径校验。

@@ -26,6 +26,8 @@ allowed_origins = [
 # 任务需通过 App Server 验收，并配置精确版本后再打开新任务提交。
 # agent_tasks_enabled = true
 # agent_task_codex_version = "<已验收的 App Server 版本>"
+# 标的详情的 Codex 预测入口独立启用，依赖上面的任务开关。
+# agent_target_research_enabled = true
 
 [application]
 title = "Trendfolio"

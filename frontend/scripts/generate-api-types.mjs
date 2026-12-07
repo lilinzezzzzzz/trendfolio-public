@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import openapiTS, { astToString } from 'openapi-typescript';
 import { configFile } from './project-config.mjs';
@@ -52,20 +52,26 @@ try {
       .join('\n'),
   );
   const contents = '// 由 pnpm api:types 自动生成，请勿手动修改。\n' + declarations;
-  if (check) {
-    const current = await readFile(output, 'utf8').catch((error) => {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    });
-    if (current !== contents) {
-      console.error('API types are stale. Run: pnpm --dir frontend api:types');
-      process.exitCode = 1;
-    } else {
-      console.log('API types are current.');
-    }
+  const current = await readFile(output, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (current === contents) {
+    console.log('API types are current.');
+  } else if (check) {
+    console.error('API types are stale. Run: pnpm --dir frontend api:types');
+    process.exitCode = 1;
   } else {
-    await mkdir(dirname(output), { recursive: true });
-    await writeFile(output, contents);
+    const directory = dirname(output);
+    await mkdir(directory, { recursive: true });
+    const temporary = await mkdtemp(join(directory, '.api-types-'));
+    try {
+      const declaration = join(temporary, 'api.generated.d.ts');
+      await writeFile(declaration, contents);
+      await rename(declaration, output);
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
     console.log('Generated API types:', output);
   }
 } catch (error) {

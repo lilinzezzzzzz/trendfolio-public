@@ -1,11 +1,21 @@
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import ValidationError
 
 from app.domain.forecast import METHOD_NAME, METHOD_VERSION
 from app.errors import AppError
+from app.resources import SettingsDep
+from app.schemas.agent_task import AgentTaskSnapshot
+from app.schemas.target_research import (
+    TargetResearchArchiveReceipt,
+    TargetResearchEvidence,
+    TargetResearchResult,
+    TargetResearchSubmission,
+)
 from app.services.market import MarketServiceDep
+from app.services.target_research import TargetResearchServiceDep
 from app.services.trend import TrendServiceDep
 
 from ..imports import parse_market_csv
@@ -32,14 +42,66 @@ async def get_bars(
 
 @router.get("/market/{symbol}/research", response_model=ResearchSnapshot)
 async def market_research(
-    symbol: Symbol, market_service: MarketServiceDep, trend_service: TrendServiceDep
+    symbol: Symbol,
+    market_service: MarketServiceDep,
+    trend_service: TrendServiceDep,
+    settings: SettingsDep,
 ):
     await market_service.known_symbol(symbol)
     snapshot = await trend_service.research_snapshot(symbol)
     return {
         **snapshot,
         "forecast_method": {"name": METHOD_NAME, "version": METHOD_VERSION},
+        "agent_target_research_enabled": settings.target_research_submission_enabled,
     }
+
+
+@router.post("/market/{symbol}/agent-research/prepare", response_model=TargetResearchEvidence)
+async def prepare_agent_research(
+    symbol: Symbol, research: TargetResearchServiceDep
+) -> TargetResearchEvidence:
+    return await research.prepare(symbol)
+
+
+@router.post(
+    "/market/{symbol}/agent-research/tasks",
+    response_model=AgentTaskSnapshot,
+    status_code=202,
+    responses={200: {"model": AgentTaskSnapshot, "description": "读取同一提交的原任务。"}},
+)
+async def submit_agent_research(
+    symbol: Symbol,
+    payload: TargetResearchSubmission,
+    research: TargetResearchServiceDep,
+    response: Response,
+) -> AgentTaskSnapshot:
+    task, created = await research.submit(symbol, payload)
+    if not created:
+        response.status_code = 200
+    return task
+
+
+@router.get(
+    "/market/{symbol}/agent-research/tasks/{task_id}/result",
+    response_model=TargetResearchResult,
+)
+async def get_agent_research_result(
+    symbol: Symbol, task_id: UUID, research: TargetResearchServiceDep
+) -> TargetResearchResult:
+    return await research.result(symbol, task_id)
+
+
+@router.post(
+    "/market/{symbol}/agent-research/tasks/{task_id}/archive",
+    response_model=TargetResearchArchiveReceipt,
+)
+async def archive_agent_research(
+    symbol: Symbol,
+    task_id: UUID,
+    research: TargetResearchServiceDep,
+    repair_export: bool = False,
+) -> TargetResearchArchiveReceipt:
+    return await research.archive(symbol, task_id, repair_export=repair_export)
 
 
 @router.post("/market/{symbol}/import", response_model=MarketResult)

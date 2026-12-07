@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { IconRefresh } from '@douyinfe/semi-icons';
-import { Button, Tag } from '@douyinfe/semi-ui';
+import { Tag } from '@douyinfe/semi-ui';
 
 import { api } from '@/api/client';
 import type { Health } from '@/api/types';
+import { RefreshButton } from '@/components/refresh-button';
 
 export function ConnectionStatus() {
   const query = useQuery({
@@ -18,15 +18,7 @@ export function ConnectionStatus() {
           {query.isPending ? '正在连接' : query.error ? '连接失败' : '服务已连接'}
         </Tag>
       </span>
-      <Button
-        theme="borderless"
-        type="tertiary"
-        icon={<IconRefresh aria-hidden className={query.isFetching ? 'is-spinning' : undefined} />}
-        aria-label={action}
-        title={action}
-        aria-busy={query.isFetching}
-        onClick={() => void query.refetch()}
-      />
+      <RefreshButton label={action} busy={query.isFetching} onClick={() => void query.refetch()} />
     </div>
   );
 }

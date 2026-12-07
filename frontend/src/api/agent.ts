@@ -37,9 +37,6 @@ export const listAgentConversations = (cursor: string | null, signal?: AbortSign
     { signal },
   );
 
-export const openCodexProject = (directory: string) =>
-  `codex://threads/new?${new URLSearchParams({ path: directory })}`;
-
 export const readAgentConversation = (id: string, cursor: string | null, signal?: AbortSignal) =>
   api<AgentConversationHistory>(
     `/agent/conversations/${encodeURIComponent(id)}${cursor ? `?${new URLSearchParams({ cursor })}` : ''}`,

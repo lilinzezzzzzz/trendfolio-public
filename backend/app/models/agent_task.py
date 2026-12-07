@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Index, String, UniqueConstraint
+from sqlalchemy import JSON, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base
@@ -30,6 +30,9 @@ class AgentTaskRecord(Base):
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
     last_seq: Mapped[int]
+    research_result: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True), deferred=True, deferred_raiseload=True
+    )
 
 
 class AgentTaskEventRecord(Base):

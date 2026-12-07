@@ -103,8 +103,15 @@ class SyntheticCodex:
 
 
 @asynccontextmanager
-async def runtime(settings, codex):
-    app = create_app(settings.model_copy(update={"agent_tasks_enabled": True}))
+async def runtime(settings, codex, *, target_research_enabled=False):
+    app = create_app(
+        settings.model_copy(
+            update={
+                "agent_tasks_enabled": True,
+                "agent_target_research_enabled": target_research_enabled,
+            }
+        )
+    )
     app.state.agent_service.harness = codex
     async with (
         app.router.lifespan_context(app),
@@ -142,7 +149,9 @@ def lookup_params(request):
     return {key: request[key] for key in ("task_scope_id", "client_request_id")}
 
 
-def subscription(app, identifier, *, disconnect_after_preview=False, after_seq=0):
+def subscription(
+    app, identifier, *, disconnect_after_preview=False, disconnect_at_seq=None, after_seq=0
+):
     events = []
     disconnect = asyncio.Event()
     scope = {
@@ -170,6 +179,8 @@ def subscription(app, identifier, *, disconnect_after_preview=False, after_seq=0
             events.append(frame)
             if disconnect_after_preview and frame["type"] == "preview":
                 disconnect.set()
+            if disconnect_at_seq is not None and frame.get("seq") == disconnect_at_seq:
+                disconnect.set()
 
     return asyncio.create_task(app(scope, receive, send)), events
 
@@ -185,8 +196,8 @@ async def test_lost_receipt_exact_lookup_binding_and_independent_subscriptions(
         committed = asyncio.Event()
         deliver_receipt = asyncio.Event()
 
-        async def admit_without_receipt(data):
-            result = await original(data)
+        async def admit_without_receipt(data, research=None):
+            result = await original(data, research)
             committed.set()
             await deliver_receipt.wait()
             return result

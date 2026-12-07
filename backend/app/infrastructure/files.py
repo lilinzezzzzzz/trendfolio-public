@@ -19,7 +19,7 @@ class FileStorage:
         self._settings = settings
 
     @asynccontextmanager
-    async def lock(self, path: Path) -> AsyncGenerator[None]:
+    async def lock(self, path: Path, *, wait: bool = True) -> AsyncGenerator[None]:
         deadline = asyncio.get_running_loop().time() + self._settings.lock_timeout_seconds
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
@@ -28,6 +28,8 @@ class FileStorage:
                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
+                    if not wait:
+                        raise
                     if asyncio.get_running_loop().time() >= deadline:
                         raise TimeoutError(
                             "研究文件正由另一个任务使用，等待已超过配置时限"

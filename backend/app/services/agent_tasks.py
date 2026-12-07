@@ -1,7 +1,7 @@
 """Project Agent task acceptance, execution and read-side subscriptions."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -16,6 +16,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.clock import database_time
+from app.config import SHANGHAI
+from app.domain.target_research import first_forecast_date, research_prompt, validate_forecast
 from app.errors import AppError
 from app.infrastructure.agents.protocol import (
     AgentTurnResult,
@@ -39,6 +41,7 @@ from app.schemas.agent_task import (
     AgentTaskStatus,
     AgentTaskSubmission,
 )
+from app.schemas.target_research import StoredTargetResearch, TargetResearchEvidence
 from app.services.agent import AgentService
 from app.utils.database import write_transaction
 
@@ -52,6 +55,7 @@ PREVIEW_CHARS = 32_000
 EVENT_PAGE_SIZE = 20
 TASK_ERRORS = {
     "AGENT_TASK_DISABLED": "Agent 已停用，任务未发送。",
+    "AGENT_TASK_TIMEOUT": "任务等待超时，请查看原生会话确认执行状态。",
     "AGENT_TASK_SCOPE_CHANGED": "Codex 账号或工作区已切换。",
     "AGENT_TASK_SESSION_UNAVAILABLE": "Codex 无法准备该原生会话。",
     "AGENT_CHAT_NOT_FOUND": "当前项目中找不到这条会话。",
@@ -61,6 +65,11 @@ TASK_ERRORS = {
     "AGENT_TASK_UNCONFIRMED": "Codex 执行结果尚未确认，请查看原生会话历史。",
     "AGENT_TASK_CANCEL_UNCONFIRMED": "Codex 回合已中断，取消原因尚未确认。",
     "AGENT_TASK_FAILED": "任务执行失败。",
+    "TARGET_RESEARCH_DISABLED": "Codex 标的研究已暂停。",
+    "TARGET_RESEARCH_STALE": "研究范围、策略或行情已变化，请重新准备材料。",
+    "TARGET_RESEARCH_BLOCKED": "冻结材料存在阻塞缺口，请核对行情资料。",
+    "TARGET_RESEARCH_TOO_LARGE": "冻结资料超出本次发送上限。",
+    "TARGET_RESEARCH_INVALID_RESULT": "回复未通过结构或证据引用校验。",
 }
 
 
@@ -132,6 +141,12 @@ class _LiveTask:
         while len(self.messages) > 16:
             del self.messages[next(iter(self.messages))]
         self.version += 1
+
+
+@dataclass(frozen=True, slots=True)
+class AgentResearchWork:
+    context_version: str
+    load_evidence: Callable[[AsyncSession], Awaitable[TargetResearchEvidence]]
 
 
 class AgentTaskService:
@@ -302,15 +317,22 @@ class AgentTaskService:
                 )
                 await db.execute(delete(AgentTaskRecord).where(AgentTaskRecord.id.in_(expired)))
 
-    async def submit(self, payload: AgentTaskSubmission) -> tuple[AgentTaskSnapshot, bool]:
+    async def submit(
+        self, payload: AgentTaskSubmission, *, research: AgentResearchWork | None = None
+    ) -> tuple[AgentTaskSnapshot, bool]:
         # Shield commit and handoff together from cancellation of the HTTP request.
-        task = asyncio.create_task(self._admit(payload))
+        task = asyncio.create_task(self._admit(payload, research))
         self._track(task, self._admissions)
         return await asyncio.shield(task)
 
-    async def _admit(self, payload: AgentTaskSubmission) -> tuple[AgentTaskSnapshot, bool]:
+    async def _admit(
+        self, payload: AgentTaskSubmission, research: AgentResearchWork | None = None
+    ) -> tuple[AgentTaskSnapshot, bool]:
         scope = await self._require_scope(payload.task_scope_id)
-        digest = sha256(f"{payload.conversation_id}\0{payload.message}".encode()).hexdigest()
+        identity = f"{payload.conversation_id}\0{payload.message}"
+        if research is not None:
+            identity = f"target-research\0{research.context_version}\0{identity}"
+        digest = sha256(identity.encode()).hexdigest()
         enabled = await self._agent.is_enabled()
         async with self._write() as db:
             existing = await db.scalar(
@@ -329,6 +351,8 @@ class AgentTaskService:
                 await self._require_binding(db, payload.conversation_id, scope)
             if await db.get(AgentExecutionSlot, self._project_key) is not None:
                 raise _busy()
+            if research is not None:
+                research_prompt(await research.load_evidence(db))
             row = AgentTaskRecord(
                 id=uuid7(),
                 project=self._project_key,
@@ -357,7 +381,7 @@ class AgentTaskService:
             snapshot = _snapshot(row)
         live = _LiveTask()
         self._live[row.id] = live
-        worker = asyncio.create_task(self._execute(row.id, scope, payload, live))
+        worker = asyncio.create_task(self._execute(row.id, scope, payload, live, research))
         self._track(worker, self._workers)
         return snapshot, True
 
@@ -402,14 +426,18 @@ class AgentTaskService:
                 _append_state(db, row)
             return not row.cancel_requested
 
-    async def _allow_send(self, task_id: UUID) -> bool:
+    async def _allow_send(
+        self, task_id: UUID, payload: AgentTaskSubmission, research: AgentResearchWork | None
+    ) -> tuple[str, TargetResearchEvidence | None] | None:
         async with self._write() as db:
             row = await db.get(AgentTaskRecord, task_id)
             if row.cancel_requested or self._closing:
-                return False
+                return None
+            evidence = await research.load_evidence(db) if research is not None else None
+            message = research_prompt(evidence) if evidence is not None else payload.message
             slot = await db.get(AgentExecutionSlot, self._project_key)
             slot.may_have_sent = True
-        return True
+        return message, evidence
 
     async def _save_turn(self, turn_id: str) -> None:
         async with self._write() as db:
@@ -417,7 +445,13 @@ class AgentTaskService:
             slot.turn_id = turn_id
 
     async def _finish(
-        self, task_id: UUID, status: AgentTaskStatus, error_code: str | None, *, release: bool
+        self,
+        task_id: UUID,
+        status: AgentTaskStatus,
+        error_code: str | None,
+        *,
+        release: bool,
+        research_result: StoredTargetResearch | None = None,
     ) -> None:
         async with self._write() as db:
             row = await db.get(AgentTaskRecord, task_id)
@@ -425,6 +459,8 @@ class AgentTaskService:
                 return
             row.status = status
             row.error_code = error_code
+            if research_result is not None:
+                row.research_result = research_result.model_dump(mode="json")
             _append_state(db, row)
             if release:
                 slot = await db.get(AgentExecutionSlot, self._project_key)
@@ -432,12 +468,18 @@ class AgentTaskService:
                     await db.delete(slot)
 
     async def _execute(
-        self, task_id: UUID, scope: str, payload: AgentTaskSubmission, live: _LiveTask
+        self,
+        task_id: UUID,
+        scope: str,
+        payload: AgentTaskSubmission,
+        live: _LiveTask,
+        research: AgentResearchWork | None,
     ) -> None:
         status: AgentTaskStatus = "cancelled"
         error: str | None = None
         may_have_sent = False
         terminal: AgentTurnResult | None = None
+        research_result = None
         resources_closed = False
         try:
             if not await self._claim(task_id, scope, payload.conversation_id):
@@ -458,22 +500,43 @@ class AgentTaskService:
                 await prepared.verify_scope(scope)
                 if not await self._agent.is_enabled():
                     raise AppError("AGENT_TASK_DISABLED", TASK_ERRORS["AGENT_TASK_DISABLED"], 409)
-                if not await self._allow_send(task_id):
+                outbound = await self._allow_send(task_id, payload, research)
+                if outbound is None:
                     return
+                message, evidence = outbound
                 if live.cancel.is_set() or self._closing:
                     return
+                if evidence is not None and evidence.forecast_sessions[0] < first_forecast_date(
+                    datetime.now(SHANGHAI)
+                ):
+                    raise AppError("TARGET_RESEARCH_STALE", "预测期限已变化，请重新准备材料。", 409)
                 may_have_sent = True
                 try:
-                    turn_id = await prepared.start(payload.message, str(task_id))
+                    turn_id = await prepared.start(message, str(task_id))
                 except AppError as exc:
                     if exc.code in ("CHAT_BUSY", "CHAT_FAILED"):
                         may_have_sent = False
                     raise
                 await self._save_turn(turn_id)
-                terminal, interrupt_acknowledged = await self._observe(prepared, turn_id, live)
+                terminal, interrupt_acknowledged = await self._observe(
+                    prepared, turn_id, live, publish_preview=research is None
+                )
             resources_closed = True
             if terminal.status == "completed" and terminal.reply:
-                status = "succeeded"
+                if evidence is None:
+                    status = "succeeded"
+                else:
+                    try:
+                        forecast = validate_forecast(terminal.reply, evidence)
+                    except AppError as exc:
+                        status, error = "failed", exc.code
+                    else:
+                        status = "succeeded"
+                        research_result = StoredTargetResearch(
+                            context_version=evidence.context_version,
+                            evidence_version=evidence.evidence_version,
+                            forecast=forecast,
+                        )
             elif terminal.status == "interrupted" and live.cancel.is_set():
                 if interrupt_acknowledged:
                     status = "cancelled"
@@ -487,7 +550,12 @@ class AgentTaskService:
                 "AGENT_TASK_UNCONFIRMED" if may_have_sent else "AGENT_TASK_RESTARTED",
             )
         except Exception as exc:
-            if may_have_sent:
+            if research is not None and isinstance(exc, TimeoutError):
+                status, error = (
+                    "interrupted" if may_have_sent else "failed",
+                    "AGENT_TASK_TIMEOUT",
+                )
+            elif may_have_sent:
                 status, error = "interrupted", "AGENT_TASK_UNCONFIRMED"
             elif isinstance(exc, AppError):
                 status, error = (
@@ -505,17 +573,24 @@ class AgentTaskService:
                     status,
                     error,
                     release=not may_have_sent or resources_closed,
+                    research_result=research_result,
                 )
             finally:
                 self._live.pop(task_id, None)
                 self._notify()
 
     async def _observe(
-        self, prepared: PreparedAgentTask, turn_id: str, live: _LiveTask
+        self,
+        prepared: PreparedAgentTask,
+        turn_id: str,
+        live: _LiveTask,
+        *,
+        publish_preview: bool,
     ) -> tuple[AgentTurnResult, bool]:
         async def publish(event: AgentStreamMessage | AgentStreamDelta) -> None:
-            live.publish(event)
-            self._notify()
+            if publish_preview:
+                live.publish(event)
+                self._notify()
 
         async def interrupt() -> bool:
             try:
@@ -556,6 +631,20 @@ class AgentTaskService:
         scope = await self._require_scope()
         async with self._sessions() as db:
             return _snapshot(await self._get_authorized(db, task_id, scope))
+
+    async def research_result(self, task_id: UUID) -> StoredTargetResearch:
+        scope = await self._require_scope()
+        async with self._sessions() as db:
+            result = await db.scalar(
+                select(AgentTaskRecord.research_result).where(
+                    AgentTaskRecord.id == task_id,
+                    AgentTaskRecord.scope_id == scope,
+                    AgentTaskRecord.status == "succeeded",
+                )
+            )
+        if result is None:
+            raise _not_found()
+        return StoredTargetResearch.model_validate(result)
 
     async def list(
         self,

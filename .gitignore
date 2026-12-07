@@ -64,6 +64,7 @@ Thumbs.db
 
 # 项目专用规则
 **/node_modules/
+/frontend/src/types/api.generated.d.ts
 *.tsbuildinfo
 *.sqlite3
 *.sqlite3-*
