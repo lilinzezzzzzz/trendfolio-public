@@ -79,12 +79,6 @@
   border-color: var(--semi-color-focus-border);
 }
 
-@media (max-width: 767px) {
-  .composerInput {
-    font-size: 16px;
-  }
-}
-
 .chat {
   display: grid;
   gap: 16px;
@@ -110,6 +104,7 @@
   flex: 1 0 8rem;
   max-block-size: none;
   align-content: start;
+  gap: 0.71rem;
 }
 
 .turn {
@@ -125,6 +120,10 @@
   min-width: 0;
 }
 
+.projectChat .message {
+  padding-block: 0.57rem;
+}
+
 .user {
   background: var(--semi-color-primary-light-default);
   margin-inline-start: min(12%, 5rem);
@@ -138,12 +137,13 @@
 
 .markdown {
   margin-block-start: 6px;
-  line-height: 1.65;
+  font-size: 13px;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
 .markdown > * {
-  margin-block: 0 10px;
+  margin-block: 0 0.57rem;
 }
 
 .markdown > :last-child {
@@ -159,7 +159,18 @@
 }
 
 .markdown p {
+  line-height: inherit;
   white-space: pre-line;
+}
+
+@media (max-width: 767px) {
+  .composerInput {
+    font-size: 16px;
+  }
+
+  .markdown {
+    font-size: 14px;
+  }
 }
 
 .markdown a {
