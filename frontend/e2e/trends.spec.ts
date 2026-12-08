@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import type { components } from '../src/types/api.generated';
 import { seedResearchData } from './fixtures/research-data';
 
@@ -365,6 +365,57 @@ test('本地趋势预测手动生成三个周期，版本或标的变化后清�
   await expect(panel.getByRole('article')).toHaveCount(0);
   expect(calls).toHaveLength(1);
   expect(writes).toEqual([]);
+});
+
+test('预测、资料和证据卡片按内容区宽度换列', async ({ page }) => {
+  async function expectColumns(grid: Locator, columns: number) {
+    await expect(grid).toBeVisible();
+    await expect
+      .poll(() =>
+        grid.evaluate((element) => {
+          const cards = Array.from(element.children, (card) => card.getBoundingClientRect());
+          return {
+            columns: new Set(cards.map((card) => card.left)).size,
+            readable: cards.every((card) => card.width >= 240),
+            fits: element.scrollWidth <= element.clientWidth,
+          };
+        }),
+      )
+      .toEqual({ columns, readable: true, fits: true });
+  }
+
+  await page.goto('/targets/515880');
+  const forecast = page.getByRole('region', { name: '未来趋势预测', exact: true });
+  await forecast.getByRole('button', { name: '生成趋势预测', exact: true }).click();
+  await page.getByText('趋势依据与数据质量', { exact: true }).click();
+  const forecastGrid = forecast.locator('.forecast-grid');
+  const evidenceGrid = page.locator('.evidence-grid');
+  const viewports = [
+    { width: 390, height: 844, forecast: 1, evidence: 1, materials: 1 },
+    { width: 900, height: 1000, forecast: 2, evidence: 2, materials: 2 },
+    { width: 1440, height: 900, forecast: 3, evidence: 4, materials: 2 },
+  ];
+
+  for (const { width, height, forecast, evidence } of viewports) {
+    await page.setViewportSize({ width, height });
+    await expectColumns(forecastGrid, forecast);
+    await expectColumns(evidenceGrid, evidence);
+    await forecastGrid.screenshot({ path: test.info().outputPath(`forecast-grid-${width}.png`) });
+  }
+
+  await page.setViewportSize({ width: 900, height: 1000 });
+  const navigationToggle = page.getByRole('button', { name: '切换导航' });
+  await navigationToggle.click();
+  await expectColumns(forecastGrid, 3);
+  await expectColumns(evidenceGrid, 3);
+  await navigationToggle.click();
+
+  await page.getByRole('tab', { name: '行情资料' }).click();
+  const materialGrid = page.locator('.material-grid');
+  for (const { width, height, materials } of viewports) {
+    await page.setViewportSize({ width, height });
+    await expectColumns(materialGrid, materials);
+  }
 });
 
 test('本地预测读取失败后可手动重试', async ({ page }) => {

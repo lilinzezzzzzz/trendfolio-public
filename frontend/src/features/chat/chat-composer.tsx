@@ -7,7 +7,6 @@ export function ChatComposer({
   draft,
   pending,
   disabled,
-  stopDisabled,
   onChange,
   onSend,
   onStop,
@@ -16,7 +15,6 @@ export function ChatComposer({
   draft: string;
   pending: boolean;
   disabled?: boolean;
-  stopDisabled?: boolean;
   onChange: (draft: string) => void;
   onSend: () => void;
   onStop: () => void;
@@ -55,7 +53,6 @@ export function ChatComposer({
         <span className="meta">Enter 发送 · Shift+Enter 换行</span>
         {pending ? (
           <Button
-            disabled={stopDisabled}
             onClick={(event) => {
               // 停止后这里会变为提交按钮，取消这次点击的默认表单行为。
               event.preventDefault();
