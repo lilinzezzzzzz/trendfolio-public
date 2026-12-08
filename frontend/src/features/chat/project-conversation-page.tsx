@@ -6,7 +6,7 @@ import {
   useExternalStoreRuntime,
 } from '@assistant-ui/react';
 import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown';
-import { Button } from '@douyinfe/semi-ui';
+import { Button, Select } from '@douyinfe/semi-ui';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -26,10 +26,34 @@ import { codexNavigationItem } from '@/components/layout/navigation';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { EmptyState, Failure, Loading } from '@/components/query-state';
 import { RefreshButton } from '@/components/refresh-button';
-import { ChatComposer } from '@/features/chat/chat-composer';
+import { ProjectChatComposer } from '@/features/chat/project-chat-composer';
 import { useProjectAgentTask } from '@/features/chat/use-project-agent-task';
 import { statusToast } from '@/lib/status-toast';
 import styles from './chat-page.module.css';
+
+const widthOptions = (
+  [
+    { value: 'narrow', label: '窄' },
+    { value: 'standard', label: '标准' },
+    { value: 'full', label: '铺满' },
+  ] as const
+).map((option) => ({ ...option, showTick: false }));
+type ConversationWidth = (typeof widthOptions)[number]['value'];
+const conversationWidthKey = 'trendfolio.conversation-width';
+
+function isConversationWidth(value: unknown): value is ConversationWidth {
+  return widthOptions.some((option) => option.value === value);
+}
+
+function readConversationWidth(): ConversationWidth {
+  try {
+    const saved = localStorage.getItem(conversationWidthKey);
+    if (isConversationWidth(saved)) return saved;
+  } catch {
+    // 浏览器存储受限时使用默认宽度。
+  }
+  return 'full';
+}
 
 function ConversationMarkdown() {
   const footnotePrefix = `chat-${useId()}-`;
@@ -77,7 +101,8 @@ function ProjectConversation({
 }) {
   const navigate = useNavigate();
   const cache = useQueryClient();
-  const [draft, setDraft] = useState('');
+  const [width, setWidth] = useState(readConversationWidth);
+  const widthLabelId = useId();
   const [legacyPending, setLegacyPending] = useState(false);
   const [error, setError] = useState('');
   const [streamMessages, setStreamMessages] = useState<AgentMessage[]>([]);
@@ -121,8 +146,12 @@ function ProjectConversation({
   async function send(text: string) {
     const message = text.trim();
     if (pending || sendDisabled || request.current || !message) return;
+    const composer = runtime.thread.composer;
+    const clearSentDraft = () => {
+      if (mounted.current && composer.getState().text === text) composer.setText('');
+    };
     if (taskSubmissionEnabled) {
-      if (await task.submit(message, nativeId)) setDraft('');
+      if (await task.submit(message, nativeId)) clearSentDraft();
       return;
     }
     const controller = new AbortController();
@@ -154,7 +183,7 @@ function ProjectConversation({
           });
         },
       );
-      if (mounted.current) setDraft('');
+      clearSentDraft();
       if (!id && mounted.current) {
         void navigate(`/chat/conversations/${encodeURIComponent(conversationId)}`, {
           replace: true,
@@ -194,21 +223,42 @@ function ProjectConversation({
       <header className="page-toolbar">
         <h1 className="sr-only">{title}</h1>
         <Breadcrumbs parents={[codexNavigationItem]} current={title} />
-        {visibleId && (
-          <div className="inline-controls" role="group" aria-label="会话操作">
-            <RefreshButton
-              label="刷新消息"
-              busy={history.isFetching}
-              disabled={history.isFetching || pending}
-              onClick={() => void history.refetch()}
-            />
-            <CodexAppLink conversationId={visibleId} />
-          </div>
-        )}
+        <div className="inline-controls" role="group" aria-label="会话操作">
+          <span id={widthLabelId} className="sr-only">
+            对话宽度
+          </span>
+          <Select
+            aria-labelledby={widthLabelId}
+            className={styles.widthSelect}
+            optionList={widthOptions}
+            value={width}
+            onChange={(value) => {
+              if (!isConversationWidth(value)) return;
+              setWidth(value);
+              try {
+                localStorage.setItem(conversationWidthKey, value);
+              } catch {
+                // 存储失败仍保留本页选择。
+              }
+            }}
+          />
+          {visibleId && (
+            <>
+              <RefreshButton
+                label="刷新消息"
+                busy={history.isFetching}
+                disabled={history.isFetching || pending}
+                onClick={() => void history.refetch()}
+              />
+              <CodexAppLink conversationId={visibleId} />
+            </>
+          )}
+        </div>
       </header>
       <AssistantRuntimeProvider runtime={runtime}>
         <ThreadPrimitive.Root
           className={styles.projectChat}
+          data-width={width}
           role="region"
           aria-label="项目对话内容"
         >
@@ -283,14 +333,9 @@ function ProjectConversation({
           )}
           {!pending && lastTurn === 'failed' && <Feedback tone="warning" title="上一轮生成失败" />}
           {error && <Feedback tone="error" title={error} />}
-          <ChatComposer
-            draft={draft}
-            pending={pending}
-            disabled={sendDisabled}
-            stopDisabled={task.submitting || task.cancelling || task.task?.cancel_requested}
-            onChange={setDraft}
-            onSend={() => runtime.thread.append(draft.trim())}
-            onStop={() => runtime.thread.cancelRun()}
+          <ProjectChatComposer
+            stopDisabled={task.submitting || task.cancelling || !!task.task?.cancel_requested}
+            onSend={(text) => runtime.thread.append(text)}
           />
         </ThreadPrimitive.Root>
       </AssistantRuntimeProvider>

@@ -32,7 +32,21 @@
 }
 
 .projectChat {
+  inline-size: 100%;
+  margin-inline: auto;
   gap: 12px;
+}
+
+.projectChat[data-width='narrow'] {
+  inline-size: 80%;
+}
+
+.projectChat[data-width='standard'] {
+  inline-size: 92%;
+}
+
+.widthSelect {
+  min-inline-size: 88px;
 }
 
 .projectConversation > header,
@@ -42,6 +56,33 @@
 
 .projectChat > form {
   margin-block-start: auto;
+}
+
+.composerInput {
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--semi-border-radius-small);
+  background: var(--semi-color-fill-0);
+  color: var(--semi-color-text-0);
+  font: inherit;
+  line-height: 1.5;
+  resize: none;
+}
+
+.composerInput::placeholder {
+  color: var(--semi-color-text-2);
+}
+
+.composerInput:focus {
+  border-color: var(--semi-color-focus-border);
+}
+
+@media (max-width: 767px) {
+  .composerInput {
+    font-size: 16px;
+  }
 }
 
 .chat {

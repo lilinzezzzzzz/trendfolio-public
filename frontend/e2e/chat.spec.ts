@@ -207,7 +207,7 @@ test('项目会话列表提供新建入口和桌面深链接，刷新页面会�
 });
 
 test('项目会话可在网页读取、续聊和新建，刷新后仍可查看', async ({ page, request }) => {
-  const desktopViewport = { width: 1440, height: 900 };
+  const desktopViewport = { width: 1600, height: 900 };
   await page.setViewportSize(desktopViewport);
   expect((await request.put('/api/v1/agent/connection', { data: { harness: 'codex' } })).ok()).toBe(
     true,
@@ -291,6 +291,9 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
   const transcript = page.getByRole('log', { name: '消息' });
   const thread = page.getByRole('region', { name: '项目对话内容' });
   const composer = thread.locator('form');
+  const input = composer.getByRole('textbox', { name: '消息' });
+  const conversationWidth = () =>
+    thread.evaluate((element) => element.getBoundingClientRect().width);
   await expect
     .poll(async () => {
       const [threadBox, composerBox, contentWidth] = await Promise.all([
@@ -309,6 +312,18 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
       };
     })
     .toEqual({ fullWidth: true, composerAtBottom: true });
+  const widthSelect = page.getByRole('combobox', { name: '对话宽度' });
+  await expect(widthSelect).toHaveText('铺满');
+  const fullWidth = await conversationWidth();
+  await widthSelect.click();
+  await page.getByRole('option', { name: '窄', exact: true }).click();
+  await expect.poll(conversationWidth).toBeCloseTo(fullWidth * 0.8, 0);
+  await page.reload();
+  await expect(widthSelect).toHaveText('窄');
+  await expect.poll(conversationWidth).toBeCloseTo(fullWidth * 0.8, 0);
+  await widthSelect.click();
+  await page.getByRole('option', { name: '标准', exact: true }).click();
+  await expect.poll(conversationWidth).toBeCloseTo(fullWidth * 0.92, 0);
   await expect
     .poll(() =>
       transcript.evaluate((element) => ({
@@ -328,8 +343,17 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
   await page.getByRole('button', { name: '加载更早的消息' }).click();
   await expect(transcript.getByText('较早的合成提问')).toBeAttached();
   await expect(transcript.getByText('已保存的桌面回复')).toBeAttached();
+  await page.setViewportSize({ ...desktopViewport, width: 1280 });
+  const standardWidth = await conversationWidth();
+  await widthSelect.click();
+  await page.getByRole('option', { name: '铺满', exact: true }).click();
+  await expect.poll(conversationWidth).toBeGreaterThan(standardWidth + 40);
+  await widthSelect.click();
+  await page.getByRole('option', { name: '窄', exact: true }).click();
+  await expect.poll(conversationWidth).toBeLessThan(standardWidth - 40);
   await page.setViewportSize({ width: 320, height: 844 });
   await expect(composer).toBeInViewport({ ratio: 1 });
+  await expect(input).toHaveCSS('font-size', '16px');
   const actions = page.getByRole('group', { name: '会话操作' });
   const refresh = actions.getByRole('button', { name: '刷新消息' });
   const openApp = actions.getByRole('link', { name: '在 Codex App 中打开' });
@@ -361,10 +385,17 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
   await refresh.click();
   await expect(page.getByText('刷新后的桌面回复')).toBeVisible();
   await page.setViewportSize(desktopViewport);
-  const input = page.getByRole('textbox', { name: '消息' });
   await input.fill('合成追问');
+  await widthSelect.click();
+  await page.getByRole('option', { name: '铺满', exact: true }).click();
+  await expect(input).toHaveValue('合成追问');
+  await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await input.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
+  await input.press('Shift+Enter');
+  await expect(input).toHaveValue('合成追问\n');
   await input.press('Enter');
   await expect(page.getByText('网页回复 1')).toBeVisible();
+  await expect(input).toHaveValue('');
   const breadcrumbs = page.getByRole('navigation', { name: '面包屑' });
   await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText('已有项目会话');
   await breadcrumbs.getByRole('link', { name: 'Codex 对话', exact: true }).press('Enter');
