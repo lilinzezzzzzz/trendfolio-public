@@ -332,6 +332,11 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
       })),
     )
     .toEqual({ fillsAvailableHeight: true, scrolls: true });
+  const messageText = transcript.getByText('已保存的桌面回复', { exact: true });
+  await expect(messageText).toHaveCSS('font-size', '13px');
+  await expect(messageText).toHaveCSS('line-height', '20.15px');
+  await expect(messageText).toHaveCSS('margin-block-end', '7.98px');
+  await expect(transcript).toHaveCSS('row-gap', '9.94px');
   await expect(transcript.getByRole('heading', { name: '合成消息标题' })).toBeAttached();
   await expect(transcript.getByRole('listitem')).toHaveText('合成列表项');
   await expect(transcript.getByRole('table').getByRole('columnheader')).toHaveText([
@@ -354,6 +359,8 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
   await page.setViewportSize({ width: 320, height: 844 });
   await expect(composer).toBeInViewport({ ratio: 1 });
   await expect(input).toHaveCSS('font-size', '16px');
+  await expect(messageText).toHaveCSS('font-size', '14px');
+  await expect(messageText).toHaveCSS('line-height', '21.7px');
   const actions = page.getByRole('group', { name: '会话操作' });
   const refresh = actions.getByRole('button', { name: '刷新消息' });
   const openApp = actions.getByRole('link', { name: '在 Codex App 中打开' });
