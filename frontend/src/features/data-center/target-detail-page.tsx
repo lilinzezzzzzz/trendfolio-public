@@ -37,7 +37,7 @@ export default function TargetDetailPage() {
   const rows = targets.data ?? [];
   const target = rows.find((row) => row.symbol === symbol);
   const inventory = useQuery({ ...researchQueries.materials, enabled: !!target });
-  const update = useMaterialUpdate({ successToastSymbol: symbol });
+  const update = useMaterialUpdate(symbol);
   const material = inventory.data?.materials.find((row) => row.symbol === symbol);
   const feedback = update.feedback[symbol];
   const showTarget = valid && !!target && !targets.error;

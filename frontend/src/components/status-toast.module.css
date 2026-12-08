@@ -39,7 +39,3 @@
   overflow-wrap: anywhere;
   text-align: left;
 }
-
-.close {
-  flex-shrink: 0;
-}
