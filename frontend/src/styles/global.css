@@ -401,12 +401,8 @@ a:hover {
 .forecast-grid,
 .evidence-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 16px;
-}
-
-.forecast-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .forecast-card,
@@ -554,11 +550,6 @@ details[open] > summary {
 @media (max-width: 767px) {
   .app-shell {
     --app-gutter: 16px;
-  }
-
-  .material-grid,
-  .forecast-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .target-actions {
