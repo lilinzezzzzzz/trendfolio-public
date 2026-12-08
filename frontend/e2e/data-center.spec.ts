@@ -363,6 +363,9 @@ test('列表逐标的更新，详情更新复用有效行情并保留来源', as
   const bars = await (await request.get('/api/v1/market/515880/bars')).json();
   const runs = await (await request.get('/api/v1/sync-runs')).json();
   await page.goto('/');
+  const row = page.getByRole('row').filter({ hasText: '515880' });
+  await expect(row.getByText('可用于分析', { exact: true })).toBeVisible();
+  const rowHeight = await row.evaluate((el) => el.getBoundingClientRect().height);
   const prepared = page.waitForResponse((response) =>
     response.url().endsWith('/workflow/materials/prepare'),
   );
@@ -371,7 +374,13 @@ test('列表逐标的更新，详情更新复用有效行情并保留来源', as
   expect(response.request().postDataJSON()).toEqual({ symbol: '515880' });
   expect(response.status()).toBe(200);
   expect((await response.json()).collection.diagnostics[0].reused).toBe(true);
-  await expect(page.getByRole('status').filter({ hasText: '已复用本地有效行情' })).toBeVisible();
+  const receipt = '515880：已复用本地有效行情';
+  const toast = page.getByRole('status').filter({ hasText: receipt });
+  await expect(toast).toBeVisible();
+  await expect(row).not.toContainText('已复用本地有效行情');
+  expect(await row.evaluate((el) => el.getBoundingClientRect().height)).toBe(rowHeight);
+  await expect(toast.getByRole('button')).toHaveCount(0);
+  await expect(toast).toBeHidden();
   expect(await (await request.get('/api/v1/market/515880/bars')).json()).toEqual(bars);
   expect(await (await request.get('/api/v1/sync-runs')).json()).toEqual(runs);
   await page.getByRole('link', { name: /515880.*合成通信测试ETF/ }).click();
@@ -394,8 +403,7 @@ test('列表逐标的更新，详情更新复用有效行情并保留来源', as
   await update.hover();
   await expect(updateHint).toBeVisible();
   await update.click();
-  const receipt = '515880：已复用本地有效行情';
-  await expect(page.getByRole('status').filter({ hasText: receipt })).toBeVisible();
+  await expect(toast).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: receipt })).toHaveCount(0);
   expect((await refreshed).status()).toBe(200);
   await expect(trend.getByText(updatedLabel, { exact: true })).toBeVisible();
@@ -473,6 +481,19 @@ test('列表更新失败按行反馈，详情保留本地行情并支持手动�
   const second = page.getByRole('row').filter({ hasText: '588170' });
   await expect(first.getByRole('status')).toContainText('synthetic-provider-failure');
   await expect(second.getByRole('status')).toHaveCount(0);
+  await page.route('**/api/v1/workflow/materials/prepare', (route) =>
+    route.fulfill({
+      json: {
+        inventory,
+        collection: { errors: [], diagnostics: [{ symbol: '515880', reused: false }] },
+      },
+    }),
+  );
+  await first.getByRole('button', { name: '更新 515880', exact: true }).click();
+  const receipt = '515880：行情已更新并保存在本地';
+  await expect(page.getByRole('status').getByText(receipt, { exact: true })).toBeVisible();
+  await expect(first.getByRole('status')).toHaveCount(0);
+  await expect(first).not.toContainText('行情已更新并保存在本地');
   await page.getByRole('link', { name: /515880.*合成通信测试ETF/ }).click();
   await page.unroute('**/api/v1/workflow/materials/prepare');
   let failedUpdateRequests = 0;

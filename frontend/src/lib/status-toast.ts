@@ -68,7 +68,6 @@ export const statusToast = {
 export const statusToastStore = {
   subscribe,
   getSnapshot,
-  dismiss,
   pause: clearTimer,
   resume: scheduleDismiss,
 };

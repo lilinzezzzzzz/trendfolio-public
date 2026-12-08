@@ -4,21 +4,17 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { prepareMaterials, invalidateResearchData, researchKeys } from '@/api/research';
 import { statusToast } from '@/lib/status-toast';
 
-export function useMaterialUpdate({
-  successToastSymbol,
-}: {
-  successToastSymbol?: string;
-} = {}) {
+export function useMaterialUpdate(detailSymbol?: string) {
   const cache = useQueryClient();
-  const visibleToastSymbol = useRef<string>(undefined);
+  const activeView = useRef<{ detailSymbol?: string } | null>(null);
   useLayoutEffect(() => {
-    visibleToastSymbol.current = successToastSymbol;
+    activeView.current = { detailSymbol };
     return () => {
-      visibleToastSymbol.current = undefined;
+      activeView.current = null;
     };
-  }, [successToastSymbol]);
+  }, [detailSymbol]);
   const [feedback, setFeedback] = useState<
-    Record<string, { type: 'success' | 'warning' | 'error'; text: string }>
+    Record<string, { type: 'warning' | 'error'; text: string }>
   >({});
   const mutation = useMutation({
     mutationFn: prepareMaterials,
@@ -32,19 +28,20 @@ export function useMaterialUpdate({
       cache.setQueryData(researchKeys.materials, result.inventory);
       const ready = result.inventory.materials.find((row) => row.symbol === symbol)?.analysis_ready;
       const reused = result.collection.diagnostics.find((row) => row.symbol === symbol)?.reused;
-      const type = result.collection.errors.length || !ready ? 'warning' : 'success';
-      const text = result.collection.errors.length
-        ? `更新未完成，已有行情保留：${result.collection.errors.join('；')}`
-        : `${reused ? '已复用本地有效行情' : '行情已更新并保存在本地'}${ready ? '' : '；仍有待核实事项，见标的详情'}`;
-      if (successToastSymbol !== undefined && type === 'success') {
-        if (visibleToastSymbol.current === symbol) {
-          statusToast.success(`${symbol}：${text}`);
+      const successText = reused ? '已复用本地有效行情' : '行情已更新并保存在本地';
+      if (ready && !result.collection.errors.length) {
+        const view = activeView.current;
+        if (view && (view.detailSymbol === undefined || view.detailSymbol === symbol)) {
+          statusToast.success(`${symbol}：${successText}`);
         }
         return;
       }
+      const text = result.collection.errors.length
+        ? `更新未完成，已有行情保留：${result.collection.errors.join('；')}`
+        : `${successText}；仍有待核实事项，见标的详情`;
       setFeedback((current) => ({
         ...current,
-        [symbol]: { type, text },
+        [symbol]: { type: 'warning', text },
       }));
     },
     onError: (error: Error, symbol) =>
