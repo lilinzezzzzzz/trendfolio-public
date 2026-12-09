@@ -80,9 +80,14 @@ export const router = createBrowserRouter([
           {
             path: '*',
             element: (
-              <div>
+              <div className="surface-card not-found-card">
                 <h1>页面不存在</h1>
-                <a href="/">返回标的中心</a>
+                <p className="secondary-text">
+                  当前地址没有对应的研究页面，可返回标的中心继续浏览。
+                </p>
+                <a href="/" className="action-link">
+                  返回标的中心
+                </a>
               </div>
             ),
           },

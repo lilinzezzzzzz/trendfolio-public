@@ -8,9 +8,11 @@ import styles from './app-sidebar.module.css';
 
 export function AppSidebar({
   collapsed = false,
+  hideBrand = false,
   onNavigate,
 }: {
   collapsed?: boolean;
+  hideBrand?: boolean;
   onNavigate?: () => void;
 }) {
   const { pathname } = useLocation();
@@ -19,17 +21,24 @@ export function AppSidebar({
 
   return (
     <div className="app-sidebar" data-collapsed={collapsed}>
-      <Link
-        to="/"
-        aria-label={`${applicationInfo.title} 首页`}
-        onClick={onNavigate}
-        className={styles.brand}
-      >
-        <span className={styles.brandIcon}>
-          <IconLineChartStroked size="large" aria-hidden />
-        </span>
-        {!collapsed && <strong>{applicationInfo.title}</strong>}
-      </Link>
+      {!hideBrand && (
+        <Link
+          to="/"
+          aria-label={`${applicationInfo.title} 首页`}
+          onClick={onNavigate}
+          className={styles.brand}
+        >
+          <span className={styles.brandIcon}>
+            <IconLineChartStroked size="large" aria-hidden />
+          </span>
+          {!collapsed && (
+            <span className={styles.brandText}>
+              <strong>{applicationInfo.title}</strong>
+              <span className={styles.brandSub}>ETF 趋势研判</span>
+            </span>
+          )}
+        </Link>
+      )}
       <nav id="app-navigation" aria-label="主导航">
         <Nav
           isCollapsed={collapsed}

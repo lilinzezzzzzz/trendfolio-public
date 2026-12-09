@@ -1,0 +1,21 @@
+.mobileNavigation :global(.semi-sidesheet-body) {
+  padding: 0;
+}
+
+.mobileNavigation :global(.app-sidebar) {
+  inline-size: 100%;
+  max-block-size: none;
+  padding-block: 8px;
+}
+
+.mobileNavHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-block-size: 56px;
+  padding-inline: 16px 12px;
+  border-block-end: 1px solid var(--tf-border);
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
