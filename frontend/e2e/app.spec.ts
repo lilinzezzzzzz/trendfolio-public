@@ -32,13 +32,16 @@ test('连接错误可重试，完成后保留键盘焦点', async ({ page }) => 
     }),
   );
   await page.goto('/');
-  await expect(page.getByText('连接失败', { exact: true })).toBeVisible();
+  const retry = page.getByRole('button', { name: '连接失败', exact: true });
+  await expect(retry).toBeVisible();
+  await expect(retry).toHaveText('');
   await page.unroute('**/api/v1/health');
-  const retry = page.getByRole('button', { name: '重试连接', exact: true });
   await retry.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByText('服务已连接', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '刷新连接', exact: true })).toBeFocused();
+  const ready = page.getByRole('button', { name: '服务已连接', exact: true });
+  await expect(ready).toBeVisible();
+  await expect(ready).toHaveText('');
+  await expect(ready).toBeFocused();
 });
 
 test('页面空闲不轮询或采集，手动刷新仍读取本地结果', async ({ page }) => {
@@ -52,7 +55,7 @@ test('页面空闲不轮询或采集，手动刷新仍读取本地结果', async
     }
   });
   await page.goto('/targets/515880');
-  await expect(page.getByText('服务已连接', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '服务已连接', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: '当前趋势状态', exact: true })).toBeVisible();
   const before = [...calls];
   await page.clock.fastForward('02:00');
@@ -147,7 +150,7 @@ test('主导航页面可直达并刷新', async ({ page }) => {
     await expect(pageHeading).toHaveClass('sr-only');
     await expect(current).toHaveText(heading);
   }
-  await expect(page.getByText('服务已连接', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '服务已连接', exact: true })).toBeVisible();
   await expect(page).toHaveTitle('Trendfolio · ETF波段与趋势预测');
   await expect(page.getByRole('navigation', { name: '主导航' }).getByRole('link')).toHaveCount(4);
   await expect(
