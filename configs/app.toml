@@ -42,6 +42,11 @@ redoc_path = "/redoc"
 openapi_path = "/openapi.json"
 
 [service]
+# Uvicorn 监听地址（RFC 1123 主机名或无方括号 IP 字面量，不含端口与 % zone ID）；
+# 修改后同步核对 allowed_hosts、allowed_origins 与 frontend/configs/vite.toml 的 proxy_target。
+host = "127.0.0.1"
+# Uvicorn 监听的 HTTP 端口，1–65535；修改后同步检查 allowed_origins 与 frontend/configs/vite.toml。
+port = 8000
 # Shell 等待后台启动就绪及目标进程退出的期限，单位为秒。
 startup_timeout_seconds = 30.0
 stop_timeout_seconds = 35.0

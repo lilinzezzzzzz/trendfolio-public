@@ -28,24 +28,13 @@ def require_service_project() -> Path:
     return SERVICE_PROJECT
 
 
-def configure_service(project: Path, **overrides: object) -> Path:
-    path = project / "entrypoints/service.sh"
-    script = path.read_text()
-    fields = {
-        "host": "server_host",
-        "port": "server_port",
-    }
+def configure_service(target: Path, **overrides: object) -> Path:
+    config_path = target / "configs/app.toml" if target.is_dir() else target
+    data = read_config(config_path)
     for field, value in overrides.items():
-        script, count = re.subn(
-            rf"^{fields[field]}=.*$",
-            f"{fields[field]}={value}",
-            script,
-            count=1,
-            flags=re.MULTILINE,
-        )
-        assert count == 1
-    path.write_text(script)
-    return path
+        data["service"][field] = value
+    save_config(config_path, data)
+    return config_path
 
 
 def insert_before_lifespan_yield(project: Path, code: str) -> None:
@@ -62,14 +51,9 @@ def insert_before_lifespan_yield(project: Path, code: str) -> None:
     path.write_text(source)
 
 
-def service_port(project: Path) -> int:
-    return int(
-        re.search(
-            r"^server_port=([0-9]+)$",
-            (project / "entrypoints/service.sh").read_text(),
-            re.MULTILINE,
-        )[1]
-    )
+def service_port(target: Path) -> int:
+    config_path = target / "configs/app.toml" if target.is_dir() else target
+    return int(read_config(config_path)["service"]["port"])
 
 
 def process_started_at(pid: int) -> str | None:
@@ -116,7 +100,7 @@ def isolated_service_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     project = tmp_path / "isolated project 中文"
     backend = project / "backend"
     backend.mkdir(parents=True)
-    for name in ("app", "entrypoints", "migrations"):
+    for name in ("app", "entrypoints", "maintenance", "migrations"):
         shutil.copytree(
             BACKEND_ROOT / name, backend / name, ignore=shutil.ignore_patterns("__pycache__")
         )
@@ -127,10 +111,13 @@ def isolated_service_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     default = write_config(tmp_path / "default settings")
     data = read_config(default)
     data["security"]["api_token"] = ""
-    data["service"].update(startup_timeout_seconds=8.0, stop_timeout_seconds=4.0)
+    data["service"].update(
+        port=unused_port(),
+        startup_timeout_seconds=8.0,
+        stop_timeout_seconds=4.0,
+    )
     (project / "configs").mkdir()
     save_config(project / "configs/app.toml", data)
-    configure_service(project, port=unused_port())
     monkeypatch.setattr(app_config, "PROJECT_ROOT", project)
     monkeypatch.setitem(globals(), "SERVICE_PROJECT", project)
     monkeypatch.setattr(operations, "BACKEND_ROOT", backend)
@@ -221,7 +208,7 @@ def foreground_service(
 
 
 def wait_for_service(process: subprocess.Popen[bytes], settings: Settings, output: Path) -> str:
-    base_url = f"http://127.0.0.1:{service_port(require_service_project())}"
+    base_url = settings.service.health_url
     deadline = time.monotonic() + settings.service.startup_timeout_seconds
     while time.monotonic() < deadline:
         if process.poll() is not None:

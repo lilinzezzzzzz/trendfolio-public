@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.config import BACKEND_ROOT, Settings
 from app.infra.database import create_database_engine, get_session, session_factory_scope
-from app.maintenance.backup import backup_database
+from maintenance.backup import backup_database
 from migrations.operations import migration_heads
 
 

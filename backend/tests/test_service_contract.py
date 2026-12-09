@@ -30,13 +30,62 @@ def test_configuration_export_has_only_application_configuration(service_project
         timeout=10,
     )
     exported = json.loads(result.stdout)
-    assert set(exported) == {"config", "log", "startup_timeout", "stop_timeout"}
+    raw = read_config(config)
+    assert set(exported) == {
+        "config",
+        "host",
+        "port",
+        "url",
+        "log",
+        "startup_timeout",
+        "stop_timeout",
+    }
     assert exported["config"] == str(config)
+    assert exported["host"] == raw["service"]["host"]
+    assert exported["port"] == raw["service"]["port"]
+    assert exported["url"] == f"http://{raw['service']['host']}:{raw['service']['port']}"
     assert exported["log"] == str(tmp_path / "logs/app.log")
-    assert exported["startup_timeout"] == read_config(config)["service"]["startup_timeout_seconds"]
-    assert exported["stop_timeout"] == read_config(config)["service"]["stop_timeout_seconds"]
+    assert exported["startup_timeout"] == raw["service"]["startup_timeout_seconds"]
+    assert exported["stop_timeout"] == raw["service"]["stop_timeout_seconds"]
     assert not (tmp_path / "logs").exists()
     assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.parametrize(
+    ("host", "expected_url"),
+    [
+        ("127.0.0.1", "http://127.0.0.1:18080"),
+        ("0.0.0.0", "http://127.0.0.1:18080"),
+        ("::1", "http://[::1]:18080"),
+        ("::", "http://[::1]:18080"),
+    ],
+)
+def test_export_service_settings_derives_health_url(
+    service_project, tmp_path, host: str, expected_url: str
+):
+    config = write_config(tmp_path)
+    data = read_config(config)
+    data["service"].update(host=host, port=18080)
+    save_config(config, data)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "entrypoints.cli",
+            "--config",
+            str(config),
+            "export-service-settings",
+        ],
+        cwd=service_project / "backend",
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    exported = json.loads(result.stdout)
+    assert exported["host"] == host
+    assert exported["port"] == 18080
+    assert exported["url"] == expected_url
 
 
 def test_shell_rejects_nonpositive_stop_budget(service_project):

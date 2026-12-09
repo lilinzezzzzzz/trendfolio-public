@@ -28,20 +28,20 @@ FastAPI (127.0.0.1:8000)
 
 ## 后端目录与职责
 
-| 职责             | 当前位置与边界                                                                                                                              |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 应用装配         | `backend/app/application.py` 定义工厂、lifespan、API/OpenAPI 和 SPA 装配                                                                    |
-| 通用适配         | `backend/app/infra/` 提供数据库、日志、中间件、HTTP 错误映射及静态托管，不反向导入业务服务或 Router                                         |
-| 数据库基础工具   | `backend/app/utils/database/` 提供模型基类、通用 DAO、会话和事务工具，应用侧由 `app/infra/database.py` 装配数据库资源                       |
-| HTTP 与持久化    | `backend/app/routers/` 定义请求和响应契约并发布运行配置，`backend/app/dao/` 负责查询与持久化                                                |
-| 请求资源         | `backend/app/resources.py` 提供当前配置、DAO、行情适配器和研究归档依赖                                                                      |
-| 业务工厂         | 各 `services/*.py` 的 `new_*_service` 与业务类同文件；Router 直接导入所属依赖                                                               |
-| CLI 会话         | `backend/app/composition.py` 显式组装业务图，`research_runtime.py` 管理独立研究会话                                                         |
-| 业务专用基础设施 | `backend/app/infrastructure/` 管理研究文件、来源证据、原子配置写入、采集子进程及本机 Agent 适配                                             |
-| 纯计算与协议     | `backend/app/domain/` 负责规则与指标，`providers/` 负责外部行情协议                                                                         |
-| 维护与迁移       | `backend/app/maintenance/` 执行备份等维护，`backend/migrations/operations.py` 管理显式迁移操作，`development.py` 管理隔离重放与生成         |
-| 可执行入口       | `entrypoints/service.sh` 为唯一服务 Shell；API 入口、维护 CLI、研究 Shell 和共享启动器保留在 `backend/entrypoints/`；应用模块不反向导入入口 |
-| 前端工程工具     | `frontend/scripts/` 提供公开配置桥接、类型生成、构建和隔离 E2E                                                                              |
+| 职责             | 当前位置与边界                                                                                                                                              |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 应用装配         | `backend/app/application.py` 定义工厂、lifespan、API/OpenAPI 和 SPA 装配                                                                                    |
+| 通用适配         | `backend/app/infra/` 提供数据库、日志、中间件、HTTP 错误映射及静态托管，不反向导入业务服务或 Router                                                         |
+| 数据库基础工具   | `backend/app/utils/database/` 提供模型基类、通用 DAO、会话和事务工具，应用侧由 `app/infra/database.py` 装配数据库资源                                       |
+| HTTP 与持久化    | `backend/app/routers/` 定义请求和响应契约并发布运行配置，`backend/app/dao/` 负责查询与持久化                                                                |
+| 请求资源         | `backend/app/resources.py` 提供当前配置、DAO、行情适配器和研究归档依赖                                                                                      |
+| 业务工厂         | 各 `services/*.py` 的 `new_*_service` 与业务类同文件；Router 直接导入所属依赖                                                                               |
+| CLI 会话         | `backend/app/composition.py` 显式组装业务图，`research_runtime.py` 管理独立研究会话                                                                         |
+| 业务专用基础设施 | `backend/app/infrastructure/` 管理研究文件、来源证据、原子配置写入、采集子进程及本机 Agent 适配                                                             |
+| 纯计算与协议     | `backend/app/domain/` 负责规则与指标，`providers/` 负责外部行情协议                                                                                         |
+| 维护与迁移       | `backend/maintenance/` 执行备份、环境诊断与本地开发配置准备等维护，`backend/migrations/operations.py` 管理显式迁移操作，`development.py` 管理隔离重放与生成 |
+| 可执行入口       | `entrypoints/service.sh` 为唯一服务 Shell；API 入口、维护 CLI、研究 Shell 和共享启动器保留在 `backend/entrypoints/`；应用模块不反向导入入口                 |
+| 前端工程工具     | `frontend/scripts/` 提供公开配置桥接、类型生成、构建和隔离 E2E                                                                                              |
 
 日常由单 worker FastAPI 托管构建后的 SPA。Shell 管理服务并执行原生 Uvicorn，应用 lifespan 管理数据库引擎、请求会话工厂和维护锁。请求使用应用配置，研究 CLI 使用独立会话与显式配置。依赖装配、配置快照与事务所有权见 [Service 层](service-layer.md)。
 

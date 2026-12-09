@@ -2,9 +2,6 @@
 # 唯一服务入口；运维负责串行执行，不提供并发锁。
 set -eu
 umask 077
-# 固定启动参数；隔离测试只修改各自副本中的监听地址和端口。
-server_host=127.0.0.1
-server_port=8000
 project_dir=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 state_dir=$project_dir/.run
 record_file=$state_dir/instance.json
@@ -157,12 +154,9 @@ stop_service() {
 load_configuration() {
     python_executable=$(uv run --no-sync --directory "$project_dir/backend" python -c 'import sys; print(sys.executable)')
     settings=$(cd "$project_dir/backend" && "$python_executable" -m entrypoints.cli --config "$config" export-service-settings)
-    case "$server_host" in
-        0.0.0.0) health_host=127.0.0.1 ;; ::) health_host='[::1]' ;;
-        *:*) health_host="[$server_host]" ;; *) health_host=$server_host ;;
-    esac
-    settings=$(printf '%s' "$settings" | jq --arg url "http://$health_host:$server_port" '. + {url:$url}')
     config=$(printf '%s' "$settings" | jq -r '.config')
+    server_host=$(printf '%s' "$settings" | jq -r '.host')
+    server_port=$(printf '%s' "$settings" | jq -r '.port')
     startup_timeout=$(printf '%s' "$settings" | jq -r '.startup_timeout')
     stop_timeout=$(printf '%s' "$settings" | jq -r '.stop_timeout')
 }

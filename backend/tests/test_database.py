@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.application import create_app
 from app.config import BACKEND_ROOT, PROJECT_ROOT, Settings
 from app.infra.database import SessionDep, check_sqlite_version, create_database_engine
-from app.maintenance.backup import backup_database
+from maintenance.backup import backup_database
 from migrations.operations import upgrade_database
 from tests.helpers import settings_for, write_config
 

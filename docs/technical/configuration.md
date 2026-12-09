@@ -6,7 +6,7 @@
 | ------------- | --------------------------------------------------------------------- |
 | 根配置        | 数据/备份/前端位置、托管、SQLite 等待、行情补取时限、Host/Origin 边界 |
 | `application` | 标题、版本、文档开关与路径                                            |
-| `service`     | 启动与停止等待期限                                                    |
+| `service`     | 监听地址、端口与启动/停止等待期限                                     |
 | `database`    | SQLite 日志模式、持久化和异步连接池                                   |
 | `logging`     | Loguru、轮转与请求日志                                                |
 | `security`    | API令牌；显式空串表示不启用令牌校验                                   |
@@ -70,9 +70,9 @@ fallback_source = "sina"  # none 表示失败后不尝试其他来源
 
 ## 服务运行
 
-`[server]` 已删除，完整自定义文件须移除此分组。Uvicorn 参数固定在 `entrypoints/service.sh`，本项目监听 `127.0.0.1:8000`，使用单 worker，优雅关闭等待为 10 秒，Keep-Alive 为 5 秒，backlog 为 2048，并发不限。隔离测试只修改临时 Shell 副本的 host 和 port。
+`[server]` 已删除，完整自定义文件须移除此分组。监听地址与端口由 `[service]` 的 `host`（RFC 1123 主机名或无方括号 IP 字面量，不含端口与 `%` zone ID）和 `port`（1–65535）配置，本项目默认监听 `127.0.0.1:8000`。其余 Uvicorn 参数固定在 `entrypoints/service.sh`：单 worker，优雅关闭等待为 10 秒，Keep-Alive 为 5 秒，backlog 为 2048，并发不限。隔离测试在临时 TOML 中覆盖 `service.host` / `service.port`。
 
-`[service]` 必填 `startup_timeout_seconds` 和 `stop_timeout_seconds`，均为正秒数。Shell 分别用它们等待启动就绪和目标进程退出。停止预算独立于 Uvicorn 的请求等待窗口。预算较短时，`stop` 可能先返回超时失败，服务进程仍继续关闭。旧 `service.pid_file` 和 `logging.bootstrap_filename` 仍被拒绝。
+`[service]` 必填 `host`、`port`、`startup_timeout_seconds` 和 `stop_timeout_seconds`（等待期限均为正秒数）。Shell 分别用它们等待启动就绪和目标进程退出。停止预算独立于 Uvicorn 的请求等待窗口。预算较短时，`stop` 可能先返回超时失败，服务进程仍继续关闭。旧 `service.pid_file` 和 `logging.bootstrap_filename` 仍被拒绝。
 
 服务入口是 [`entrypoints/service.sh`](../../entrypoints/service.sh)，依赖 `jq`、`ps`、`stat`、`lsof`、`curl` 和 `nohup`。日常命令见[项目 README](../../README.md#服务管理)。操作者负责串行启停。`start/run` 先检查已有实例，匹配时返回 `0`，其余情况下才加载所选配置。`status/stop` 使用运行记录，独立于 TOML 和 Python。`restart` 先校验目标配置，失败时保留旧实例，停止成功后才启动。重启默认选择 `configs/app.toml`，自定义配置需显式传入，重启期间应保持配置文件稳定。
 
@@ -86,7 +86,7 @@ fallback_source = "sina"  # none 表示失败后不尝试其他来源
 
 Vite 开发服务器默认从 [`frontend/configs/vite.toml`](../../frontend/configs/vite.toml) 读取监听与代理配置。默认开发地址为 `http://127.0.0.1:5173/`，`/api` 代理到 `http://127.0.0.1:8000/`。
 
-同时运行本地后端时，先停止已运行的实例，把 [`configs/app.toml`](../../configs/app.toml) 复制为 `configs/app.local.toml` 并在副本中将 `serve_frontend` 设为 `false`。从项目根目录分别在两个终端运行 `sh entrypoints/service.sh run --config configs/app.local.toml` 和 `pnpm --dir frontend dev`。
+同时运行本地后端时，先停止已运行的实例，运行 `make dev-config`（调用 `python -m entrypoints.cli prepare-dev-config`）生成被 Git 忽略的 `configs/app.dev.local.toml`（自动将 `serve_frontend` 设为 `false`），再在两个终端分别运行 `make dev-api` 和 `make dev-web`（或 `pnpm --dir frontend dev`）。也可用 `make doctor` 只读核对工具链及前后端配置一致性。
 
 自定义开发监听或代理时，将默认 Vite TOML 复制为 `frontend/configs/vite.local.toml`，从项目根目录运行下方命令。`TRENDFOLIO_VITE_CONFIG_FILE` 接受绝对路径或相对项目根的路径，仅在启动 Vite 开发服务器时使用。两个 `.local.toml` 文件均由 Git 忽略。
 
@@ -120,7 +120,7 @@ TRENDFOLIO_VITE_CONFIG_FILE=frontend/configs/vite.local.toml pnpm --dir frontend
 
 本地数据库为 `.data/trendfolio.sqlite3`，研究资料为 `private/workflow`，备份为 `private/backups`；均不纳入 Git。配置严格拒绝缺项、未知字段和错误类型，相对路径以项目根解析；源码、公开构建、数据、备份、日志和研究私有路径保持双向隔离。根目录 `strategies/` 纳入源码路径保护。量价证据默认写入 `private/volume-price/`，缓存写入工作流目录。临时迁移目标也执行路径校验。
 
-维护入口为 `python -m entrypoints.cli`。服务启动时 `APP_CONFIG_FILE` 只选择完整 TOML，不覆盖任何字段；维护和研究 CLI 显式选择 --config，不从环境、`.env` 或旧 JSON 补值。后端通过固定的 `settings` lazy_proxy 读取配置：创建、导入和 repr 不读 TOML，首次属性读取由 `get_settings()` 加载并缓存真实 Settings；`bind_settings(real_settings | None)` 绑定或清空进程默认缓存，返回旧值供恢复，拒绝代理和未校验对象。`load_settings(path)` 独立校验文件，不读写缓存。`use_settings()` 继续为请求和 CLI 提供作用域覆盖，退出恢复，代理在并发作用域中读取各自配置；应用仍保留显式 Settings 注入和独立配置。API 入口通过 getter 获得真实对象，真实类型检查及序列化也使用 getter 或 loader，不对代理做赋值、删除或特殊协议操作。维护导出掩码业务令牌，服务导出仅含配置来源、日志路径与两个等待期限。
+维护入口为 `python -m entrypoints.cli`。服务启动时 `APP_CONFIG_FILE` 只选择完整 TOML，不覆盖任何字段；维护和研究 CLI 显式选择 --config，不从环境、`.env` 或旧 JSON 补值。后端通过固定的 `settings` lazy_proxy 读取配置：创建、导入和 repr 不读 TOML，首次属性读取由 `get_settings()` 加载并缓存真实 Settings；`bind_settings(real_settings | None)` 绑定或清空进程默认缓存，返回旧值供恢复，拒绝代理和未校验对象。`load_settings(path)` 独立校验文件，不读写缓存。`use_settings()` 继续为请求和 CLI 提供作用域覆盖，退出恢复，代理在并发作用域中读取各自配置；应用仍保留显式 Settings 注入和独立配置。API 入口通过 getter 获得真实对象，真实类型检查及序列化也使用 getter 或 loader，不对代理做赋值、删除或特殊协议操作。维护导出掩码业务令牌，服务导出仅含配置来源、监听地址与端口、健康检查地址、日志路径与两个等待期限。
 
 数据库维护锁独立于服务管理，运行服务与显式升级共用数据库旁的 `.sqlite3.lock`，连接关闭后释放；维护前先停止全部数据库使用者。备份和迁移开发见[数据库维护与迁移](../guides/database-maintenance.md)。策略文档保存后立即可读。
 
