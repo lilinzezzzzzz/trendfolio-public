@@ -44,13 +44,13 @@ test('服务要求令牌时可填写、使用和清除会话令牌', async ({ pa
   await token.fill('synthetic-session-token');
   await page.getByRole('button', { name: /^应\s*用$/ }).click();
   await expect(page.getByText('会话令牌已更新', { exact: true })).toBeVisible();
-  await expect(page.getByText('服务已连接', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '服务已连接', exact: true })).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('trendfolio-token'))).toBe(
     'synthetic-session-token',
   );
   await token.fill('');
   await page.getByRole('button', { name: /^应\s*用$/ }).click();
-  await expect(page.getByText('连接失败', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '连接失败', exact: true })).toBeVisible();
   await expect(token).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('trendfolio-token'))).toBeNull();
 });
