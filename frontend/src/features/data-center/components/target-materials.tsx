@@ -23,7 +23,7 @@ export function TargetMaterials({
   return (
     <>
       <div className="material-grid">
-        <Section title="数据质量">
+        <Section title="数据质量" surface="card">
           <MaterialState material={material} />
           {material?.reasons.length ? (
             <ul className="bullet-list secondary-text">
@@ -46,7 +46,7 @@ export function TargetMaterials({
             </details>
           )}
         </Section>
-        <Section title="交易日历">
+        <Section title="交易日历" surface="card">
           <Tag color={inventory.calendar_warning ? 'orange' : 'green'}>
             {inventory.calendar_warning ? '日历待核实' : '日历可用'}
           </Tag>
@@ -60,7 +60,7 @@ export function TargetMaterials({
           )}
         </Section>
       </div>
-      <Section title="本地行情">
+      <Section title="本地行情" surface="card">
         <DataTable
           label="本地行情与来源"
           rows={series}
@@ -72,7 +72,7 @@ export function TargetMaterials({
             {
               title: '行情覆盖日期',
               cell: (row) => (
-                <span>
+                <span className="cell-nowrap">
                   {row.first_date ?? '—'} 至 {row.last_date ?? '—'}
                   <small className="cell-note">{row.rows} 个交易日</small>
                 </span>
@@ -84,7 +84,7 @@ export function TargetMaterials({
             },
             {
               title: '采集时间（北京时间）',
-              cell: (row) => marketTimestamp(row.fetched_at),
+              cell: (row) => <span className="cell-nowrap">{marketTimestamp(row.fetched_at)}</span>,
             },
           ]}
         />

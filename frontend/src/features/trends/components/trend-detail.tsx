@@ -11,6 +11,21 @@ import { TargetResearch } from '@/features/trends/components/target-research';
 import { TrendForecast } from '@/features/trends/components/trend-forecast';
 import { direction, marketTimestamp } from '@/lib/format';
 
+import badgeStyles from './trend-badge.module.css';
+import styles from './trend-detail.module.css';
+
+function stateTone(state: string): 'up' | 'down' | 'flat' {
+  if (state === 'uptrend') return 'up';
+  if (state === 'downtrend') return 'down';
+  return 'flat';
+}
+
+function directionToneClass(value: string): string {
+  if (value === 'up') return 'tone-up';
+  if (value === 'down') return 'tone-down';
+  return 'tone-flat';
+}
+
 export default function TrendDetail({
   symbol,
   onShowMaterials,
@@ -35,6 +50,26 @@ export default function TrendDetail({
   const trend = snapshot.trend;
   const status = trend.market_status;
   const agentEnabled = snapshot.agent_target_research_enabled;
+
+  const latestBar = snapshot.bars.at(-1);
+  const previousBar = snapshot.bars.at(-2);
+  const latestClose = latestBar ? Number(latestBar.close) : null;
+  const previousClose = previousBar ? Number(previousBar.close) : null;
+  const dailyChangePct =
+    latestClose != null &&
+    previousClose != null &&
+    previousClose > 0 &&
+    Number.isFinite(latestClose) &&
+    Number.isFinite(previousClose)
+      ? ((latestClose - previousClose) / previousClose) * 100
+      : null;
+  const dailyTone =
+    dailyChangePct == null || dailyChangePct === 0
+      ? 'tone-flat'
+      : dailyChangePct > 0
+        ? 'tone-up'
+        : 'tone-down';
+
   const localForecast = (
     <TrendForecast
       key={`${symbol}:${snapshot.revision}`}
@@ -50,32 +85,61 @@ export default function TrendDetail({
   );
   return (
     <div className="page-stack">
-      <section aria-label="当前趋势状态" className="content-stack">
-        <div className="inline-controls">
-          <h2>当前趋势状态</h2>
-          <Tag
-            color={
-              trend.state === 'uptrend' ? 'green' : trend.state === 'downtrend' ? 'red' : 'orange'
-            }
-          >
-            {trend.state_label}
-          </Tag>
+      <section aria-label="当前趋势状态" className="content-stack surface-card">
+        <div className={styles.heroHeader}>
+          <div className="inline-controls">
+            <h2>当前趋势状态</h2>
+            <span className={badgeStyles.badge} data-tone={stateTone(trend.state)}>
+              {trend.state_label}
+            </span>
+          </div>
           <Tag color={status.status === 'ready' ? 'green' : 'orange'}>{status.label}</Tag>
         </div>
-        <div className="trend-summary">
-          <span>
-            <span className="secondary-text">短期趋势 </span>
-            {direction(trend.short_trend)}
-          </span>
-          <span>
-            <span className="secondary-text">中期趋势 </span>
-            {direction(trend.medium_trend)}
-          </span>
-          <span className="secondary-text">
-            {trend.confirmed
-              ? `连续${trend.confirmation_closes}个收盘满足同一规则`
-              : '未形成连续确认'}
-          </span>
+        <div className={styles.kpiGrid}>
+          <div className={styles.kpiTile}>
+            <span className={styles.kpiLabel}>最新前复权收盘</span>
+            <div className={styles.kpiValue}>
+              <span>
+                {latestClose != null && Number.isFinite(latestClose) ? latestClose.toFixed(4) : '—'}
+              </span>
+              {dailyChangePct != null && (
+                <span className={`${styles.kpiDelta} ${dailyTone}`}>
+                  {dailyChangePct > 0 ? '+' : ''}
+                  {dailyChangePct.toFixed(2)}%
+                </span>
+              )}
+            </div>
+            <span className={styles.kpiNote}>{latestBar?.trade_date ?? '暂无已收盘日线'}</span>
+          </div>
+          <div className={styles.kpiTile}>
+            <span className={styles.kpiLabel}>短期趋势</span>
+            <div className={`${styles.kpiValue} ${directionToneClass(trend.short_trend)}`}>
+              {direction(trend.short_trend)}
+            </div>
+            <span className={styles.kpiNote}>
+              基于 MA{trend.strategy_parameters.fast_ma_window} 短期节奏
+            </span>
+          </div>
+          <div className={styles.kpiTile}>
+            <span className={styles.kpiLabel}>中期趋势</span>
+            <div className={`${styles.kpiValue} ${directionToneClass(trend.medium_trend)}`}>
+              {direction(trend.medium_trend)}
+            </div>
+            <span className={styles.kpiNote}>
+              基于 MA{trend.strategy_parameters.slow_ma_window} 中期方向
+            </span>
+          </div>
+          <div className={styles.kpiTile}>
+            <span className={styles.kpiLabel}>连续确认</span>
+            <div className={styles.kpiValue}>
+              {trend.confirmed ? `${trend.confirmation_closes} 日` : '未确认'}
+            </div>
+            <span className={styles.kpiNote}>
+              {trend.confirmed
+                ? `连续${trend.confirmation_closes}个收盘满足同一规则`
+                : '未形成连续确认'}
+            </span>
+          </div>
         </div>
         {status.warnings.length > 0 && (
           <Feedback tone="warning" title="数据条件未满足：仅供查看历史形态">
@@ -153,11 +217,11 @@ export default function TrendDetail({
               </dd>
             </div>
           </dl>
-          <p className="meta">
-            {status.collection.status === 'unrecorded'
-              ? '没有与当前日线对应的程序采集记录；手工导入的数据也可能出现此状态。'
-              : ''}
-          </p>
+          {status.collection.status === 'unrecorded' && (
+            <p className="meta">
+              没有与当前日线对应的程序采集记录；手工导入的数据也可能出现此状态。
+            </p>
+          )}
           {trend.limitations.map((text) => (
             <p key={text} className="meta">
               {text}

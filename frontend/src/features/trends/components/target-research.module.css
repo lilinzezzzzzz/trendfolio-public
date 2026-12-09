@@ -3,10 +3,21 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--tf-surface-subtle);
+  border: 1px solid var(--tf-border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
 }
 
 .identifier {
   overflow-wrap: anywhere;
+  padding: 1px 6px;
+  border-radius: var(--semi-border-radius-small);
+  background: var(--tf-surface-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .resultHeader {
@@ -23,6 +34,64 @@
 .resultActions {
   min-inline-size: 0;
   flex-wrap: nowrap;
+}
+
+.scenarioCard {
+  border-block-start-width: 3px;
+}
+
+.scenarioCard[data-variant='baseline'] {
+  border-block-start-color: var(--semi-color-primary);
+}
+
+.scenarioCard[data-variant='improvement'] {
+  border-block-start-color: var(--tf-up);
+}
+
+.scenarioCard[data-variant='deterioration'] {
+  border-block-start-color: var(--tf-down);
+}
+
+.scenarioMeta {
+  display: grid;
+  gap: 10px;
+}
+
+.scenarioMetaItem {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--tf-surface-subtle);
+}
+
+.scenarioMetaItem dt {
+  font-size: 12px;
+}
+
+.evidenceBlock {
+  display: grid;
+  gap: 6px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--tf-border);
+}
+
+.evidenceLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--semi-color-text-1);
+}
+
+.refPill {
+  display: inline-block;
+  margin-inline-start: 4px;
+  padding: 0 5px;
+  border-radius: var(--semi-border-radius-small);
+  background: var(--tf-surface-subtle);
+  border: 1px solid var(--tf-border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: var(--semi-color-text-2);
 }
 
 @media (max-width: 420px) {

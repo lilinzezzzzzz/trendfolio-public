@@ -1,9 +1,90 @@
+.card {
+  position: relative;
+  overflow: hidden;
+  border-block-start-width: 3px;
+}
+
+.card[data-tone='up'] {
+  border-block-start-color: var(--tf-up);
+}
+
+.card[data-tone='down'] {
+  border-block-start-color: var(--tf-down);
+}
+
+.card[data-tone='flat'] {
+  border-block-start-color: var(--tf-flat);
+}
+
 .title {
   font-size: 14px;
+  font-weight: 600;
+}
+
+.metricBlock {
+  display: grid;
+  gap: 2px;
 }
 
 .value {
-  font-size: 26px;
-  font-weight: 650;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
+}
+
+.rangeBlock {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--tf-surface-subtle);
+  border: 1px solid var(--tf-border);
+}
+
+.rangeBlock dt {
+  font-size: 12px;
+}
+
+.rangeTrack {
+  position: relative;
+  block-size: 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  margin-block: 4px 2px;
+}
+
+.rangeZero {
+  position: absolute;
+  inset-block: -3px;
+  inline-size: 1px;
+  background: #94a3b8;
+}
+
+.rangeFill {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 999px;
+  background: rgba(37, 84, 199, 0.34);
+}
+
+.rangeMarker {
+  position: absolute;
+  inset-block-start: 50%;
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  background: var(--tf-flat);
+}
+
+.rangeMarker[data-tone='up'] {
+  background: var(--tf-up);
+}
+
+.rangeMarker[data-tone='down'] {
+  background: var(--tf-down);
 }

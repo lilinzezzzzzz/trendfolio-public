@@ -18,6 +18,7 @@ import { RemoveTargetDialog } from '@/features/data-center/components/remove-tar
 import { useMaterialUpdate } from '@/features/data-center/use-material-update';
 import { marketTimestamp } from '@/lib/format';
 import { statusToast } from '@/lib/status-toast';
+import symbolStyles from '@/features/data-center/components/symbol-code.module.css';
 
 export default function TargetListPage() {
   const [params] = useSearchParams();
@@ -136,7 +137,7 @@ function TargetList() {
                   state={{ listSearch: location.search }}
                   className="target-link"
                 >
-                  <strong>{row.symbol}</strong>
+                  <strong className={symbolStyles.code}>{row.symbol}</strong>
                   <span className="cell-note">{row.name}</span>
                 </Link>
               ),
@@ -144,7 +145,7 @@ function TargetList() {
             {
               title: '行情截至',
               cell: (row) => (
-                <span>
+                <span className="cell-nowrap">
                   {materials.get(row.symbol)?.qfq.last_date ??
                     (inventory.isPending ? '读取中' : inventory.error ? '待核实' : '暂无日线')}
                   <span className="cell-note">前复权日线</span>
@@ -170,7 +171,7 @@ function TargetList() {
             {
               title: '采集时间',
               cell: (row) => (
-                <span className="meta">
+                <span className="meta cell-nowrap">
                   {materials.has(row.symbol)
                     ? marketTimestamp(materials.get(row.symbol)?.qfq.fetched_at)
                     : inventory.isPending

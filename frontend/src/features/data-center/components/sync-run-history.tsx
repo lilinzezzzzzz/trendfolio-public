@@ -6,11 +6,12 @@ import { Section } from '@/components/content-section';
 import { DataTable } from '@/components/data-table';
 import { Failure } from '@/components/query-state';
 import { marketTimestamp } from '@/lib/format';
+import symbolStyles from './symbol-code.module.css';
 
 export function SyncRunHistory({ symbol }: { symbol: string }) {
   const runs = useQuery(researchQueries.syncRuns(symbol));
   return (
-    <Section title="最近采集记录" aria-label="最近采集记录" className="section-divider">
+    <Section title="最近采集记录" aria-label="最近采集记录" surface="card">
       {runs.error ? (
         <Failure
           error={runs.error}
@@ -27,8 +28,14 @@ export function SyncRunHistory({ symbol }: { symbol: string }) {
           pageSize={5}
           empty="该 ETF 暂无采集记录"
           columns={[
-            { title: '采集时间（北京时间）', cell: (row) => marketTimestamp(row.created_at) },
-            { title: '代码', accessor: 'symbol' },
+            {
+              title: '采集时间（北京时间）',
+              cell: (row) => <span className="cell-nowrap">{marketTimestamp(row.created_at)}</span>,
+            },
+            {
+              title: '代码',
+              cell: (row) => <span className={symbolStyles.code}>{row.symbol}</span>,
+            },
             {
               title: '结果',
               cell: (row) => (
