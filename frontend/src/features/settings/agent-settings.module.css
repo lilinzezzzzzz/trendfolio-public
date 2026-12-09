@@ -1,8 +1,9 @@
 .provider {
-  padding: 16px;
-  border: 1px solid var(--semi-color-border);
+  padding: 18px;
+  border: 1px solid var(--tf-border);
   border-radius: var(--semi-border-radius-large);
-  background: var(--semi-color-bg-0);
+  background: var(--tf-surface);
+  box-shadow: var(--tf-shadow-card);
 }
 
 .header {
@@ -22,8 +23,8 @@
 .icon {
   display: grid;
   flex: none;
-  inline-size: 36px;
-  block-size: 36px;
+  inline-size: 38px;
+  block-size: 38px;
   place-items: center;
   border-radius: var(--semi-border-radius-medium);
   background: var(--semi-color-primary-light-default);
@@ -37,13 +38,16 @@
 
 .project {
   padding-block-start: 12px;
-  border-block-start: 1px solid var(--semi-color-border);
+  border-block-start: 1px solid var(--tf-border);
 }
 
 .path {
   display: block;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: var(--semi-border-radius-medium);
-  background: var(--semi-color-fill-0);
+  border: 1px solid var(--tf-border);
+  background: var(--tf-surface-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
   overflow-wrap: anywhere;
 }

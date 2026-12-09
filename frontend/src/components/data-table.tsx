@@ -63,7 +63,12 @@ export function DataTable<Row extends object>({
 
   return (
     <div className="data-table">
-      <div className="data-table-region" role="region" aria-label={label} tabIndex={0}>
+      <div
+        className={`data-table-region ${styles.region}`}
+        role="region"
+        aria-label={label}
+        tabIndex={0}
+      >
         <Table<Row>
           columns={tableColumns}
           components={tableComponents}

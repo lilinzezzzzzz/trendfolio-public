@@ -1,12 +1,14 @@
 .brand {
   display: flex;
-  min-block-size: 64px;
+  min-block-size: 60px;
   align-items: center;
   gap: 10px;
   padding-inline: 16px;
   color: var(--semi-color-text-0);
-  font-size: 16px;
+  font-size: 15px;
   letter-spacing: -0.02em;
+  border-block-end: 1px solid var(--tf-border);
+  margin-block-end: 8px;
 }
 
 .brand:hover {
@@ -19,6 +21,20 @@
   block-size: 32px;
   place-items: center;
   border-radius: var(--semi-border-radius-medium);
-  background: var(--semi-color-primary-light-default);
-  color: var(--semi-color-primary);
+  background: linear-gradient(135deg, #2554c7 0%, #3b6fe8 100%);
+  color: var(--semi-color-white);
+  box-shadow: 0 2px 6px rgba(37, 84, 199, 0.25);
+}
+
+.brandText {
+  display: grid;
+  min-inline-size: 0;
+  line-height: 1.2;
+}
+
+.brandSub {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--semi-color-text-2);
+  letter-spacing: 0;
 }

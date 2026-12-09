@@ -26,6 +26,7 @@ import { useTargetAgentTask } from '@/features/chat/use-project-agent-task';
 import { marketTimestamp } from '@/lib/format';
 import type { components } from '@/types/api.generated';
 
+import badgeStyles from './trend-badge.module.css';
 import styles from './target-research.module.css';
 
 type Scenario = components['schemas']['ForecastScenario'];
@@ -91,36 +92,59 @@ function EvidenceReview({ evidence }: { evidence: TargetResearchEvidence }) {
   );
 }
 
-function ScenarioCard({ title, scenario }: { title: string; scenario: Scenario }) {
+function ScenarioCard({
+  title,
+  variant,
+  scenario,
+}: {
+  title: string;
+  variant: 'baseline' | 'improvement' | 'deterioration';
+  scenario: Scenario;
+}) {
   return (
-    <article className="forecast-card">
-      <h4>
-        {title} · {directions[scenario.direction]}
-      </h4>
-      <dl>
-        <dt>成立条件</dt>
-        <dd>{scenario.condition}</dd>
-        <dt>情景判断</dt>
-        <dd>{scenario.outlook}</dd>
-        <dt>失效条件</dt>
-        <dd>{scenario.invalidation}</dd>
+    <article className={`forecast-card ${styles.scenarioCard}`} data-variant={variant}>
+      <div className="section-heading">
+        <h4>{title}</h4>
+        <span className={badgeStyles.badge} data-tone={scenario.direction}>
+          {directions[scenario.direction]}
+        </span>
+      </div>
+      <dl className={styles.scenarioMeta}>
+        <div className={styles.scenarioMetaItem}>
+          <dt>成立条件</dt>
+          <dd>{scenario.condition}</dd>
+        </div>
+        <div className={styles.scenarioMetaItem}>
+          <dt>情景判断</dt>
+          <dd>{scenario.outlook}</dd>
+        </div>
+        <div className={styles.scenarioMetaItem}>
+          <dt>失效条件</dt>
+          <dd>{scenario.invalidation}</dd>
+        </div>
       </dl>
-      <p>支持证据</p>
-      <ul className="bullet-list">
-        {scenario.supporting_evidence.map((claim, index) => (
-          <li key={index}>
-            {claim.observation} <span className="meta">· {claim.ref}</span>
-          </li>
-        ))}
-      </ul>
-      <p>反向证据</p>
-      <ul className="bullet-list">
-        {scenario.opposing_evidence.map((claim, index) => (
-          <li key={index}>
-            {claim.observation} <span className="meta">· {claim.ref}</span>
-          </li>
-        ))}
-      </ul>
+      <div className={styles.evidenceBlock}>
+        <p className={styles.evidenceLabel}>支持证据</p>
+        <ul className="bullet-list small-text">
+          {scenario.supporting_evidence.map((claim, index) => (
+            <li key={index}>
+              {claim.observation}
+              <span className={styles.refPill}>{claim.ref}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className={styles.evidenceBlock}>
+        <p className={styles.evidenceLabel}>反向证据</p>
+        <ul className="bullet-list small-text">
+          {scenario.opposing_evidence.map((claim, index) => (
+            <li key={index}>
+              {claim.observation}
+              <span className={styles.refPill}>{claim.ref}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
     </article>
   );
 }
@@ -136,7 +160,7 @@ function Result({
 }) {
   const [discardOpen, setDiscardOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const detailsId = useId();
   const cache = useQueryClient();
   const resultKey = ['target-research-result', symbol, task.task_scope_id, task.task_id] as const;
@@ -285,9 +309,21 @@ function Result({
           </p>
           <p>复核标准 · {forecast.verification}</p>
           <div className="forecast-grid">
-            <ScenarioCard title="基准情景" scenario={forecast.scenarios.baseline} />
-            <ScenarioCard title="改善情景" scenario={forecast.scenarios.improvement} />
-            <ScenarioCard title="恶化情景" scenario={forecast.scenarios.deterioration} />
+            <ScenarioCard
+              title="基准情景"
+              variant="baseline"
+              scenario={forecast.scenarios.baseline}
+            />
+            <ScenarioCard
+              title="改善情景"
+              variant="improvement"
+              scenario={forecast.scenarios.improvement}
+            />
+            <ScenarioCard
+              title="恶化情景"
+              variant="deterioration"
+              scenario={forecast.scenarios.deterioration}
+            />
           </div>
           <EvidenceReview evidence={data.evidence} />
         </div>
@@ -379,7 +415,7 @@ function TargetResearchFlow({
     <Section
       title="Codex 趋势研究"
       aria-label="Codex 趋势研究"
-      className="section-divider"
+      surface="card"
       actions={
         mayPrepare && (
           <Button

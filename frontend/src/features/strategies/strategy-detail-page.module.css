@@ -1,4 +1,119 @@
 .editorInput textarea {
-  min-block-size: 220px;
-  font-family: ui-monospace, monospace;
+  min-block-size: clamp(320px, 50vh, 600px);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.readonlySingleLine textarea {
+  resize: none;
+}
+
+.splitGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.markdown {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  color: var(--semi-color-text-0);
+}
+
+.markdown :is(ol, ul, pre, blockquote) {
+  margin: 0;
+}
+
+.markdown :is(ol, ul) {
+  padding-inline-start: 1.5em;
+}
+
+.markdown h2 {
+  margin-block-start: 8px;
+  padding-block-end: 6px;
+  border-block-end: 1px solid var(--tf-border);
+  font-size: 17px;
+}
+
+.markdown h3 {
+  margin-block-start: 6px;
+  font-size: 15px;
+}
+
+.markdown a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.markdown :not(pre) > code {
+  padding: 1px 6px;
+  border-radius: var(--semi-border-radius-small);
+  background: var(--semi-color-fill-0);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.markdown pre {
+  overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--tf-surface-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: normal;
+}
+
+.markdown blockquote {
+  border-inline-start: 3px solid var(--semi-color-primary);
+  padding: 8px 14px;
+  border-radius: 0 var(--semi-border-radius-medium) var(--semi-border-radius-medium) 0;
+  background: var(--tf-surface-subtle);
+  color: var(--semi-color-text-1);
+}
+
+.markdownTable {
+  overflow: auto;
+  max-inline-size: 100%;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--semi-border-radius-medium);
+}
+
+.markdownTable table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+  font-size: 13px;
+}
+
+.markdownTable :is(th, td) {
+  padding: 8px 10px;
+  border-block-end: 1px solid var(--tf-border);
+  border-inline-end: 1px solid var(--tf-border);
+  text-align: start;
+}
+
+.markdownTable :is(th, td):last-child {
+  border-inline-end: 0;
+}
+
+.markdownTable tr:last-child td {
+  border-block-end: 0;
+}
+
+.markdownTable th {
+  background: var(--tf-surface-subtle);
+  font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .splitGrid {
+    grid-template-columns: 1fr;
+  }
 }

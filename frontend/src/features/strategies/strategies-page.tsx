@@ -50,7 +50,7 @@ export default function StrategiesPage() {
               ),
             },
             { title: '描述', accessor: 'description' },
-            { title: '版本', cell: (row) => `v${row.revision}` },
+            { title: '版本', cell: (row) => <span className="cell-nowrap">v{row.revision}</span> },
             {
               title: '使用状态',
               cell: (row) => (

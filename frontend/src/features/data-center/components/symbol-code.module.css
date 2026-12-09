@@ -1,0 +1,13 @@
+.code {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--semi-color-primary);
+  padding: 1px 7px;
+  border-radius: var(--semi-border-radius-small);
+  background: var(--semi-color-primary-light-default);
+}

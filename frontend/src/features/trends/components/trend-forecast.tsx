@@ -8,10 +8,41 @@ import type { ResearchSnapshot, TrendForecast as Forecast } from '@/api/types';
 import { Section } from '@/components/content-section';
 import { Feedback } from '@/components/feedback-message';
 import { Failure } from '@/components/query-state';
+import badgeStyles from './trend-badge.module.css';
 import styles from './trend-forecast.module.css';
 
 const signed = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
 const labels = { up: '偏上行', down: '偏下行', flat: '偏平稳' };
+
+function RangeIndicator({
+  low,
+  high,
+  projected,
+  tone,
+}: {
+  low: number;
+  high: number;
+  projected: number;
+  tone: 'up' | 'down' | 'flat';
+}) {
+  const bound = Math.max(Math.abs(low), Math.abs(high), Math.abs(projected), 1);
+  const toPercent = (value: number) =>
+    Math.max(0, Math.min(100, ((value + bound) / (2 * bound)) * 100));
+  const left = toPercent(Math.min(low, high));
+  const right = toPercent(Math.max(low, high));
+  const point = toPercent(projected);
+  return (
+    <div className={styles.rangeTrack} aria-hidden>
+      <span className={styles.rangeZero} style={{ left: '50%' }} />
+      <span
+        className={styles.rangeFill}
+        style={{ left: `${left}%`, width: `${Math.max(2, right - left)}%` }}
+      />
+      <span className={styles.rangeMarker} data-tone={tone} style={{ left: `${point}%` }} />
+    </div>
+  );
+}
+
 export function TrendForecast({
   symbol,
   revision,
@@ -34,7 +65,7 @@ export function TrendForecast({
     <Section
       title="未来趋势预测"
       aria-label="未来趋势预测"
-      className="section-divider"
+      surface="card"
       actions={
         <div className="inline-controls">
           <span id={methodId} className="meta">
@@ -74,60 +105,83 @@ export function TrendForecast({
             <Feedback tone="warning" title={result.warnings.join('；')} />
           )}
           <div className="forecast-grid">
-            {result.horizons.map((item) => (
-              <article
-                key={item.horizon_days}
-                aria-label={`未来${item.horizon_days}个交易日预测`}
-                className="forecast-card"
-              >
-                <div className="section-heading">
-                  <h3 className={styles.title}>未来 {item.horizon_days} 个交易日</h3>
-                  <Tag>{labels[item.direction]}</Tag>
-                </div>
-                <p className={styles.value}>{signed(item.projected_return_pct)}</p>
-                <p className="meta">预期涨跌幅</p>
-                <dl className="small-text">
-                  <dt className="secondary-text">历史误差参考范围</dt>
-                  <dd>
-                    {item.reference_low_pct == null || item.reference_high_pct == null
-                      ? '历史样本不足'
-                      : `${signed(item.reference_low_pct)} ～ ${signed(item.reference_high_pct)}`}
-                  </dd>
-                </dl>
-                <p className="meta">
-                  {item.calibration_count} 个误差样本 · {item.validation_count} 次历史检验
-                </p>
-                {item.mae_pct == null || item.baseline_mae_pct == null ? (
-                  <p className="meta">历史检验样本不足，暂不评价预测误差。</p>
-                ) : (
-                  <div className="meta forecast-error">
-                    <p>
-                      历史平均误差 {item.mae_pct.toFixed(2)} 个百分点 · 不变价基线{' '}
-                      {item.baseline_mae_pct.toFixed(2)} 个百分点
-                    </p>
-                    <Tag color={item.improves_baseline ? 'green' : 'orange'}>
-                      {item.improves_baseline ? '历史误差低于基线' : '历史误差未优于基线'}
-                    </Tag>
+            {result.horizons.map((item) => {
+              const tone = item.direction;
+              const valueTone =
+                tone === 'up' ? 'tone-up' : tone === 'down' ? 'tone-down' : 'tone-flat';
+              const hasRange = item.reference_low_pct != null && item.reference_high_pct != null;
+              return (
+                <article
+                  key={item.horizon_days}
+                  aria-label={`未来${item.horizon_days}个交易日预测`}
+                  className={`forecast-card ${styles.card}`}
+                  data-tone={tone}
+                >
+                  <div className="section-heading">
+                    <h3 className={styles.title}>未来 {item.horizon_days} 个交易日</h3>
+                    <span className={badgeStyles.badge} data-tone={tone}>
+                      {labels[item.direction]}
+                    </span>
                   </div>
-                )}
-              </article>
-            ))}
+                  <div className={styles.metricBlock}>
+                    <p className={`${styles.value} ${valueTone}`}>
+                      {signed(item.projected_return_pct)}
+                    </p>
+                    <p className="meta">预期涨跌幅</p>
+                  </div>
+                  <dl className={`small-text ${styles.rangeBlock}`}>
+                    <dt>历史误差参考范围</dt>
+                    <dd>
+                      {!hasRange
+                        ? '历史样本不足'
+                        : `${signed(item.reference_low_pct!)} ～ ${signed(item.reference_high_pct!)}`}
+                    </dd>
+                    {hasRange && (
+                      <RangeIndicator
+                        low={item.reference_low_pct!}
+                        high={item.reference_high_pct!}
+                        projected={item.projected_return_pct}
+                        tone={tone}
+                      />
+                    )}
+                  </dl>
+                  <p className="meta">
+                    {item.calibration_count} 个误差样本 · {item.validation_count} 次历史检验
+                  </p>
+                  {item.mae_pct == null || item.baseline_mae_pct == null ? (
+                    <p className="meta">历史检验样本不足，暂不评价预测误差。</p>
+                  ) : (
+                    <div className="meta forecast-error">
+                      <p>
+                        历史平均误差 {item.mae_pct.toFixed(2)} 个百分点 · 不变价基线{' '}
+                        {item.baseline_mae_pct.toFixed(2)} 个百分点
+                      </p>
+                      <Tag color={item.improves_baseline ? 'green' : 'orange'}>
+                        {item.improves_baseline ? '历史误差低于基线' : '历史误差未优于基线'}
+                      </Tag>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
           </div>
-          <details className="meta">
+          <details className="disclosure meta">
             <summary>方法与局限</summary>
-            <p>
-              {result.method_version} · {result.bar_count} 条本地日线 · 最近 {result.fit_window}{' '}
-              日拟合
-            </p>
-            {result.limitations.map((text) => (
-              <p key={text} className="note-paragraph">
-                {text}
+            <div className="content-stack">
+              <p>
+                {result.method_version} · {result.bar_count} 条本地日线 · 最近 {result.fit_window}{' '}
+                日拟合
               </p>
-            ))}
-            <p className="note-paragraph">
-              资料版本 {result.source_revision.slice(0, 12)}
-              ；更新行情、策略参数或观察列表后，请重新生成。
-            </p>
+              {result.limitations.map((text) => (
+                <p key={text} className="note-paragraph">
+                  {text}
+                </p>
+              ))}
+              <p className="note-paragraph">
+                资料版本 {result.source_revision.slice(0, 12)}
+                ；更新行情、策略参数或观察列表后，请重新生成。
+              </p>
+            </div>
           </details>
         </>
       )}

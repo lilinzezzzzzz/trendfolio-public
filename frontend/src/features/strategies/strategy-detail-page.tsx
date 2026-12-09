@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { IconCopy, IconDownload } from '@douyinfe/semi-icons';
 
 import { Feedback } from '@/components/feedback-message';
@@ -15,13 +16,19 @@ import styles from './strategy-detail-page.module.css';
 
 function StrategyMarkdown({ content, title }: { content: string; title?: string }) {
   return (
-    <article className="strategy-markdown">
+    <article className={styles.markdown}>
       <Markdown
         skipHtml
+        remarkPlugins={[remarkGfm]}
         components={{
           h1: ({ node, children }) =>
             node?.position?.start.offset === 0 && children === title ? null : <h2>{children}</h2>,
           img: ({ alt }) => <span>{alt}</span>,
+          table: ({ children }) => (
+            <div className={styles.markdownTable} role="region" aria-label="策略表格" tabIndex={0}>
+              <table>{children}</table>
+            </div>
+          ),
         }}
       >
         {content}
@@ -220,7 +227,13 @@ function DocumentForm({
               <div className="field">
                 <label htmlFor="strategy-name">名称</label>
                 {saved?.built_in ? (
-                  <TextArea id="strategy-name" rows={1} resize="vertical" readOnly value={name} />
+                  <TextArea
+                    id="strategy-name"
+                    className={styles.readonlySingleLine}
+                    rows={1}
+                    readOnly
+                    value={name}
+                  />
                 ) : (
                   <Input
                     id="strategy-name"
@@ -248,7 +261,7 @@ function DocumentForm({
 
             <Tabs
               defaultActiveKey="edit"
-              lazyRender
+              keepDOM={false}
               preventScroll
               className="editor-tabs content-tabs"
             >
@@ -269,6 +282,25 @@ function DocumentForm({
                   ) : (
                     <p className="secondary-text">输入 Markdown 后可预览正文。</p>
                   )}
+                </div>
+              </TabPane>
+              <TabPane itemKey="split" tab="双栏对照">
+                <div className={styles.splitGrid}>
+                  <TextArea
+                    aria-label="Markdown 正文（分栏）"
+                    className={styles.editorInput}
+                    required
+                    maxLength={65536}
+                    value={markdown}
+                    onChange={setMarkdown}
+                  />
+                  <div className="editor-preview">
+                    {markdown.trim() ? (
+                      <StrategyMarkdown content={markdown} />
+                    ) : (
+                      <p className="secondary-text">输入 Markdown 后可实时预览正文。</p>
+                    )}
+                  </div>
                 </div>
               </TabPane>
             </Tabs>

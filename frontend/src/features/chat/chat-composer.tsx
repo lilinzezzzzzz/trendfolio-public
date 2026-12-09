@@ -25,30 +25,30 @@ export function ChatComposer({
   return (
     <form
       ref={composer}
-      className="content-stack"
+      className={`${styles.composerCard} ${styles.composerTextarea}`}
       onSubmit={(event) => {
         event.preventDefault();
         if (!pending && !disabled && draft.trim()) onSend();
       }}
     >
-      <div className="field">
-        <label htmlFor="codex-message">消息</label>
-        <TextArea
-          id="codex-message"
-          placeholder="输入消息"
-          rows={3}
-          maxLength={8000}
-          value={draft}
-          onChange={onChange}
-          readOnly={pending}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.shiftKey) return;
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            event.preventDefault();
-            composer.current?.requestSubmit();
-          }}
-        />
-      </div>
+      <label htmlFor="codex-message" className="sr-only">
+        消息
+      </label>
+      <TextArea
+        id="codex-message"
+        placeholder="输入消息…"
+        autosize={{ minRows: 2, maxRows: 6 }}
+        maxLength={8000}
+        value={draft}
+        onChange={onChange}
+        readOnly={pending}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.shiftKey) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          event.preventDefault();
+          composer.current?.requestSubmit();
+        }}
+      />
       <div className={styles.actions}>
         <span className="meta">Enter 发送 · Shift+Enter 换行</span>
         {pending ? (

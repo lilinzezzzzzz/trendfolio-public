@@ -6,6 +6,7 @@ import {
   useExternalStoreRuntime,
 } from '@assistant-ui/react';
 import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown';
+import { IconComment } from '@douyinfe/semi-icons';
 import { Button, Select } from '@douyinfe/semi-ui';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -52,7 +53,7 @@ function readConversationWidth(): ConversationWidth {
   } catch {
     // 浏览器存储受限时使用默认宽度。
   }
-  return 'full';
+  return 'standard';
 }
 
 function ConversationMarkdown() {
@@ -84,7 +85,7 @@ function ConversationMessage() {
 
   return (
     <MessagePrimitive.Root className={`${styles.message} ${isUser ? styles.user : ''}`}>
-      <strong>{isUser ? '你' : 'Codex'}</strong>
+      <strong className={styles.roleLabel}>{isUser ? '你' : 'Codex'}</strong>
       <MessagePrimitive.Parts components={{ Text: ConversationMarkdown }} />
     </MessagePrimitive.Root>
   );
@@ -271,10 +272,25 @@ function ProjectConversation({
               加载更早的消息
             </Button>
           )}
-          {messages.length > 0 && (
+          {messages.length > 0 ? (
             <ThreadPrimitive.Viewport className={styles.transcript} role="log" aria-label="消息">
               <ThreadPrimitive.Messages>{() => <ConversationMessage />}</ThreadPrimitive.Messages>
             </ThreadPrimitive.Viewport>
+          ) : (
+            !id &&
+            !pending &&
+            !error &&
+            !task.unresolved && (
+              <div className={styles.welcome}>
+                <span className={styles.welcomeIcon} aria-hidden>
+                  <IconComment size="extra-large" />
+                </span>
+                <p className={styles.welcomeTitle}>开始一段新的项目对话</p>
+                <p className="small-text">
+                  可围绕当前仓库的 ETF 研究标的、策略文档或分析结论直接向 Codex 提问。
+                </p>
+              </div>
+            )
           )}
           {pending && (
             <Feedback

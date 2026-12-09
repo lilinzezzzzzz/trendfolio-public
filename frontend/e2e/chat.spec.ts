@@ -305,25 +305,29 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
         }),
       ]);
       return {
-        fullWidth: threadBox !== null && Math.abs(threadBox.width - contentWidth) < 1,
+        standardWidth: threadBox !== null && Math.abs(threadBox.width - contentWidth * 0.86) < 2,
         composerAtBottom:
           composerBox !== null &&
-          Math.abs(desktopViewport.height - composerBox.y - composerBox.height - 16) < 1,
+          Math.abs(desktopViewport.height - composerBox.y - composerBox.height - 16) < 2,
       };
     })
-    .toEqual({ fullWidth: true, composerAtBottom: true });
+    .toEqual({ standardWidth: true, composerAtBottom: true });
   const widthSelect = page.getByRole('combobox', { name: '对话宽度' });
-  await expect(widthSelect).toHaveText('铺满');
+  await expect(widthSelect).toHaveText('标准');
+  const initialStandardWidth = await conversationWidth();
+  await widthSelect.click();
+  await page.getByRole('option', { name: '铺满', exact: true }).click();
+  await expect.poll(conversationWidth).toBeGreaterThan(initialStandardWidth + 40);
   const fullWidth = await conversationWidth();
   await widthSelect.click();
   await page.getByRole('option', { name: '窄', exact: true }).click();
-  await expect.poll(conversationWidth).toBeCloseTo(fullWidth * 0.8, 0);
+  await expect.poll(conversationWidth).toBeCloseTo(fullWidth * 0.72, 0);
   await page.reload();
   await expect(widthSelect).toHaveText('窄');
-  await expect.poll(conversationWidth).toBeCloseTo(fullWidth * 0.8, 0);
+  await expect.poll(conversationWidth).toBeCloseTo(fullWidth * 0.72, 0);
   await widthSelect.click();
   await page.getByRole('option', { name: '标准', exact: true }).click();
-  await expect.poll(conversationWidth).toBeCloseTo(fullWidth * 0.92, 0);
+  await expect.poll(conversationWidth).toBeCloseTo(fullWidth * 0.86, 0);
   await expect
     .poll(() =>
       transcript.evaluate((element) => ({
@@ -333,10 +337,10 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
     )
     .toEqual({ fillsAvailableHeight: true, scrolls: true });
   const messageText = transcript.getByText('已保存的桌面回复', { exact: true });
-  await expect(messageText).toHaveCSS('font-size', '13px');
-  await expect(messageText).toHaveCSS('line-height', '20.15px');
-  await expect(messageText).toHaveCSS('margin-block-end', '7.98px');
-  await expect(transcript).toHaveCSS('row-gap', '9.94px');
+  await expect(messageText).toHaveCSS('font-size', '14px');
+  await expect(messageText).toHaveCSS('line-height', '23.1px');
+  await expect(messageText).toHaveCSS('margin-block-end', '10px');
+  await expect(transcript).toHaveCSS('row-gap', '14px');
   await expect(transcript.getByRole('heading', { name: '合成消息标题' })).toBeAttached();
   await expect(transcript.getByRole('listitem')).toHaveText('合成列表项');
   await expect(transcript.getByRole('table').getByRole('columnheader')).toHaveText([
@@ -360,7 +364,7 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
   await expect(composer).toBeInViewport({ ratio: 1 });
   await expect(input).toHaveCSS('font-size', '16px');
   await expect(messageText).toHaveCSS('font-size', '14px');
-  await expect(messageText).toHaveCSS('line-height', '21.7px');
+  await expect(messageText).toHaveCSS('line-height', '23.1px');
   const actions = page.getByRole('group', { name: '会话操作' });
   const refresh = actions.getByRole('button', { name: '刷新消息' });
   const openApp = actions.getByRole('link', { name: '在 Codex App 中打开' });

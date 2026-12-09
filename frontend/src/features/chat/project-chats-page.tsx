@@ -67,7 +67,12 @@ export default function ProjectChatsPage() {
                   </Link>
                 ),
               },
-              { title: '更新时间', cell: (row) => marketTimestamp(row.updated_at) },
+              {
+                title: '更新时间',
+                cell: (row) => (
+                  <span className="cell-nowrap">{marketTimestamp(row.updated_at)}</span>
+                ),
+              },
               {
                 title: '操作',
                 cell: (row) => (

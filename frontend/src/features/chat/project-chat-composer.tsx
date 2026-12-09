@@ -16,26 +16,26 @@ export function ProjectChatComposer({
 
   return (
     <ComposerPrimitive.Root
-      className="content-stack"
+      className={styles.composerCard}
       onSubmit={(event) => {
         // 等 Codex 确认提交再清空草稿，失败或停止时仍可编辑。
         event.preventDefault();
         if (!isRunning && canSend) onSend(draft);
       }}
     >
-      <div className="field">
-        <label htmlFor="codex-message">消息</label>
-        <ComposerPrimitive.Input
-          id="codex-message"
-          className={styles.composerInput}
-          placeholder="输入消息"
-          minRows={3}
-          maxRows={3}
-          maxLength={8000}
-          readOnly={isRunning}
-          cancelOnEscape={false}
-        />
-      </div>
+      <label htmlFor="codex-message" className="sr-only">
+        消息
+      </label>
+      <ComposerPrimitive.Input
+        id="codex-message"
+        className={styles.composerInput}
+        placeholder="输入研究问题或指令，向 Codex 发起对话…"
+        minRows={2}
+        maxRows={6}
+        maxLength={8000}
+        readOnly={isRunning}
+        cancelOnEscape={false}
+      />
       <div className={styles.actions}>
         <span className="meta">Enter 发送 · Shift+Enter 换行</span>
         {isRunning ? (

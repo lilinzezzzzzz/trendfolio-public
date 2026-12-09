@@ -94,7 +94,7 @@ function CodexConnectionCard({ connection }: { connection: AgentConnection }) {
 export function AgentSettings() {
   const query = useQuery(agentConnection);
   return (
-    <Section title="Agent Providers">
+    <Section title="本地 Agent 连接">
       {query.data ? (
         <CodexConnectionCard connection={query.data} />
       ) : query.isPending ? (
