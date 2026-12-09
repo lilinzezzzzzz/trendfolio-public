@@ -96,6 +96,7 @@ try {
   for (const name of [
     'app',
     'entrypoints',
+    'maintenance',
     'migrations',
     'pyproject.toml',
     'uv.lock',
@@ -138,14 +139,8 @@ export default createViteSettings(readProjectSettings(${JSON.stringify(configFil
   settings.security.api_token = '';
   settings.backup_directory = join(workDir, 'backups');
   settings.serve_frontend = true;
-  const serviceScript = join(workDir, 'entrypoints/service.sh');
-  const serviceSource = await readFile(serviceScript, 'utf8');
-  await writeFile(
-    serviceScript,
-    serviceSource
-      .replace(/^server_host=.*$/m, `server_host=${settings.testing.host}`)
-      .replace(/^server_port=.*$/m, `server_port=${port}`),
-  );
+  settings.service.host = settings.testing.host;
+  settings.service.port = port;
   settings.logging.directory = join(workDir, 'logs');
   settings.logging.console = false;
   settings.allowed_origins = [baseURL];

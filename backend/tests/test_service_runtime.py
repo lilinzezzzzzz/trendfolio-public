@@ -41,8 +41,8 @@ def test_foreground_uses_native_uvicorn_signals_and_releases_application_resourc
     service_project, tmp_path, signum, console, group
 ):
     config = write_config(tmp_path / "configuration with spaces 中文")
-    configure_service(service_project, port=unused_port())
     data = read_config(config)
+    data["service"]["port"] = unused_port()
     data["logging"]["console"] = console
     save_config(config, data)
     settings = load_settings(config)
@@ -95,7 +95,7 @@ def test_startup_failures_do_not_change_database_or_other_listener(
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         port = listener.getsockname()[1] if failure == "occupied-port" else unused_port()
-        configure_service(service_project, port=port)
+        configure_service(config, port=port)
         if failure != "missing-database":
             upgrade_database(load_settings(config))
         if failure == "missing-frontend":
@@ -115,9 +115,9 @@ def test_startup_failures_do_not_change_database_or_other_listener(
 @pytest.mark.integration
 def test_health_must_belong_to_the_registered_listener(service_project, tmp_path):
     config = write_config(tmp_path / "other health")
+    configure_service(config, port=unused_port())
     settings = load_settings(config)
     upgrade_database(settings)
-    configure_service(service_project, port=unused_port())
     with foreground_service(config) as (process, output):
         wait_for_service(process, settings, output)
         path = service_project / ".run/instance.json"
@@ -136,7 +136,7 @@ def test_health_must_belong_to_the_registered_listener(service_project, tmp_path
 @pytest.mark.integration
 def test_foreground_run_preserves_uvicorn_startup_failure_exit_code(service_project, tmp_path):
     config = write_config(tmp_path / "native startup failure")
-    configure_service(service_project, port=unused_port())
+    configure_service(config, port=unused_port())
     with foreground_service(config) as (process, output):
         assert process.wait(timeout=10) == 3, output.read_text()
     assert read_instance(service_project) is None

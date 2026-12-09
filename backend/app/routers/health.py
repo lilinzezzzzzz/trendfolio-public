@@ -10,13 +10,23 @@ from ..schemas.responses import LegacyHealth
 router = APIRouter(tags=["health"])
 
 
-@router.get("/health", response_model=HealthResponse)
+@router.get(
+    "/health",
+    response_model=HealthResponse,
+    summary="获取健康状态",
+    response_description="成功响应",
+)
 async def get_health(session: SessionDep):
     await session.execute(text("SELECT 1"))
     return HealthResponse(status="ok", database="ok")
 
 
-@router.get("/v1/health", response_model=LegacyHealth)
+@router.get(
+    "/v1/health",
+    response_model=LegacyHealth,
+    summary="兼容旧版健康检查",
+    response_description="成功响应",
+)
 async def legacy_health(session: SessionDep):
     await session.execute(text("SELECT 1"))
     return {

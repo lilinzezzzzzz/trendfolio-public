@@ -1,18 +1,24 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ErrorDetail(BaseModel):
-    field: str
-    message: str
+    model_config = ConfigDict(title="字段错误详情")
+
+    field: str = Field(title="字段")
+    message: str = Field(title="说明信息")
 
 
 class ErrorResponse(BaseModel):
-    code: str
-    message: str
-    details: list[ErrorDetail] = Field(default_factory=list)
-    request_id: str
+    model_config = ConfigDict(title="错误响应")
+
+    code: str = Field(title="错误代码")
+    message: str = Field(title="说明信息")
+    details: list[ErrorDetail] = Field(default_factory=list, title="详细信息")
+    request_id: str = Field(title="请求 ID")
 
 
 class HealthResponse(BaseModel):
-    status: str
-    database: str
+    model_config = ConfigDict(title="健康检查响应")
+
+    status: str = Field(title="状态")
+    database: str = Field(title="数据库状态")

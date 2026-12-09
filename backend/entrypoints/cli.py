@@ -13,9 +13,11 @@ from app.composition import create_services
 from app.config import CONFIG_FILE, Settings, load_settings, resolve_project_path, use_settings
 from app.errors import DomainError
 from app.imports import parse_market_csv
-from app.maintenance.backup import backup_database
 from app.research_runtime import research_session
 from app.schemas import BaselineInput, CalendarInput
+from maintenance.backup import backup_database
+from maintenance.dev_config import prepare_dev_config
+from maintenance.doctor import run_doctor
 from migrations.development import DatabaseMigrations
 from migrations.operations import upgrade_database
 
@@ -75,8 +77,11 @@ def main() -> int:
         "db-upgrade",
         "db-backup",
         "db-check",
+        "doctor",
     ):
         commands.add_parser(command)
+    dev_config_parser = commands.add_parser("prepare-dev-config")
+    dev_config_parser.add_argument("--output", type=Path, default=None)
     revision = commands.add_parser("db-revision")
     revision.add_argument("-m", "--message", required=True)
     revision.add_argument("--empty", action="store_true")
@@ -105,6 +110,9 @@ def main() -> int:
                     json.dumps(
                         {
                             "config": str(settings.source_file),
+                            "host": settings.service.host,
+                            "port": settings.service.port,
+                            "url": settings.service.health_url,
                             "log": str(settings.logging.directory / settings.logging.filename),
                             "startup_timeout": settings.service.startup_timeout_seconds,
                             "stop_timeout": settings.service.stop_timeout_seconds,
@@ -112,6 +120,15 @@ def main() -> int:
                         ensure_ascii=False,
                     )
                 )
+            elif args.command == "prepare-dev-config":
+                print(prepare_dev_config(args.output))
+            elif args.command == "doctor":
+                results = run_doctor()
+                for item in results:
+                    marker = "OK" if item.ok else "FAIL"
+                    print(f"[{marker}] {item.name}: {item.detail}")
+                if any(not item.ok for item in results):
+                    parser.exit(1, "Doctor check failed.\n")
             elif args.command == "db-check":
                 DatabaseMigrations(settings).check()
                 print(
