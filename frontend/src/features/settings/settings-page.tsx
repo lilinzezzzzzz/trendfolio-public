@@ -31,7 +31,7 @@ function SessionConnection() {
 
   if (requirement.data !== true) return null;
   return (
-    <Section title="会话连接">
+    <Section title="会话连接" surface="card">
       {error && <Feedback tone="error" title={error} />}
       <p className="secondary-text">此服务已启用 API 访问令牌。令牌仅保存在当前浏览器会话。</p>
       <form
@@ -77,7 +77,7 @@ export default function SettingsPage() {
       <Breadcrumbs current="本地设置" />
       <AgentSettings />
       <SessionConnection />
-      <Section title="本地配置" className="section-divider">
+      <Section title="本地配置" surface="card">
         <dl className="settings-list">
           <div className="settings-row">
             <dt className="secondary-text">服务连接</dt>

@@ -18,7 +18,7 @@ test('服务未启用令牌时省略会话连接，不读取研究偏好', async
   expect((await probe).status()).toBe(200);
   await expect(page.getByRole('heading', { name: '本地设置', exact: true })).toBeVisible();
   await expect(page.getByRole('main').getByRole('heading', { level: 2 })).toHaveText([
-    'Agent Providers',
+    '本地 Agent 连接',
     '本地配置',
   ]);
   await expect(page.getByLabel('会话访问令牌', { exact: true })).toHaveCount(0);
