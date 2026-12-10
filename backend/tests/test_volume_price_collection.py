@@ -61,6 +61,7 @@ def test_previous_session_volume_uses_auction_adjusted_window():
     assert list(stats["windows"]) == DAYS[-2:]
     assert stats["previous_volume_shares"] == 400
     assert stats["relative_volume"] == 0.5
+    assert stats["relative_volume_label"] == "显著缩量"
     assert summarize(bars, DAYS, times, [DAYS[-2]])["relative_volume"] == 0.5
     assert summarize(bars, DAYS, times, [DAYS[-1]])["relative_volume"] is None
     del bars["auctions"][DAYS[-1]]
@@ -731,3 +732,452 @@ async def test_collect_supplemental_reuses_existing_frozen_file_without_overwrit
     assert second["supplemental_sha256"] == first["supplemental_sha256"]
     assert calls == 1
     assert Path(second["supplemental_file"]).read_bytes() == original_bytes
+
+
+def test_classify_volume_ratio_thresholds():
+    from app.services.volume_price import classify_volume_ratio
+
+    assert classify_volume_ratio(None) == "待核实"
+    assert classify_volume_ratio(0.55) == "显著缩量"
+    assert classify_volume_ratio(0.56) == "缩量"
+    assert classify_volume_ratio(0.70) == "缩量"
+    assert classify_volume_ratio(0.71) == "平量"
+    assert classify_volume_ratio(1.29) == "平量"
+    assert classify_volume_ratio(1.30) == "放量"
+    assert classify_volume_ratio(1.79) == "放量"
+    assert classify_volume_ratio(1.80) == "显著放量"
+
+
+def test_compute_recent_windows_calculates_5m_and_15m_and_respects_lunch_boundary():
+    from app.services.volume_price import compute_recent_windows, window_minutes
+
+    prev_day, cur_day = DAYS[-2], DAYS[-1]
+
+    # 1. Early afternoon (13:06): afternoon half has only 6 minutes ->
+    #    5m is ready with local_label="不适用" (never crosses lunch to 11:26-11:30),
+    #    15m is insufficient_minutes.
+    _, times_1306 = window_minutes(
+        DAY, "intraday", "13:06", NOW.replace(hour=13, minute=10), "588170"
+    )
+    target_1306 = synthetic_data([prev_day, cur_day], times_1306)
+    comp_1306 = {
+        "kind": "index",
+        "secid": "2.950125",
+        "prices": {
+            m: {"open": 100.0, "close": 100.0, "high": 100.5, "low": 99.5} for m in times_1306
+        },
+    }
+    res_1306 = compute_recent_windows(target_1306, comp_1306, [prev_day, cur_day], times_1306, [])
+    assert res_1306["half_session"] == "afternoon"
+    assert res_1306["available_half_minutes"] == 6
+    w15_early = res_1306["windows"]["15m"]
+    assert w15_early["status"] == "insufficient_minutes"
+    assert w15_early["available_minutes"] == 6
+    w5_early = res_1306["windows"]["5m"]
+    assert w5_early["status"] == "ready"
+    assert w5_early["start_minute"] == "13:02"
+    assert w5_early["end_minute"] == "13:06"
+    assert w5_early["local_ratio"] is None
+    assert w5_early["local_label"] == "不适用"
+    assert w5_early["previous_session_ratio"] == pytest.approx(1.0)
+    assert w5_early["previous_session_label"] == "平量"
+
+    # 2. Mid-afternoon (13:35): 35 continuous afternoon minutes -> both 15m and 5m ready with
+    #    distinct local and previous-session volume ratios and relative strength.
+    _, times_1335 = window_minutes(
+        DAY, "intraday", "13:35", NOW.replace(hour=13, minute=40), "588170"
+    )
+    target_1335 = synthetic_data([prev_day, cur_day], times_1335)
+    # Customize current afternoon 15m (13:21-13:35) and 5m (13:31-13:35)
+    for m in times_1335:
+        if "13:06" <= m <= "13:20":
+            target_1335["sessions"][cur_day][m]["volume"] = 100
+            target_1335["sessions"][cur_day][m]["amount"] = 100.0
+        elif "13:21" <= m <= "13:30":
+            target_1335["sessions"][cur_day][m]["volume"] = 100
+            target_1335["sessions"][cur_day][m]["amount"] = 100.0
+        elif "13:31" <= m <= "13:35":
+            # 2.0x vs 13:26-13:30 (100 -> 200/min); 15m sum = 2000 vs 1500 (1.333x)
+            target_1335["sessions"][cur_day][m]["volume"] = 200
+            target_1335["sessions"][cur_day][m]["amount"] = 204.0
+            target_1335["sessions"][cur_day][m]["close"] = 1.02
+            target_1335["sessions"][cur_day][m]["high"] = 1.03
+            target_1335["sessions"][cur_day][m]["low"] = 1.00
+            # Set previous session 5m to heavy volume (1000/min) to verify dual-benchmark divergence
+            target_1335["sessions"][prev_day][m]["volume"] = 1000
+            target_1335["sessions"][prev_day][m]["amount"] = 1000.0
+    comp_1335 = {
+        "kind": "index",
+        "secid": "2.950125",
+        "prices": {
+            m: {
+                "open": 100.0,
+                "close": 101.0 if m >= "13:31" else 100.0,
+                "high": 101.0,
+                "low": 99.5,
+            }
+            for m in times_1335
+        },
+    }
+    res_1335 = compute_recent_windows(target_1335, comp_1335, [prev_day, cur_day], times_1335, [])
+    w15 = res_1335["windows"]["15m"]
+    assert w15["status"] == "ready"
+    assert w15["start_minute"] == "13:21" and w15["end_minute"] == "13:35"
+    assert w15["local_window"] == "13:06-13:20"
+    assert w15["local_ratio"] == pytest.approx(2000 / 1500, rel=1e-5)
+    assert w15["local_label"] == "放量"
+    assert w15["return_pct"] == pytest.approx(2.0)
+    assert w15["comparison_return_pct"] == pytest.approx(1.0)
+    assert w15["relative_strength_pp"] == pytest.approx(1.0)
+
+    w5 = res_1335["windows"]["5m"]
+    assert w5["status"] == "ready"
+    assert w5["start_minute"] == "13:31" and w5["end_minute"] == "13:35"
+    assert w5["local_window"] == "13:26-13:30"
+    assert w5["local_ratio"] == pytest.approx(1000 / 500, rel=1e-5)
+    assert w5["local_label"] == "显著放量"
+    assert w5["previous_session_ratio"] == pytest.approx(1000 / 5000, rel=1e-5)
+    assert w5["previous_session_label"] == "显著缩量"
+
+
+async def test_supplemental_recent_windows_flow_and_tick_deltas(
+    configured_settings, monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    from app.providers.volume_price_supplemental import SupplementalSources, summarize_tdx_ticks
+    from app.services.volume_price import collect_supplemental, window_minutes
+
+    _, times = window_minutes(DAY, "intraday", "13:20", NOW.replace(hour=13, minute=25), "588170")
+    seen_recent_windows = None
+
+    async def ok_ticks(self, symbol, day, *, cutoff_time=None, recent_windows=None):
+        nonlocal seen_recent_windows
+        seen_recent_windows = recent_windows
+        recs = [
+            SimpleNamespace(time="13:06:10", price=1.00, vol=100, bs_flag=0),  # 13:07 (in 15m)
+            SimpleNamespace(time="13:16:05", price=1.00, vol=200, bs_flag=0),  # 13:17 (in 15m & 5m)
+            SimpleNamespace(time="13:19:50", price=1.00, vol=50, bs_flag=1),  # 13:20 (in 15m & 5m)
+        ]
+        return summarize_tdx_ticks(recs, cutoff_time=cutoff_time, recent_windows=recent_windows)
+
+    async def ok_ofi(self, secid, day, *, cutoff_minute=None):
+        return {
+            "source": "em:synthetic",
+            "klines": [
+                f"{day} 13:05,1000.0,-200.0,100.0,400.0,600.0",
+                f"{day} 13:15,1500.0,-300.0,150.0,500.0,1000.0",
+                f"{day} 13:20,1200.0,-100.0,50.0,450.0,750.0",
+            ],
+        }
+
+    async def ok_ofd(self, secid, *, limit=10, max_date=None):
+        return {"source": "em:synthetic", "max_date": max_date, "klines": []}
+
+    async def ok_quote(self, symbol):
+        return {
+            "status": "ready",
+            "source": "tencent:synthetic",
+            "fetched_at": NOW.isoformat(),
+            "parsed": {"price": 1.00, "quote_time": "20261127132010"},
+        }
+
+    monkeypatch.setattr(SupplementalSources, "fetch_tdx_ticks", ok_ticks)
+    monkeypatch.setattr(SupplementalSources, "fetch_order_flow_intraday", ok_ofi)
+    monkeypatch.setattr(SupplementalSources, "fetch_order_flow_daily", ok_ofd)
+    monkeypatch.setattr(SupplementalSources, "fetch_quote_snapshot", ok_quote)
+
+    ev_path = tmp_path / "evidence.json"
+    ev_path.write_text("{}")
+    evidence = {
+        "request_id": "synthetic-recent-sup",
+        "evidence_mode": "当时采集",
+        "continuous_minutes": times,
+        "binding": {
+            "symbol": "588170",
+            "trade_date": DAYS[-1],
+            "slot": "intraday",
+            "cutoff": f"{DAYS[-1]}T13:20:00+08:00",
+            "context_version": "a" * 64,
+        },
+        "recent_windows": {
+            "windows": {
+                "15m": {"status": "ready", "start_minute": "13:06", "end_minute": "13:20"},
+                "5m": {"status": "ready", "start_minute": "13:16", "end_minute": "13:20"},
+            }
+        },
+        "data_gate": {"previous_session": DAYS[-2]},
+    }
+    res = await collect_supplemental(configured_settings, evidence, ev_path)
+    assert seen_recent_windows == {"15m": ("13:06", "13:20"), "5m": ("13:16", "13:20")}
+    rw = res["recent_windows"]
+    # Eastmoney deltas: 15m (13:20-13:05) main +200/super +150; 5m (13:20-13:15) -300/-250
+    assert rw["15m"]["order_flow"]["status"] == "ready"
+    assert rw["15m"]["order_flow"]["main_cny"] == pytest.approx(200.0)
+    assert rw["15m"]["order_flow"]["super_cny"] == pytest.approx(150.0)
+    assert rw["5m"]["order_flow"]["main_cny"] == pytest.approx(-300.0)
+    assert rw["5m"]["order_flow"]["super_cny"] == pytest.approx(-250.0)
+    # TDX ticks: 15m net = (100+200-50)*100*1.00 = 25000; 5m net = (200-50)*100*1.00 = 15000
+    assert rw["15m"]["tdx_ticks"]["net_amount_cny"] == pytest.approx(25000.0)
+    assert rw["5m"]["tdx_ticks"]["net_amount_cny"] == pytest.approx(15000.0)
+    assert rw["15m"]["tdx_ticks"]["buy_ratio_pct"] == pytest.approx(300 / 350 * 100, rel=1e-3)
+    assert rw["15m"]["tdx_ticks"]["price_distribution"]["poc_price"] == pytest.approx(1.00)
+
+
+def test_recent_windows_includes_30m_and_shape_indicators():
+    from app.services.volume_price import compute_recent_windows, window_minutes
+
+    prev_day, cur_day = DAYS[-2], DAYS[-1]
+    _, times_1335 = window_minutes(
+        DAY, "intraday", "13:35", NOW.replace(hour=13, minute=40), "588170"
+    )
+    target = synthetic_data([prev_day, cur_day], times_1335)
+    # 13:26-13:30 (前 5m): low=0.98, high=1.04 (range=6%)
+    for m in ("13:26", "13:27", "13:28", "13:29", "13:30"):
+        target["sessions"][cur_day][m].update(open=1.00, high=1.04, low=0.98, close=1.00)
+    # 13:31-13:35 (当前 5m): 冲高回落 (open=1.00, high=1.05, low=0.99, close=1.01)
+    for m in ("13:31", "13:32", "13:33", "13:34", "13:35"):
+        target["sessions"][cur_day][m].update(open=1.00, high=1.05, low=0.99, close=1.01)
+
+    res = compute_recent_windows(target, None, [prev_day, cur_day], times_1335, [])
+    assert set(res["windows"]) == {"5m", "15m", "30m"}
+
+    w30 = res["windows"]["30m"]
+    assert w30["status"] == "ready"
+    assert w30["start_minute"] == "13:06" and w30["end_minute"] == "13:35"
+    assert w30["local_label"] == "不适用"
+
+    w5 = res["windows"]["5m"]
+    assert w5["trend"] == "上涨"
+    # 13:06-13:35 30m 净涨跌 +1.00% 也为上涨；检验 ±0.15% 以内归类为「震荡横盘」
+    from app.services.volume_price import classify_price_trend
+
+    assert classify_price_trend(0.20) == "上涨"
+    assert classify_price_trend(-0.20) == "下跌"
+    assert classify_price_trend(0.10) == "震荡横盘"
+    assert classify_price_trend(-0.15) == "震荡横盘"
+    assert classify_price_trend(None) == "待核实"
+    # span = 1.05 - 0.99 = 0.06; close=1.01 -> pos=33.33%, pullback=66.67%, lower_shadow=16.67%
+    assert w5["close_position_pct"] == pytest.approx(33.33, abs=0.01)
+    assert w5["pullback_ratio_pct"] == pytest.approx(66.67, abs=0.01)
+    assert w5["lower_shadow_ratio_pct"] == pytest.approx(16.67, abs=0.01)
+    # low=0.99 vs local_low=0.98 -> +0.01 (未创新低)
+    assert w5["low_vs_local_low"] == pytest.approx(0.01)
+    assert w5["range_vs_local_ratio"] == pytest.approx(1.0, rel=1e-3)
+
+
+def test_tdx_price_distribution_and_tencent_order_book_imbalance():
+    from types import SimpleNamespace
+
+    from app.providers.volume_price_supplemental import parse_tencent_quote, summarize_tdx_ticks
+
+    recs = [
+        SimpleNamespace(time="10:01:05", price=1.00, vol=100, bs_flag=1),
+        SimpleNamespace(time="10:02:10", price=1.01, vol=500, bs_flag=0),
+        SimpleNamespace(time="10:03:20", price=1.02, vol=250, bs_flag=0),
+        SimpleNamespace(time="10:04:30", price=1.03, vol=150, bs_flag=1),
+    ]
+    summary = summarize_tdx_ticks(recs, recent_windows={"5m": ("10:01", "10:05")})
+    dist = summary["by_recent_window"]["5m"]["price_distribution"]
+    assert dist["poc_price"] == pytest.approx(1.01)
+    assert dist["poc_ratio_pct"] == pytest.approx(50.0)
+    assert dist["value_area_low"] == pytest.approx(1.01)
+    assert dist["value_area_high"] == pytest.approx(1.02)
+    assert dist["value_area_coverage_pct"] == pytest.approx(75.0)
+    assert summary["by_recent_window"]["5m"]["buy_ratio_pct"] > 70.0
+
+    fields = [""] * 80
+    fields[1:6] = ["示例ETF", "588170", "1.01", "1.00", "1.00"]
+    fields[6:9] = ["1000", "600", "400"]
+    # 买1-买5合计 300 手，卖1-卖5合计 100 手 -> 委比 +50%
+    for idx in range(5):
+        fields[9 + idx * 2] = f"{1.00 - idx * 0.001:.3f}"
+        fields[10 + idx * 2] = "60"
+        fields[19 + idx * 2] = f"{1.01 + idx * 0.001:.3f}"
+        fields[20 + idx * 2] = "20"
+    fields[30] = "20261127100500"
+    fields[33], fields[34], fields[35] = "1.03", "1.00", "1.01/1000/101000"
+    fields[78] = "1.01"
+    parsed = parse_tencent_quote(f'v_sh588170="{"~".join(fields)}";')
+    assert parsed["bid_total_lots"] == pytest.approx(300.0)
+    assert parsed["ask_total_lots"] == pytest.approx(100.0)
+    assert parsed["order_book_imbalance_pct"] == pytest.approx(50.0)
+
+
+def test_previous_full_day_volume_unit_conversion_and_split_guard(tmp_path):
+    from app.services.volume_price import _previous_full_day_volume
+
+    storage_root = tmp_path / "research"
+    storage_root.mkdir()
+    ev_file = storage_root / "market_evidence.json"
+    tdx_bar = {"trade_date": "2026-11-26", "volume": "5000000", "source": "tdx:mac_daily"}
+    em_bar = {"trade_date": "2026-11-26", "volume": "50000", "source": "eastmoney:daily"}
+    payload = json.dumps(
+        {
+            "daily_evidence": {
+                "588170": {"raw": [tdx_bar]},
+                "588710": {"raw": [em_bar]},
+            }
+        }
+    )
+    ev_file.write_text(payload)
+    outside_file = tmp_path / "outside.json"
+    outside_file.write_text(payload)
+    escape_link = storage_root / "escape.json"
+    escape_link.symlink_to(outside_file)
+
+    ctx = {"market_evidence_file": str(ev_file)}
+    tdx_vol = _previous_full_day_volume(
+        ctx, "588170", "2026-11-26", "2026-11-27", [], storage_root=storage_root
+    )
+    em_vol = _previous_full_day_volume(
+        ctx, "588710", "2026-11-26", "2026-11-27", [], storage_root=storage_root
+    )
+    split_vol = _previous_full_day_volume(
+        ctx, "588170", "2026-11-26", "2026-11-27", ["2026-11-27"], storage_root=storage_root
+    )
+    outside_vol = _previous_full_day_volume(
+        {"market_evidence_file": str(outside_file)},
+        "588170",
+        "2026-11-26",
+        "2026-11-27",
+        [],
+        storage_root=storage_root,
+    )
+    symlink_vol = _previous_full_day_volume(
+        {"market_evidence_file": str(escape_link)},
+        "588170",
+        "2026-11-26",
+        "2026-11-27",
+        [],
+        storage_root=storage_root,
+    )
+    assert tdx_vol == pytest.approx(5_000_000.0)
+    assert em_vol == pytest.approx(5_000_000.0)
+    assert split_vol is None
+    assert outside_vol is None
+    assert symlink_vol is None
+
+
+def test_compute_session_breakdown_and_tdx_by_session_price_distribution():
+    from types import SimpleNamespace
+
+    from app.providers.volume_price_supplemental import summarize_tdx_ticks
+    from app.services.volume_price import compute_session_breakdown, window_minutes
+
+    prev_day, cur_day = DAYS[-2], DAYS[-1]
+    _, times_close = window_minutes(DAY, "close", None, NOW, "588170")
+    target = synthetic_data([prev_day, cur_day], times_close)
+    # 上午上涨 +2%、放量 1.5x；午后缩量 0.5x、震荡横盘
+    for m in times_close:
+        if m <= "11:30":
+            target["sessions"][cur_day][m].update(
+                open=1.00, high=1.03, low=1.00, close=1.02, volume=150.0, amount=151.5
+            )
+            if m == "09:31":
+                target["sessions"][cur_day][m].update(volume=350.0, amount=351.5)
+        else:
+            target["sessions"][cur_day][m].update(
+                open=1.02, high=1.022, low=1.019, close=1.020, volume=50.0, amount=51.0
+            )
+    bd = compute_session_breakdown(target, None, [prev_day, cur_day], times_close, [])
+    segs = bd["segments"]
+    assert set(segs) == {"full_day", "morning", "afternoon"}
+    assert segs["full_day"]["trend"] == "上涨"
+    assert segs["morning"]["trend"] == "上涨"
+    assert segs["morning"]["previous_session_label"] == "放量"
+    assert segs["afternoon"]["trend"] == "震荡横盘"
+    assert segs["afternoon"]["previous_session_label"] == "显著缩量"
+
+    recs = [
+        SimpleNamespace(time="10:10:00", price=1.01, vol=300, bs_flag=0),
+        SimpleNamespace(time="14:10:00", price=1.02, vol=400, bs_flag=1),
+    ]
+    tick_sum = summarize_tdx_ticks(recs)
+    assert tick_sum["by_session"]["morning"]["price_distribution"]["poc_price"] == pytest.approx(
+        1.01
+    )
+    assert tick_sum["by_session"]["afternoon"]["price_distribution"]["poc_price"] == pytest.approx(
+        1.02
+    )
+
+
+async def test_collect_supplemental_close_builds_session_breakdown_flow_and_ticks(
+    configured_settings, monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    from app.providers.volume_price_supplemental import SupplementalSources, summarize_tdx_ticks
+    from app.services.volume_price import collect_supplemental, window_minutes
+
+    _, times = window_minutes(DAY, "close", None, NOW, "588170")
+
+    async def ok_ticks(self, symbol, day, *, cutoff_time=None, recent_windows=None):
+        recs = [
+            SimpleNamespace(time="10:00:05", price=1.00, vol=100, bs_flag=0),
+            SimpleNamespace(time="14:00:05", price=1.00, vol=60, bs_flag=1),
+        ]
+        return summarize_tdx_ticks(recs, cutoff_time=cutoff_time, recent_windows=recent_windows)
+
+    async def ok_ofi(self, secid, day, *, cutoff_minute=None):
+        return {
+            "source": "em:synthetic",
+            "klines": [
+                f"{day} 11:30,500.0,-100.0,50.0,200.0,300.0",
+                f"{day} 14:57,300.0,-50.0,20.0,120.0,180.0",
+            ],
+        }
+
+    async def ok_ofd(self, secid, *, limit=10, max_date=None):
+        return {"source": "em:synthetic", "max_date": max_date, "klines": []}
+
+    async def ok_quote(self, symbol):
+        return {
+            "status": "ready",
+            "source": "tencent:synthetic",
+            "fetched_at": NOW.isoformat(),
+            "parsed": {"price": 1.00, "quote_time": "20261127150000"},
+        }
+
+    async def ok_disc(self, symbol, days):
+        return {
+            "fund_shares": {d: {"status": "ready", "rows": []} for d in days},
+            "margin": {d: {"status": "ready", "rows": []} for d in days},
+        }
+
+    monkeypatch.setattr(SupplementalSources, "fetch_tdx_ticks", ok_ticks)
+    monkeypatch.setattr(SupplementalSources, "fetch_order_flow_intraday", ok_ofi)
+    monkeypatch.setattr(SupplementalSources, "fetch_order_flow_daily", ok_ofd)
+    monkeypatch.setattr(SupplementalSources, "fetch_quote_snapshot", ok_quote)
+    monkeypatch.setattr(SupplementalSources, "fetch_exchange_disclosures", ok_disc)
+
+    ev_path = tmp_path / "evidence.json"
+    ev_path.write_text("{}")
+    evidence = {
+        "request_id": "synthetic-close-sb",
+        "evidence_mode": "当时采集",
+        "continuous_minutes": times,
+        "binding": {
+            "symbol": "588170",
+            "trade_date": DAYS[-1],
+            "slot": "close",
+            "cutoff": f"{DAYS[-1]}T15:00:00+08:00",
+            "context_version": "a" * 64,
+        },
+        "session_breakdown": {
+            "segments": {
+                "full_day": {"status": "ready", "start_minute": "09:31", "end_minute": "14:57"},
+                "morning": {"status": "ready", "start_minute": "09:31", "end_minute": "11:30"},
+                "afternoon": {"status": "ready", "start_minute": "13:01", "end_minute": "14:57"},
+            }
+        },
+        "data_gate": {"previous_session": DAYS[-2]},
+    }
+    res = await collect_supplemental(configured_settings, evidence, ev_path)
+    sb = res["session_breakdown"]
+    assert sb["morning"]["order_flow"]["main_cny"] == pytest.approx(500.0)
+    assert sb["afternoon"]["order_flow"]["main_cny"] == pytest.approx(-200.0)
+    assert sb["full_day"]["order_flow"]["main_cny"] == pytest.approx(300.0)
+    assert sb["morning"]["tdx_ticks"]["net_amount_cny"] == pytest.approx(10000.0)
+    assert sb["afternoon"]["tdx_ticks"]["net_amount_cny"] == pytest.approx(-6000.0)
+    assert sb["full_day"]["tdx_ticks"]["net_amount_cny"] == pytest.approx(4000.0)

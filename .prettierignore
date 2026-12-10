@@ -1,6 +1,7 @@
 node_modules/
 .pnpm-store/
 dist/
+dist-report/
 test-results/
 playwright-report/
 pnpm-lock.yaml

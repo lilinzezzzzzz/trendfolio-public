@@ -34,6 +34,8 @@ export function DataTable<Row extends object>({
   pageSize = 10,
   loading,
   empty = '暂无记录',
+  minWidth,
+  showFooter = true,
 }: {
   rows: Row[];
   columns: Column<Row>[];
@@ -44,6 +46,8 @@ export function DataTable<Row extends object>({
   pageSize?: number;
   loading?: boolean;
   empty?: ReactNode;
+  minWidth?: number;
+  showFooter?: boolean;
 }) {
   const [localPage, setLocalPage] = useState(1);
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
@@ -76,22 +80,26 @@ export function DataTable<Row extends object>({
           rowKey={String(rowKey)}
           pagination={false}
           empty={<EmptyState>{empty}</EmptyState>}
-          style={rows.length ? { minWidth: Math.max(420, columns.length * 148) } : undefined}
+          style={
+            rows.length ? { minWidth: minWidth ?? Math.max(420, columns.length * 148) } : undefined
+          }
         />
       </div>
-      <div className={styles.footer}>
-        <span>共 {rows.length} 条记录</span>
-        {pages > 1 && (
-          <Pagination
-            currentPage={current}
-            total={rows.length}
-            pageSize={pageSize}
-            onPageChange={change}
-            prevText="上一页"
-            nextText="下一页"
-          />
-        )}
-      </div>
+      {(showFooter || pages > 1) && (
+        <div className={styles.footer}>
+          {showFooter ? <span>共 {rows.length} 条记录</span> : <span />}
+          {pages > 1 && (
+            <Pagination
+              currentPage={current}
+              total={rows.length}
+              pageSize={pageSize}
+              onPageChange={change}
+              prevText="上一页"
+              nextText="下一页"
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -21,6 +21,40 @@ from app.services.workflow import WorkflowService
 
 RULES = PROJECT_ROOT / "strategies/analysis/volume-price"
 FORMAT = "minute-collection-v2"
+RECENT_WINDOW_MINUTES = (5, 15, 30)
+PRICE_TREND_FLAT_THRESHOLD_PCT = 0.15
+VOLUME_RATIO_THRESHOLDS = {
+    "heavy_shrink_max": 0.55,
+    "shrink_max": 0.70,
+    "expand_min": 1.30,
+    "heavy_expand_min": 1.80,
+}
+
+
+def classify_price_trend(return_pct: float | None) -> str:
+    """按窗口净涨跌幅分类客观方向标签（上涨 / 下跌 / 震荡横盘）。"""
+    if return_pct is None:
+        return "待核实"
+    if return_pct > PRICE_TREND_FLAT_THRESHOLD_PCT:
+        return "上涨"
+    if return_pct < -PRICE_TREND_FLAT_THRESHOLD_PCT:
+        return "下跌"
+    return "震荡横盘"
+
+
+def classify_volume_ratio(ratio: float | None) -> str:
+    """按试行参考区间分类量比；展示时须与具体数值及双基准并列。"""
+    if ratio is None:
+        return "待核实"
+    if ratio <= VOLUME_RATIO_THRESHOLDS["heavy_shrink_max"]:
+        return "显著缩量"
+    if ratio <= VOLUME_RATIO_THRESHOLDS["shrink_max"]:
+        return "缩量"
+    if ratio < VOLUME_RATIO_THRESHOLDS["expand_min"]:
+        return "平量"
+    if ratio < VOLUME_RATIO_THRESHOLDS["heavy_expand_min"]:
+        return "放量"
+    return "显著放量"
 
 
 def window_minutes(
@@ -159,6 +193,7 @@ def summarize(
         "windows": windows,
         "previous_volume_shares": reference,
         "relative_volume": ratio,
+        "relative_volume_label": classify_volume_ratio(ratio),
     }
 
 
@@ -178,13 +213,21 @@ def compare_prices_since_open(data: dict, days: list[str], times: list[str]) -> 
         close = rows[times[-1]]["close"]
         high = max(rows[minute]["high"] for minute in times)
         low = min(rows[minute]["low"] for minute in times)
+        span = high - low
+        return_pct = round(100 * (close - opening) / opening, 6)
         windows[day] = {
             "open": opening,
             "close": close,
             "high": high,
             "low": low,
-            "return_pct": round(100 * (close - opening) / opening, 6),
+            "return_pct": return_pct,
+            "trend": classify_price_trend(return_pct),
             "range_pct": round(100 * (high - low) / opening, 6),
+            "close_position_pct": round(100 * (close - low) / span, 2) if span > 0 else None,
+            "pullback_ratio_pct": round(100 * (high - close) / span, 2) if span > 0 else None,
+            "lower_shadow_ratio_pct": (
+                round(100 * (min(opening, close) - low) / span, 2) if span > 0 else None
+            ),
         }
 
     result = {
@@ -200,6 +243,394 @@ def compare_prices_since_open(data: dict, days: list[str], times: list[str]) -> 
         result["return_delta_pp"] = round(current["return_pct"] - previous["return_pct"], 6)
         result["range_delta_pp"] = round(current["range_pct"] - previous["range_pct"], 6)
     return result
+
+
+def _continuous_slice_stats(data: dict, day: str, slice_minutes: list[str]) -> dict:
+    rows = data["sessions"].get(day, {})
+    missing = [minute for minute in slice_minutes if minute not in rows]
+    if missing:
+        return {"missing": missing, "reason": "分钟不齐"}
+    volume = sum(rows[minute]["volume"] for minute in slice_minutes)
+    amount = sum(rows[minute]["amount"] for minute in slice_minutes)
+    positive = sum(rows[minute]["volume"] > 0 for minute in slice_minutes)
+    if "09:31" in slice_minutes and data["source"].startswith("tdx:"):
+        auction = data["auctions"].get(day)
+        if auction is None:
+            return {"missing": [], "reason": "开盘竞价待核实"}
+        volume -= auction["volume"]
+        amount -= auction["amount"]
+        if rows["09:31"]["volume"] <= auction["volume"]:
+            positive -= 1
+    if positive == 0 or volume <= 0 or amount <= 0:
+        return {"reason": "窗口成交充分性待核实", "positive_minutes": positive}
+    return {
+        "volume_shares": volume,
+        "amount_cny": amount,
+        "positive_minutes": positive,
+        "zero_minutes": len(slice_minutes) - positive,
+        "vwap": amount / volume,
+    }
+
+
+def _slice_price_metrics(
+    rows: dict, slice_minutes: list[str], prior_minute: str | None
+) -> dict | None:
+    if any(minute not in rows for minute in slice_minutes):
+        return None
+    start_m, end_m = slice_minutes[0], slice_minutes[-1]
+    p0: float | None = None
+    p0_type = "window_open"
+    if prior_minute is not None and prior_minute in rows:
+        prior_close = rows[prior_minute].get("close")
+        if prior_close is not None and prior_close > 0:
+            p0 = prior_close
+            p0_type = "prior_close"
+    if p0 is None:
+        opening = rows[start_m].get("open")
+        if opening is None or opening <= 0:
+            return None
+        p0 = opening
+    opening_val = rows[start_m].get("open")
+    close = rows[end_m]["close"]
+    high = max(rows[minute]["high"] for minute in slice_minutes)
+    low = min(rows[minute]["low"] for minute in slice_minutes)
+    span = high - low
+    close_position_pct = round(100 * (close - low) / span, 2) if span > 0 else None
+    pullback_ratio_pct = round(100 * (high - close) / span, 2) if span > 0 else None
+    lower_shadow_ratio_pct = (
+        round(100 * (min(opening_val, close) - low) / span, 2)
+        if span > 0 and opening_val is not None
+        else None
+    )
+    return_pct = round(100 * (close - p0) / p0, 6)
+    return {
+        "p0": p0,
+        "p0_type": p0_type,
+        "open": opening_val,
+        "close": close,
+        "high": high,
+        "low": low,
+        "return_pct": return_pct,
+        "trend": classify_price_trend(return_pct),
+        "range_pct": round(100 * (high - low) / p0, 6),
+        "close_position_pct": close_position_pct,
+        "pullback_ratio_pct": pullback_ratio_pct,
+        "lower_shadow_ratio_pct": lower_shadow_ratio_pct,
+    }
+
+
+def compute_recent_windows(
+    target: dict | None,
+    comparison: dict | None,
+    days: list[str],
+    times: list[str],
+    basis_changes: list[str] | None,
+    *,
+    windows: tuple[int, ...] = RECENT_WINDOW_MINUTES,
+) -> dict:
+    """计算当前连续半场内最近 N 分钟窗口（默认 5m / 15m / 30m）的量价与双基准量比。"""
+    if not times:
+        return {
+            "definition": "当前连续半场末段滚动窗口（不跨午休拼接）",
+            "primary_window": "15m",
+            "impulse_window": "5m",
+            "thresholds": dict(VOLUME_RATIO_THRESHOLDS),
+            "threshold_note": "试行参考区间，未做历史回测；分析时须与具体量比和双基准并列呈现",
+            "half_session": None,
+            "available_half_minutes": 0,
+            "windows": {},
+        }
+    end_minute = times[-1]
+    is_morning = end_minute <= "11:30"
+    half = [m for m in times if (m <= "11:30" if is_morning else m >= "13:01")]
+    half_name = "morning" if is_morning else "afternoon"
+    target_day = days[-1]
+    previous_day = days[-2] if len(days) > 1 else None
+    target_rows = target["sessions"].get(target_day, {}) if target else {}
+    previous_rows = target["sessions"].get(previous_day, {}) if target and previous_day else {}
+    comp_prices = comparison["prices"] if comparison else {}
+
+    basis_gap: str | None = None
+    if previous_day is None:
+        basis_gap = "缺少上一交易日"
+    elif basis_changes is None:
+        basis_gap = "标的资料未登记份额变更口径"
+    elif any(previous_day < event <= target_day for event in basis_changes):
+        basis_gap = "与上一交易日跨份额变更，成交量口径待核实"
+
+    window_results: dict[str, dict] = {}
+    for size in windows:
+        key = f"{size}m"
+        if len(half) < size:
+            window_results[key] = {
+                "status": "insufficient_minutes",
+                "window_minutes": size,
+                "half_session": half_name,
+                "available_minutes": len(half),
+                "reason": f"当前连续半场仅 {len(half)} 分钟，不足 {size} 分钟（不跨午休拼接）",
+            }
+            continue
+        win = half[-size:]
+        start_m, end_m = win[0], win[-1]
+        prior_m = half[-size - 1] if len(half) > size else None
+        if not target:
+            window_results[key] = {
+                "status": "unavailable",
+                "window_minutes": size,
+                "half_session": half_name,
+                "start_minute": start_m,
+                "end_minute": end_m,
+                "reason": "缺少标的分钟行情",
+            }
+            continue
+
+        cur_vol = _continuous_slice_stats(target, target_day, win)
+        cur_price = _slice_price_metrics(target_rows, win, prior_m)
+        if "reason" in cur_vol or cur_price is None:
+            window_results[key] = {
+                "status": "partial",
+                "window_minutes": size,
+                "half_session": half_name,
+                "start_minute": start_m,
+                "end_minute": end_m,
+                "reason": cur_vol.get("reason") or "窗口价格分钟不齐",
+            }
+            continue
+
+        local_window: str | None = None
+        local_volume_shares: float | int | None = None
+        local_ratio: float | None = None
+        local_label = "不适用"
+        local_reason: str | None = None
+        local_low: float | None = None
+        local_range_pct: float | None = None
+        low_vs_local_low: float | None = None
+        range_vs_local_ratio: float | None = None
+        if len(half) >= 2 * size:
+            local_slice = half[-2 * size : -size]
+            local_window = f"{local_slice[0]}-{local_slice[-1]}"
+            local_prior = half[-2 * size - 1] if len(half) > 2 * size else None
+            local_price = _slice_price_metrics(target_rows, local_slice, local_prior)
+            if local_price is not None:
+                local_low = local_price["low"]
+                local_range_pct = local_price["range_pct"]
+                low_vs_local_low = round(cur_price["low"] - local_low, 6)
+                if local_range_pct > 0:
+                    range_vs_local_ratio = round(cur_price["range_pct"] / local_range_pct, 4)
+            local_stats = _continuous_slice_stats(target, target_day, local_slice)
+            if "reason" not in local_stats:
+                local_volume_shares = local_stats["volume_shares"]
+                local_ratio = round(cur_vol["volume_shares"] / local_volume_shares, 6)
+                local_label = classify_volume_ratio(local_ratio)
+            else:
+                local_label = "待核实"
+                local_reason = local_stats["reason"]
+        else:
+            local_reason = (
+                f"当前连续半场仅 {len(half)} 分钟，不足 {2 * size} 分钟用于紧邻环比（不跨午休）"
+            )
+
+        prev_volume_shares: float | int | None = None
+        prev_ratio: float | None = None
+        prev_label = "待核实"
+        prev_reason = basis_gap
+        prev_return_pct: float | None = None
+        prev_range_pct: float | None = None
+        return_delta_pp: float | None = None
+        range_delta_pp: float | None = None
+        if previous_day is not None:
+            if prev_reason is None:
+                prev_stats = _continuous_slice_stats(target, previous_day, win)
+                if "reason" not in prev_stats:
+                    prev_volume_shares = prev_stats["volume_shares"]
+                    prev_ratio = round(cur_vol["volume_shares"] / prev_volume_shares, 6)
+                    prev_label = classify_volume_ratio(prev_ratio)
+                else:
+                    prev_reason = prev_stats["reason"]
+            prev_price = _slice_price_metrics(previous_rows, win, prior_m)
+            if prev_price is not None:
+                prev_return_pct = prev_price["return_pct"]
+                prev_range_pct = prev_price["range_pct"]
+                return_delta_pp = round(cur_price["return_pct"] - prev_return_pct, 6)
+                range_delta_pp = round(cur_price["range_pct"] - prev_range_pct, 6)
+
+        comp_return_pct: float | None = None
+        relative_strength_pp: float | None = None
+        if comp_prices:
+            comp_price = _slice_price_metrics(comp_prices, win, prior_m)
+            if comp_price is not None:
+                comp_return_pct = comp_price["return_pct"]
+                relative_strength_pp = round(cur_price["return_pct"] - comp_return_pct, 6)
+
+        window_results[key] = {
+            "status": "ready",
+            "window_minutes": size,
+            "half_session": half_name,
+            "start_minute": start_m,
+            "end_minute": end_m,
+            "prior_minute": prior_m,
+            "p0": cur_price["p0"],
+            "p0_type": cur_price["p0_type"],
+            "open": cur_price["open"],
+            "high": cur_price["high"],
+            "low": cur_price["low"],
+            "close": cur_price["close"],
+            "return_pct": cur_price["return_pct"],
+            "trend": cur_price["trend"],
+            "range_pct": cur_price["range_pct"],
+            "close_position_pct": cur_price["close_position_pct"],
+            "pullback_ratio_pct": cur_price["pullback_ratio_pct"],
+            "lower_shadow_ratio_pct": cur_price["lower_shadow_ratio_pct"],
+            "vwap": round(cur_vol["vwap"], 6),
+            "volume_shares": cur_vol["volume_shares"],
+            "amount_cny": cur_vol["amount_cny"],
+            "local_window": local_window,
+            "local_volume_shares": local_volume_shares,
+            "local_ratio": local_ratio,
+            "local_label": local_label,
+            "local_reason": local_reason,
+            "local_low": local_low,
+            "local_range_pct": local_range_pct,
+            "low_vs_local_low": low_vs_local_low,
+            "range_vs_local_ratio": range_vs_local_ratio,
+            "previous_session": previous_day,
+            "previous_session_volume_shares": prev_volume_shares,
+            "previous_session_ratio": prev_ratio,
+            "previous_session_label": prev_label,
+            "previous_session_reason": prev_reason,
+            "previous_session_return_pct": prev_return_pct,
+            "previous_session_range_pct": prev_range_pct,
+            "return_delta_pp": return_delta_pp,
+            "range_delta_pp": range_delta_pp,
+            "comparison_return_pct": comp_return_pct,
+            "relative_strength_pp": relative_strength_pp,
+        }
+
+    return {
+        "definition": "当前连续半场末段滚动窗口（不跨午休拼接）",
+        "primary_window": "15m",
+        "impulse_window": "5m",
+        "thresholds": dict(VOLUME_RATIO_THRESHOLDS),
+        "threshold_note": "试行参考区间，未做历史回测；分析时须与具体量比和双基准并列呈现",
+        "half_session": half_name,
+        "available_half_minutes": len(half),
+        "windows": window_results,
+    }
+
+
+def compute_session_breakdown(
+    target: dict | None,
+    comparison: dict | None,
+    days: list[str],
+    times: list[str],
+    basis_changes: list[str] | None,
+) -> dict:
+    """计算全天连续竞价及上午／午后分段的客观量价指标，供盘后复盘使用。"""
+    target_day = days[-1]
+    previous_day = days[-2] if len(days) > 1 else None
+    target_rows = target["sessions"].get(target_day, {}) if target else {}
+    previous_rows = target["sessions"].get(previous_day, {}) if target and previous_day else {}
+    comp_prices = comparison["prices"] if comparison else {}
+
+    basis_gap: str | None = None
+    if previous_day is None:
+        basis_gap = "缺少上一交易日"
+    elif basis_changes is None:
+        basis_gap = "标的资料未登记份额变更口径"
+    elif any(previous_day < event <= target_day for event in basis_changes):
+        basis_gap = "与上一交易日跨份额变更，成交量口径待核实"
+
+    morning = [m for m in times if m <= "11:30"]
+    afternoon = [m for m in times if m >= "13:01"]
+    slices: list[tuple[str, list[str], str | None]] = [
+        ("full_day", list(times), None),
+        ("morning", morning, None),
+        ("afternoon", afternoon, morning[-1] if morning else None),
+    ]
+    segments: dict[str, dict] = {}
+    for key, seg_minutes, prior_m in slices:
+        if not seg_minutes:
+            segments[key] = {"status": "unavailable", "reason": "该时段无连续竞价分钟"}
+            continue
+        start_m, end_m = seg_minutes[0], seg_minutes[-1]
+        if not target:
+            segments[key] = {
+                "status": "unavailable",
+                "start_minute": start_m,
+                "end_minute": end_m,
+                "reason": "缺少标的分钟行情",
+            }
+            continue
+        cur_vol = _continuous_slice_stats(target, target_day, seg_minutes)
+        cur_price = _slice_price_metrics(target_rows, seg_minutes, prior_m)
+        if "reason" in cur_vol or cur_price is None:
+            segments[key] = {
+                "status": "partial",
+                "start_minute": start_m,
+                "end_minute": end_m,
+                "reason": cur_vol.get("reason") or "时段价格分钟不齐",
+            }
+            continue
+
+        prev_volume_shares: float | int | None = None
+        prev_ratio: float | None = None
+        prev_label = "待核实"
+        prev_reason = basis_gap
+        prev_return_pct: float | None = None
+        if previous_day is not None:
+            if prev_reason is None:
+                prev_stats = _continuous_slice_stats(target, previous_day, seg_minutes)
+                if "reason" not in prev_stats:
+                    prev_volume_shares = prev_stats["volume_shares"]
+                    prev_ratio = round(cur_vol["volume_shares"] / prev_volume_shares, 6)
+                    prev_label = classify_volume_ratio(prev_ratio)
+                else:
+                    prev_reason = prev_stats["reason"]
+            prev_price = _slice_price_metrics(previous_rows, seg_minutes, prior_m)
+            if prev_price is not None:
+                prev_return_pct = prev_price["return_pct"]
+
+        comp_return_pct: float | None = None
+        relative_strength_pp: float | None = None
+        if comp_prices:
+            comp_price = _slice_price_metrics(comp_prices, seg_minutes, prior_m)
+            if comp_price is not None:
+                comp_return_pct = comp_price["return_pct"]
+                relative_strength_pp = round(cur_price["return_pct"] - comp_return_pct, 6)
+
+        segments[key] = {
+            "status": "ready",
+            "start_minute": start_m,
+            "end_minute": end_m,
+            "p0": cur_price["p0"],
+            "p0_type": cur_price["p0_type"],
+            "open": cur_price["open"],
+            "high": cur_price["high"],
+            "low": cur_price["low"],
+            "close": cur_price["close"],
+            "return_pct": cur_price["return_pct"],
+            "trend": cur_price["trend"],
+            "range_pct": cur_price["range_pct"],
+            "close_position_pct": cur_price["close_position_pct"],
+            "pullback_ratio_pct": cur_price["pullback_ratio_pct"],
+            "lower_shadow_ratio_pct": cur_price["lower_shadow_ratio_pct"],
+            "vwap": round(cur_vol["vwap"], 6),
+            "volume_shares": cur_vol["volume_shares"],
+            "amount_cny": cur_vol["amount_cny"],
+            "previous_session": previous_day,
+            "previous_session_volume_shares": prev_volume_shares,
+            "previous_session_ratio": prev_ratio,
+            "previous_session_label": prev_label,
+            "previous_session_reason": prev_reason,
+            "previous_session_return_pct": prev_return_pct,
+            "comparison_return_pct": comp_return_pct,
+            "relative_strength_pp": relative_strength_pp,
+        }
+    return {
+        "definition": "全天连续竞价及上午／午后分段指标（不含盘后固定价格交易）",
+        "thresholds": dict(VOLUME_RATIO_THRESHOLDS),
+        "segments": segments,
+    }
 
 
 def _has_opening_prices(data: dict, days: list[str], first_minute: str) -> bool:
@@ -340,6 +771,53 @@ def aligned_prices(
     ]
 
 
+def _previous_full_day_volume(
+    context: dict,
+    symbol: str,
+    previous_day: str | None,
+    target_day: str,
+    basis_changes: list[str] | None,
+    *,
+    storage_root: Path,
+) -> float | None:
+    """从冻结日线证据读取上一交易日常规时段全天成交量（统一为份），不可比或缺失时返回 None。"""
+    if previous_day is None or basis_changes is None:
+        return None
+    if any(previous_day < event <= target_day for event in basis_changes):
+        return None
+    evidence_path = context.get("market_evidence_file")
+    if not isinstance(evidence_path, str) or not evidence_path:
+        return None
+    try:
+        resolved_root = storage_root.resolve()
+        path = Path(evidence_path).resolve()
+    except OSError:
+        return None
+    if not path.is_relative_to(resolved_root) or not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text())
+    except OSError, ValueError:
+        return None
+    raw_bars = ((payload.get("daily_evidence") or {}).get(symbol) or {}).get("raw") or []
+    for bar in raw_bars:
+        if not isinstance(bar, dict) or bar.get("trade_date") != previous_day:
+            continue
+        source = str(bar.get("source") or "").lower()
+        try:
+            raw_vol = float(bar["volume"])
+        except KeyError, TypeError, ValueError:
+            return None
+        if raw_vol <= 0:
+            return None
+        if source.startswith("tdx"):
+            return raw_vol
+        if source.startswith(("eastmoney", "akshare")):
+            return raw_vol * 100.0
+        return None
+    return None
+
+
 async def collect_window(
     settings: Settings,
     context: dict,
@@ -389,13 +867,15 @@ async def collect_window(
     changes = profile.get("share_basis_changes")
     if changes is not None:
         changes = [date.fromisoformat(s).isoformat() for s in changes]
-    for name in (
+    slot_spec = "post-close.md" if slot == "close" else "intraday.md"
+    rule_names = [
         "README.md",
         "market-data.md",
-        "analysis.md",
+        slot_spec,
         "templates/output.md",
         f"templates/{slot}.md",
-    ):
+    ]
+    for name in rule_names:
         rules[name] = (RULES / name).read_text()
     hashes = {n: hashlib.sha256(t.encode()).hexdigest() for n, t in rules.items()}
     binding = dict(
@@ -449,6 +929,25 @@ async def collect_window(
             )
         aligned = aligned_prices(target, comparison, target_day, observation)
         price_comparison = compare_prices_since_open(target, days, times) if target else None
+        recent_windows = compute_recent_windows(target, comparison, days, times, changes)
+        session_breakdown = (
+            compute_session_breakdown(target, comparison, days, times, changes)
+            if slot == "close"
+            else None
+        )
+        previous_day = days[-2] if len(days) >= 2 else None
+        if summary is not None:
+            prev_full_vol = _previous_full_day_volume(
+                context, symbol, previous_day, target_day, changes, storage_root=directory
+            )
+            today_win = summary.get("windows", {}).get(target_day) or {}
+            today_vol = today_win.get("volume_shares") if "reason" not in today_win else None
+            summary["previous_full_day_volume_shares"] = prev_full_vol
+            summary["vs_previous_full_day_pct"] = (
+                round(100.0 * today_vol / prev_full_vol, 2)
+                if prev_full_vol is not None and prev_full_vol > 0 and today_vol is not None
+                else None
+            )
         prices_ready = bool(
             price_comparison
             and all("reason" not in window for window in price_comparison["windows"].values())
@@ -475,6 +974,8 @@ async def collect_window(
             "target": target,
             "volume_comparison": summary,
             "price_comparison": price_comparison,
+            "recent_windows": recent_windows,
+            "session_breakdown": session_breakdown,
             "comparison_policy": {
                 "index_secid": index,
                 "allow_peer_fallback": allow_peer_fallback,
@@ -533,7 +1034,12 @@ def receipt(evidence, path, cached, requests, started):
             "previous_window": summary.get("windows", {}).get(previous),
             "previous_volume_shares": summary.get("previous_volume_shares"),
             "relative_volume": summary.get("relative_volume"),
+            "relative_volume_label": summary.get("relative_volume_label"),
+            "previous_full_day_volume_shares": summary.get("previous_full_day_volume_shares"),
+            "vs_previous_full_day_pct": summary.get("vs_previous_full_day_pct"),
             "price_comparison": evidence.get("price_comparison"),
+            "recent_windows": evidence.get("recent_windows"),
+            "session_breakdown": evidence.get("session_breakdown"),
             "comparison": comparison["secid"] if comparison else None,
             "comparison_kind": comparison["kind"] if comparison else None,
             "aligned_minutes": len(evidence["aligned"]),
@@ -597,6 +1103,92 @@ def _apply_quote_snapshot_gate(
     return snapshot, None
 
 
+def _extract_ready_window_ranges(evidence: dict) -> dict[str, tuple[str, str]]:
+    recent = evidence.get("recent_windows")
+    if not isinstance(recent, dict):
+        return {}
+    windows = recent.get("windows")
+    if not isinstance(windows, dict):
+        return {}
+    ranges: dict[str, tuple[str, str]] = {}
+    for key, item in windows.items():
+        if (
+            isinstance(item, dict)
+            and item.get("status") == "ready"
+            and isinstance(item.get("start_minute"), str)
+            and isinstance(item.get("end_minute"), str)
+        ):
+            ranges[key] = (item["start_minute"], item["end_minute"])
+    return ranges
+
+
+def _order_flow_window_deltas(
+    klines: list[str],
+    window_ranges: dict[str, tuple[str, str]],
+    continuous_minutes: list[str],
+) -> dict[str, dict[str, object]]:
+    by_minute: dict[str, tuple[float, float, float, float, float]] = {}
+    for line in klines:
+        parts = str(line).split(",")
+        if len(parts) < 6 or " " not in parts[0]:
+            continue
+        minute = parts[0].split(" ", 1)[1]
+        try:
+            values = tuple(float(parts[i]) for i in range(1, 6))
+        except ValueError:
+            continue
+        by_minute[minute] = values
+
+    minute_index = {minute: idx for idx, minute in enumerate(continuous_minutes)}
+    deltas: dict[str, dict[str, object]] = {}
+    for key, (start_m, end_m) in window_ranges.items():
+        if end_m not in by_minute:
+            deltas[key] = {
+                "status": "unavailable",
+                "start_minute": start_m,
+                "end_minute": end_m,
+                "reason": f"缺少截止分钟 {end_m} 资金流记录",
+            }
+            continue
+        baseline_minute: str | None = None
+        if start_m == "09:31":
+            base = (0.0, 0.0, 0.0, 0.0, 0.0)
+        else:
+            idx = minute_index.get(start_m)
+            if idx is None or idx == 0:
+                deltas[key] = {
+                    "status": "unavailable",
+                    "start_minute": start_m,
+                    "end_minute": end_m,
+                    "reason": "缺少窗口前序基准分钟",
+                }
+                continue
+            baseline_minute = continuous_minutes[idx - 1]
+            if baseline_minute not in by_minute:
+                deltas[key] = {
+                    "status": "unavailable",
+                    "start_minute": start_m,
+                    "end_minute": end_m,
+                    "baseline_minute": baseline_minute,
+                    "reason": f"缺少基准分钟 {baseline_minute} 资金流记录",
+                }
+                continue
+            base = by_minute[baseline_minute]
+        end_vals = by_minute[end_m]
+        deltas[key] = {
+            "status": "ready",
+            "start_minute": start_m,
+            "end_minute": end_m,
+            "baseline_minute": baseline_minute,
+            "main_cny": round(end_vals[0] - base[0], 2),
+            "small_cny": round(end_vals[1] - base[1], 2),
+            "mid_cny": round(end_vals[2] - base[2], 2),
+            "large_cny": round(end_vals[3] - base[3], 2),
+            "super_cny": round(end_vals[4] - base[4], 2),
+        }
+    return deltas
+
+
 def _supplemental_receipt(payload: dict, out_path: Path, *, cache_hit: bool) -> dict:
     available_sections = [
         name
@@ -605,7 +1197,7 @@ def _supplemental_receipt(payload: dict, out_path: Path, *, cache_hit: bool) -> 
         and payload[name].get("status") not in {"unavailable", "after_cutoff"}
     ]
     gaps = list(payload.get("gaps") or [])
-    return {
+    receipt_data = {
         "supplemental_file": str(out_path),
         "supplemental_sha256": hashlib.sha256(out_path.read_bytes()).hexdigest(),
         "status": "ready" if not gaps else "partial",
@@ -613,6 +1205,11 @@ def _supplemental_receipt(payload: dict, out_path: Path, *, cache_hit: bool) -> 
         "available_sections": available_sections,
         "gaps": gaps,
     }
+    if isinstance(payload.get("recent_windows"), dict):
+        receipt_data["recent_windows"] = payload["recent_windows"]
+    if isinstance(payload.get("session_breakdown"), dict):
+        receipt_data["session_breakdown"] = payload["session_breakdown"]
+    return receipt_data
 
 
 async def collect_supplemental(
@@ -642,6 +1239,8 @@ async def collect_supplemental(
     secid = etf_secid(symbol)
     fetch_disclosures = slot == "close" if include_disclosures is None else include_disclosures
     daily_max_date = trade_date if slot == "close" else previous
+    window_ranges = _extract_ready_window_ranges(evidence)
+    continuous_minutes = list(evidence.get("continuous_minutes") or [])
 
     gaps: list[str] = []
     payload: dict[str, object] = {
@@ -670,12 +1269,15 @@ async def collect_supplemental(
             except (OSError, httpx.HTTPError, RuntimeError, ValueError, TimeoutError) as exc:
                 return name, None, f"{name}：{exc}"
 
+        tdx_kwargs: dict[str, object] = {
+            "cutoff_time": None if slot == "close" else cutoff_time,
+        }
+        if window_ranges:
+            tdx_kwargs["recent_windows"] = window_ranges
         tasks = [
             run_part(
                 "tdx_ticks",
-                sources.fetch_tdx_ticks(
-                    symbol, trade_date, cutoff_time=None if slot == "close" else cutoff_time
-                ),
+                sources.fetch_tdx_ticks(symbol, trade_date, **tdx_kwargs),
             ),
             run_part(
                 "order_flow_intraday",
@@ -733,6 +1335,76 @@ async def collect_supplemental(
                     day_info = (value.get(sub_key) or {}).get(trade_date)
                     if isinstance(day_info, dict) and day_info.get("status") != "ready":
                         gaps.append(f"{sub_key}({trade_date})：{day_info.get('status')}")
+
+    flow_section = payload.get("order_flow_intraday")
+    flow_klines = (
+        flow_section.get("klines")
+        if isinstance(flow_section, dict) and isinstance(flow_section.get("klines"), list)
+        else []
+    )
+    tdx_section = payload.get("tdx_ticks")
+    if window_ranges:
+        flow_deltas = (
+            _order_flow_window_deltas(flow_klines, window_ranges, continuous_minutes)
+            if flow_klines
+            else {}
+        )
+        tdx_by_window = (
+            tdx_section.get("by_recent_window")
+            if isinstance(tdx_section, dict)
+            and isinstance(tdx_section.get("by_recent_window"), dict)
+            else {}
+        )
+        payload["recent_windows"] = {
+            key: {
+                "start_minute": start_m,
+                "end_minute": end_m,
+                "order_flow": flow_deltas.get(key),
+                "tdx_ticks": tdx_by_window.get(key),
+            }
+            for key, (start_m, end_m) in window_ranges.items()
+        }
+
+    session_seg_raw = (evidence.get("session_breakdown") or {}).get("segments")
+    if slot == "close" and isinstance(session_seg_raw, dict):
+        seg_ranges = {
+            key: (item["start_minute"], item["end_minute"])
+            for key, item in session_seg_raw.items()
+            if isinstance(item, dict)
+            and item.get("status") == "ready"
+            and isinstance(item.get("start_minute"), str)
+            and isinstance(item.get("end_minute"), str)
+        }
+        if seg_ranges:
+            seg_flow = (
+                _order_flow_window_deltas(flow_klines, seg_ranges, continuous_minutes)
+                if flow_klines
+                else {}
+            )
+            tdx_by_session = (
+                tdx_section.get("by_session")
+                if isinstance(tdx_section, dict) and isinstance(tdx_section.get("by_session"), dict)
+                else {}
+            )
+            tdx_cont = (
+                tdx_section.get("continuous")
+                if isinstance(tdx_section, dict) and isinstance(tdx_section.get("continuous"), dict)
+                else None
+            )
+            tdx_map = {
+                "full_day": tdx_cont,
+                "morning": tdx_by_session.get("morning"),
+                "afternoon": tdx_by_session.get("afternoon"),
+            }
+            payload["session_breakdown"] = {
+                key: {
+                    "start_minute": start_m,
+                    "end_minute": end_m,
+                    "order_flow": seg_flow.get(key),
+                    "tdx_ticks": tdx_map.get(key),
+                }
+                for key, (start_m, end_m) in seg_ranges.items()
+            }
 
     payload["gaps"] = gaps
     storage.write_json(out_path, payload)

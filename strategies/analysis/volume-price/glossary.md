@@ -1,6 +1,6 @@
 # 量价策略术语表
 
-用于查阅盘中、午间和日终报告中的专业术语。分析顺序见[八个维度](analysis.md#八个维度)，数据来源、计算和可比条件见[行情资料与量能口径](market-data.md)。
+用于查阅盘中、午间和日终报告中的专业术语。盘中与盘后指标口径见[盘中纯指标规范](intraday.md)与[盘后纯指标规范](post-close.md)，数据来源、计算和可比条件见[行情资料与量能口径](market-data.md)。
 
 ## 行情与时间口径
 
@@ -32,7 +32,7 @@
 | 关键位反馈                 | 价格到达关键位后实际发生的触及、越界、收回或再次测试。按先后记录当时的价格和成交，区分首次收在边界外和之后的回踩或反抽结果。         |
 | 抛压、承接                 | 抛压是卖出力量对价格推进的约束，承接是买方吸收卖单时表现出的支撑。用价位、收价、成交或再测试支持解释。                               |
 
-[价格位置](analysis.md#2-价格位置) · [关键位反馈](analysis.md#7-关键位反馈)
+[盘中纯指标规范](intraday.md#指标清单) · [盘后纯指标规范](post-close.md#指标清单)
 
 ## 成交与盘口
 
@@ -60,7 +60,7 @@
 | 单位净值、IOPV            | 单位净值是按估值口径计算的每份基金净资产。IOPV 是盘中发布的基金份额参考净值，有对应报价时点。                                                                                          |
 | 折价、溢价                | 盘中价格与同刻可比 IOPV 的相对差异。常用 `(ETF 市价 ÷ IOPV) − 1` 表示，正值为溢价，负值为折价。                                                                                        |
 
-[策略资金口径](analysis.md#6-资金净额与-etf-份额) · [东方财富资金流口径](https://emdesk.eastmoney.com/pc_activity/Pages/VIPTrade/pages/link/zjl.html) · [上交所 ETF 申赎说明](https://etf.sse.com.cn/fund/quertion/) · [上交所 IOPV 说明](https://etf.sse.com.cn/fund/learning/strategy/c/5704303.shtml)
+[资金与筹码口径](market-data.md#资金与盘口) · [东方财富资金流口径](https://emdesk.eastmoney.com/pc_activity/Pages/VIPTrade/pages/link/zjl.html) · [上交所 ETF 申赎说明](https://etf.sse.com.cn/fund/quertion/) · [上交所 IOPV 说明](https://etf.sse.com.cn/fund/learning/strategy/c/5704303.shtml)
 
 ## 两融与杠杆
 

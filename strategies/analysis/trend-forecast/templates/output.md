@@ -1,6 +1,6 @@
 # 趋势研究 HTML 报告
 
-先按[预测正文](forecast.md)或[验证正文](review.md)整理研究内容，再填写 JSON 生成[HTML 报告](report.html)。两种用途沿用[量价报告的样式](../../volume-price/templates/report.css)，输出为可离线打开的单个文件。
+先按[预测正文](forecast.md)或[验证正文](review.md)整理研究内容，再填写 JSON 生成[HTML 报告](report.html)。两种用途沿用[同目录样式](report.css)，输出为可离线打开的单个文件。
 
 ## 生成与留档
 

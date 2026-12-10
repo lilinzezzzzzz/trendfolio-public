@@ -4,7 +4,15 @@ import refresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**', '.pnpm-store/**', 'src/types/api.generated.d.ts'] },
+  {
+    ignores: [
+      'dist/**',
+      'dist-report/**',
+      'node_modules/**',
+      '.pnpm-store/**',
+      'src/types/api.generated.d.ts',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
