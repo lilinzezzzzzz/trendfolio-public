@@ -39,10 +39,25 @@ class AuctionTicks(MacTransactionCmd):
         return super().parse_response(body)
 
 
-def bar(open_: float, close: float, high: float, low: float, volume: float, amount: float) -> dict:
-    if not all(math.isfinite(n) for n in (open_, close, high, low, volume, amount)):
+def bar(
+    open_: float | None,
+    close: float,
+    high: float,
+    low: float,
+    volume: float,
+    amount: float,
+    *,
+    allow_missing_open: bool = False,
+) -> dict[str, float | None]:
+    if allow_missing_open and open_ == 0.0:
+        open_ = None
+    prices = (close, high, low) if open_ is None else (open_, close, high, low)
+    if not all(math.isfinite(n) for n in (*prices, volume, amount)):
         raise ValueError("分钟行情含非有限值")
-    if not (0 < low <= min(open_, close) <= max(open_, close) <= high):
+    if open_ is None:
+        if not (0 < low <= close <= high):
+            raise ValueError("分钟 OHLC 无效")
+    elif not (0 < low <= min(open_, close) <= max(open_, close) <= high):
         raise ValueError("分钟 OHLC 无效")
     if volume < 0 or amount < 0:
         raise ValueError("分钟成交量额为负")
@@ -111,22 +126,32 @@ class MinuteSources:
             if minute == "09:30":
                 if day in auctions:
                     raise ValueError(f"{day} 开盘竞价记录重复")
-                auction = bar(
-                    *map(float, (opening, close, high, low)), float(volume) * 100, float(amount)
-                )
+                o_val, c_val, h_val, l_val = map(float, (opening, close, high, low))
+                if trends and o_val == 0.0 and 0 < l_val == c_val == h_val:
+                    o_val = c_val
+                auction = bar(o_val, c_val, h_val, l_val, float(volume) * 100, float(amount))
                 auctions[day] = {k: auction[k] for k in ("close", "volume", "amount")}
                 continue
             if minute in sessions[day]:
                 raise ValueError(f"{day} {minute} 分钟重复")
             sessions[day][minute] = bar(
-                *map(float, (opening, close, high, low)), float(volume) * 100, float(amount)
+                *map(float, (opening, close, high, low)),
+                float(volume) * 100,
+                float(amount),
+                allow_missing_open=trends,
             )
+        missing_open_days = sorted(
+            day
+            for day, rows in sessions.items()
+            if any(row.get("open") is None for row in rows.values())
+        )
         return {
             "source": url,
             "secid": secid,
             "fetched_at": datetime.now(SHANGHAI).isoformat(),
             "sessions": sessions,
             "auctions": auctions,
+            "missing_open_days": missing_open_days,
         }
 
     async def _auction(self, conn, market: int, symbol: str, day: str, first: dict):

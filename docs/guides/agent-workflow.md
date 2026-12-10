@@ -101,9 +101,9 @@ sh backend/entrypoints/research.sh analyze --slot close --offline --request-id r
 
 ## 量价策略三时段研究
 
-用户在对话中指定观察列表中的 ETF 后，Agent 按[策略执行顺序](../../strategies/analysis/volume-price/README.md#执行顺序)完成采集、分析和留档。先确定交易日、时段和截止分钟，再运行 [`volume-price` 采集命令](../../strategies/analysis/volume-price/market-data.md#手动采集一个时段)，读取回执中的冻结附件。缓存命中时沿用原证据和版本。采集结果为 `partial` 时，核对受影响的维度，保留可核实的事实及缺口。按[模板选择规则](../../strategies/analysis/volume-price/README.md#模板选择)生成[离线 HTML 报告](../../strategies/analysis/volume-price/templates/output.md#生成-html-报告)，把链接与核心结论一起返回。前述 `make premarket/midday/close` 命令生成各自的规则报告。
+用户在对话中指定观察列表中的 ETF 后，Agent 按[策略执行顺序](../../strategies/analysis/volume-price/README.md#执行顺序)与[双档响应模式](../../strategies/analysis/volume-price/README.md#双档响应模式)完成采集、分析和留档。标准时段分析／复盘建议运行 [`volume-price --supplemental`](../../strategies/analysis/volume-price/market-data.md#手动采集一个时段) 同步冻结分钟证据与标准补充交叉验证附件；盘中聚焦追问可只运行默认采集并在对话中直接给出证据化结论。缓存命中时沿用原证据和版本；采集结果为 `partial` 时，核对受影响的维度，保留可核实的事实及缺口。标准报告按[模板选择规则](../../strategies/analysis/volume-price/README.md#模板选择)生成[离线 HTML 报告](../../strategies/analysis/volume-price/templates/output.md#生成-html-报告)，把链接与核心结论一起返回。前述 `make premarket/midday/close` 命令生成各自的规则报告。
 
-为缩短执行时间，每个标的和窗口先用默认参数采集一次。核对冻结附件后，使用与上一交易日同一时段的量比、价格对照和已对齐的分钟序列写综合判断、填八维表和画同窗图。关键阶段从两日冻结分钟重算。其余资料按实际缺口补取，例如资金分档明细或日终两融披露。仅在需要核实上游修订或明确要求重采时加 `--refresh`。
+为缩短执行时间，每个标的和窗口先用默认参数（或 `--supplemental`）采集一次。核对冻结附件后，使用与上一交易日同一时段的量比、价格对照、已对齐的分钟序列及 `supplemental-evidence.json` 写综合判断、填八维表和画同窗图。关键阶段从两日冻结分钟重算。已冻结目录内的 `evidence.json` 与 `supplemental-evidence.json` 均不可原地覆盖；仅在需要核实上游修订、补采晚披露资料（如次日份额与两融）或明确要求重采时加 `--refresh` 生成新归档目录。
 
 如需承接此前的量价解释，通过笔记索引读取同标的的相关记录，区分原记录及本次补充的证据。按[本地留档](#量价策略本地留档)保存本次记录。
 
@@ -141,6 +141,7 @@ bash backend/entrypoints/research.sh note private/my-review.json
 private/volume-price/<标的代码>/<YYYY-MM-DD>/<request_id>/
   report.html
   evidence.json
+  supplemental-evidence.json   # 使用 --supplemental 或手工补查时生成
 ```
 
 CLI 冻结的 `evidence.json` 保存分析时段、证据截止与生成时间、依据版本、`market_evidence_file`、规则原文与哈希，以及实际取得的分钟线、可比样本和采集缺口。Agent 按[资料闸门](../../strategies/analysis/volume-price/market-data.md#资料闸门)复核，并将主动买卖、份额、两融等补充证据另存为附件，在报告或笔记中引用。保留冻结文件原文及指纹。补充资料注明来源、适用时间、取得时间和时区，行情另记复权口径、适用批次、量能单位及换算系数。

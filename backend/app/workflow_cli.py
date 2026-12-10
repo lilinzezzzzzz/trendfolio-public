@@ -26,7 +26,13 @@ from .schemas.portfolio import HoldingsSnapshotInput
 from .schemas.research_targets import ResearchTargetInput
 from .schemas.workflow import AnalysisInput, NoteInput
 from .services.strategy import StrategyService
-from .services.volume_price import collect_window, etf_secid, select_context, window_minutes
+from .services.volume_price import (
+    collect_supplemental,
+    collect_window,
+    etf_secid,
+    select_context,
+    window_minutes,
+)
 from .services.workflow import SLOTS
 
 
@@ -48,6 +54,12 @@ async def run_command(args: argparse.Namespace, settings: Settings) -> int:
         output = await collect_window(
             settings, context, args.symbol, args.date, args.slot, args.cutoff, args.refresh, now=now
         )
+        if getattr(args, "supplemental", False):
+            evidence_path = Path(output["evidence_file"])
+            evidence = json.loads(evidence_path.read_text())
+            output["supplemental"] = await collect_supplemental(
+                settings, evidence, evidence_path, refresh=args.refresh
+            )
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return 0 if output["status"] == "ready" else 2
     async with research_session(settings) as session:
@@ -184,6 +196,11 @@ def main() -> int:
     volume.add_argument("--cutoff", help="盘中窗口截止 HH:MM（北京时间）")
     volume.add_argument("--context-version", help="绑定指定冻结上下文，历史复盘优先用目标时点版本")
     volume.add_argument("--refresh", action="store_true", help="重新取证并新建归档")
+    volume.add_argument(
+        "--supplemental",
+        action="store_true",
+        help="同步采集标准补充交叉验证资料并写入 supplemental-evidence.json",
+    )
     sync = commands.add_parser("sync")
     sync.add_argument("--force", action="store_true")
     add_target = commands.add_parser("target-add")

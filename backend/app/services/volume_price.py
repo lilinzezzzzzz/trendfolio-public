@@ -16,6 +16,7 @@ from app.config import PROJECT_ROOT, SHANGHAI, Settings
 from app.infrastructure.files import FileStorage
 from app.infrastructure.minute_cache import content_hash
 from app.providers.volume_price import MinuteSources
+from app.providers.volume_price_supplemental import SupplementalSources
 from app.services.workflow import WorkflowService
 
 RULES = PROJECT_ROOT / "strategies/analysis/volume-price"
@@ -170,7 +171,10 @@ def compare_prices_since_open(data: dict, days: list[str], times: list[str]) -> 
         if missing:
             windows[day] = {"missing": missing, "reason": "价格分钟不齐"}
             continue
-        opening = rows[times[0]]["open"]
+        opening = rows[times[0]].get("open")
+        if opening is None or opening <= 0:
+            windows[day] = {"missing": [], "reason": "首分钟开盘价缺失"}
+            continue
         close = rows[times[-1]]["close"]
         high = max(rows[minute]["high"] for minute in times)
         low = min(rows[minute]["low"] for minute in times)
@@ -198,6 +202,14 @@ def compare_prices_since_open(data: dict, days: list[str], times: list[str]) -> 
     return result
 
 
+def _has_opening_prices(data: dict, days: list[str], first_minute: str) -> bool:
+    for day in days:
+        row = data["sessions"].get(day, {}).get(first_minute)
+        if not row or row.get("open") is None or row["open"] <= 0:
+            return False
+    return True
+
+
 async def target_minutes(
     sources: MinuteSources,
     symbol: str,
@@ -208,7 +220,8 @@ async def target_minutes(
 ) -> tuple[dict | None, dict | None, list[str]]:
     errors = []
     candidates = []
-    for provider in ("eastmoney", "tdx"):
+    deferred_open_gap: str | None = None
+    for provider in ("tdx", "eastmoney"):
         try:
             if provider == "eastmoney":
                 data = await sources.eastmoney(etf_secid(symbol), days, observation, trends=True)
@@ -220,10 +233,15 @@ async def target_minutes(
                 summary["relative_volume"] is not None
                 and observation[-1] in data["sessions"][days[-1]]
             ):
-                return data, summary, errors
+                if _has_opening_prices(data, days, times[0]):
+                    return data, summary, errors
+                deferred_open_gap = f"{provider}：历史日首分钟开盘价缺失（保留同源量比与当日价格）"
+                continue
             errors.append(f"{provider}：完整同源窗口不足")
         except (OSError, httpx.HTTPError, RuntimeError, ValueError) as exc:
             errors.append(f"{provider}：{exc}")
+    if deferred_open_gap:
+        errors.append(deferred_open_gap)
     if not any(all(t in data["sessions"][days[-1]] for t in observation) for data, _ in candidates):
         try:
             data = await sources.eastmoney(etf_secid(symbol), days, observation, trends=False)
@@ -238,11 +256,23 @@ async def target_minutes(
         candidates,
         key=lambda pair: (
             "reason" not in pair[1]["windows"][days[-1]],
+            _has_opening_prices(pair[0], days, times[0]),
             len(pair[0]["sessions"].get(days[-1], {})),
             pair[1]["previous_volume_shares"] is not None,
         ),
     )
     return data, summary, errors
+
+
+def _validate_benchmark_rows(rows: dict, times: list[str]) -> dict[str, dict[str, float]]:
+    missing = [minute for minute in times if minute not in rows]
+    if missing:
+        raise ValueError(f"对照分钟覆盖不完整，缺 {len(missing)} 分钟，首个缺口 {missing[0]}")
+    opening = rows[times[0]].get("open")
+    if opening is None or opening <= 0:
+        raise ValueError("对照首分钟开盘价缺失")
+    # 对照指数与 ETF 的量额单位可不同。只保留核实的对照价格。
+    return {t: {k: rows[t][k] for k in ("open", "close", "high", "low")} for t in times}
 
 
 async def benchmark_minutes(
@@ -252,14 +282,7 @@ async def benchmark_minutes(
     for secid in ([index] if index else []) + peers:
         try:
             data = await sources.eastmoney(secid, [day], times, trends=False)
-            rows = data["sessions"][day]
-            missing = [minute for minute in times if minute not in rows]
-            if missing:
-                raise ValueError(
-                    f"对照分钟覆盖不完整，缺 {len(missing)} 分钟，首个缺口 {missing[0]}"
-                )
-            # 对照指数与 ETF 的量额单位可不同。只保留核实的对照价格。
-            prices = {t: {k: rows[t][k] for k in ("open", "close", "high", "low")} for t in times}
+            prices = _validate_benchmark_rows(data["sessions"][day], times)
             return {
                 "kind": "index" if secid == index else "peer_etf",
                 "secid": secid,
@@ -267,8 +290,28 @@ async def benchmark_minutes(
                 "fetched_at": data["fetched_at"],
                 "prices": prices,
             }, errors
-        except (OSError, httpx.HTTPError, RuntimeError, ValueError) as exc:
-            errors.append(f"{secid}：{exc}")
+        except (OSError, httpx.HTTPError, RuntimeError, ValueError) as primary_exc:
+            try:
+                fallback = await sources.eastmoney(secid, [day], times, trends=True)
+                prices = _validate_benchmark_rows(fallback["sessions"][day], times)
+                errors.append(
+                    f"{secid}：push2 kline 失败（{primary_exc}），已降级至 push2his trends2"
+                )
+                return {
+                    "kind": "index" if secid == index else "peer_etf",
+                    "secid": secid,
+                    "source": fallback["source"],
+                    "fallback_from": "push2_kline",
+                    "fetched_at": fallback["fetched_at"],
+                    "prices": prices,
+                }, errors
+            except (OSError, httpx.HTTPError, RuntimeError, ValueError) as fallback_exc:
+                if str(fallback_exc) == str(primary_exc):
+                    errors.append(f"{secid}：{primary_exc}")
+                else:
+                    errors.append(
+                        f"{secid}：push2 kline（{primary_exc}）；push2his trends2（{fallback_exc}）"
+                    )
     return None, errors
 
 
@@ -279,9 +322,11 @@ def aligned_prices(
         return []
     rows = target["sessions"][day]
     peer = comparison["prices"]
-    if times[0] not in rows:
+    if times[0] not in rows or times[0] not in peer:
         return []
-    base, peer_base = rows[times[0]]["open"], peer[times[0]]["open"]
+    base, peer_base = rows[times[0]].get("open"), peer[times[0]].get("open")
+    if base is None or peer_base is None or base <= 0 or peer_base <= 0:
+        return []
     return [
         {
             "minute_end": t,
@@ -403,8 +448,16 @@ async def collect_window(
                 benchmark_minutes(sources, index, peers, target_day, observation),
             )
         aligned = aligned_prices(target, comparison, target_day, observation)
+        price_comparison = compare_prices_since_open(target, days, times) if target else None
+        prices_ready = bool(
+            price_comparison
+            and all("reason" not in window for window in price_comparison["windows"].values())
+        )
         ready = bool(
-            summary and summary["relative_volume"] is not None and len(aligned) == len(observation)
+            summary
+            and summary["relative_volume"] is not None
+            and len(aligned) == len(observation)
+            and prices_ready
         )
         evidence = {
             "request_id": str(uuid4()),
@@ -421,7 +474,7 @@ async def collect_window(
             "source_attempts": dict(sources.requests),
             "target": target,
             "volume_comparison": summary,
-            "price_comparison": compare_prices_since_open(target, days, times) if target else None,
+            "price_comparison": price_comparison,
             "comparison_policy": {
                 "index_secid": index,
                 "allow_peer_fallback": allow_peer_fallback,
@@ -487,3 +540,200 @@ def receipt(evidence, path, cached, requests, started):
             "aligned_last": evidence["aligned"][-1] if evidence["aligned"] else None,
         },
     }
+
+
+SUPPLEMENTAL_SECTIONS = (
+    "tdx_ticks",
+    "order_flow_intraday",
+    "order_flow_daily",
+    "quote_snapshot",
+    "exchange_disclosures",
+)
+
+
+def _apply_quote_snapshot_gate(
+    snapshot: dict,
+    *,
+    trade_date: str,
+    slot: str,
+    cutoff_iso: str,
+    tolerance_seconds: int = 120,
+) -> tuple[dict, str | None]:
+    parsed = snapshot.get("parsed") if isinstance(snapshot, dict) else None
+    quote_time = str((parsed or {}).get("quote_time") or "").strip()
+    if not re.fullmatch(r"\d{14}", quote_time):
+        reason = f"quote_snapshot：报价时间戳缺失或格式无效（{quote_time or '空'}）"
+        return {
+            "status": "after_cutoff",
+            "source": snapshot.get("source"),
+            "fetched_at": snapshot.get("fetched_at"),
+            "quote_time": quote_time or None,
+            "cutoff": cutoff_iso,
+            "reason": reason,
+        }, reason
+    quote_dt = datetime.strptime(quote_time, "%Y%m%d%H%M%S").replace(tzinfo=SHANGHAI)
+    cutoff_dt = datetime.fromisoformat(cutoff_iso)
+    if quote_dt.date().isoformat() != trade_date:
+        quote_day = quote_dt.date().isoformat()
+        reason = f"quote_snapshot：实时快照日期 {quote_day} 与目标交易日 {trade_date} 不符"
+        return {
+            "status": "after_cutoff",
+            "source": snapshot.get("source"),
+            "fetched_at": snapshot.get("fetched_at"),
+            "quote_time": quote_time,
+            "cutoff": cutoff_iso,
+            "reason": reason,
+        }, reason
+    if slot != "close" and quote_dt > cutoff_dt + timedelta(seconds=tolerance_seconds):
+        reason = f"quote_snapshot：实时快照时点 {quote_dt.isoformat()} 晚于目标截止 {cutoff_iso}"
+        return {
+            "status": "after_cutoff",
+            "source": snapshot.get("source"),
+            "fetched_at": snapshot.get("fetched_at"),
+            "quote_time": quote_time,
+            "cutoff": cutoff_iso,
+            "reason": reason,
+        }, reason
+    return snapshot, None
+
+
+def _supplemental_receipt(payload: dict, out_path: Path, *, cache_hit: bool) -> dict:
+    available_sections = [
+        name
+        for name in SUPPLEMENTAL_SECTIONS
+        if isinstance(payload.get(name), dict)
+        and payload[name].get("status") not in {"unavailable", "after_cutoff"}
+    ]
+    gaps = list(payload.get("gaps") or [])
+    return {
+        "supplemental_file": str(out_path),
+        "supplemental_sha256": hashlib.sha256(out_path.read_bytes()).hexdigest(),
+        "status": "ready" if not gaps else "partial",
+        "cache_hit": cache_hit,
+        "available_sections": available_sections,
+        "gaps": gaps,
+    }
+
+
+async def collect_supplemental(
+    settings: Settings,
+    evidence: dict,
+    evidence_path: Path,
+    *,
+    include_disclosures: bool | None = None,
+    refresh: bool = False,
+) -> dict:
+    """采集标准补充交叉验证资料并写入同目录 supplemental-evidence.json。"""
+    storage = FileStorage(settings.research.storage_path(), settings.research.storage)
+    out_path = evidence_path.parent / "supplemental-evidence.json"
+    if not refresh and out_path.is_file():
+        existing = storage.read_json(out_path)
+        return _supplemental_receipt(existing, out_path, cache_hit=True)
+
+    binding = evidence["binding"]
+    symbol = binding["symbol"]
+    trade_date = binding["trade_date"]
+    slot = binding["slot"]
+    cutoff_iso = binding["cutoff"]
+    cutoff_hhmm = cutoff_iso[11:16]
+    cutoff_time = f"{cutoff_hhmm}:00"
+    evidence_mode = evidence.get("evidence_mode")
+    previous = (evidence.get("data_gate") or {}).get("previous_session")
+    secid = etf_secid(symbol)
+    fetch_disclosures = slot == "close" if include_disclosures is None else include_disclosures
+    daily_max_date = trade_date if slot == "close" else previous
+
+    gaps: list[str] = []
+    payload: dict[str, object] = {
+        "format": "volume-price-supplemental-v1",
+        "symbol": symbol,
+        "trade_date": trade_date,
+        "previous_session": previous,
+        "slot": slot,
+        "cutoff": cutoff_iso,
+        "timezone": "Asia/Shanghai",
+        "context_version": binding["context_version"],
+        "evidence_request_id": evidence["request_id"],
+        "collected_at": datetime.now(SHANGHAI).isoformat(timespec="seconds"),
+    }
+
+    timeout = settings.research.data.sources.eastmoney.timeout_seconds
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        headers={"Referer": "https://quote.eastmoney.com/", "User-Agent": "Mozilla/5.0"},
+    ) as client:
+        sources = SupplementalSources(settings.research.data, client)
+
+        async def run_part(name: str, coro):
+            try:
+                return name, await coro, None
+            except (OSError, httpx.HTTPError, RuntimeError, ValueError, TimeoutError) as exc:
+                return name, None, f"{name}：{exc}"
+
+        tasks = [
+            run_part(
+                "tdx_ticks",
+                sources.fetch_tdx_ticks(
+                    symbol, trade_date, cutoff_time=None if slot == "close" else cutoff_time
+                ),
+            ),
+            run_part(
+                "order_flow_intraday",
+                sources.fetch_order_flow_intraday(secid, trade_date, cutoff_minute=cutoff_hhmm),
+            ),
+        ]
+        if daily_max_date is not None:
+            tasks.append(
+                run_part(
+                    "order_flow_daily",
+                    sources.fetch_order_flow_daily(secid, max_date=daily_max_date),
+                )
+            )
+        else:
+            gap = "order_flow_daily：缺少上一交易日上界，跳过日线资金流以防前视偏差"
+            gaps.append(gap)
+            payload["order_flow_daily"] = {"status": "unavailable", "error": gap, "klines": []}
+
+        if evidence_mode == "事后重建" and slot != "close":
+            gap = f"quote_snapshot：事后重建（目标截止 {cutoff_iso}），跳过当前实时快照以防前视偏差"
+            gaps.append(gap)
+            payload["quote_snapshot"] = {
+                "status": "after_cutoff",
+                "cutoff": cutoff_iso,
+                "reason": gap,
+            }
+        else:
+            tasks.append(run_part("quote_snapshot", sources.fetch_quote_snapshot(symbol)))
+
+        if fetch_disclosures:
+            disclosure_days = [d for d in (previous, trade_date) if d]
+            tasks.append(
+                run_part(
+                    "exchange_disclosures",
+                    sources.fetch_exchange_disclosures(symbol, disclosure_days),
+                )
+            )
+
+        for name, value, err in await asyncio.gather(*tasks):
+            if err is not None:
+                gaps.append(err)
+                payload[name] = {"status": "unavailable", "error": err}
+                continue
+            if name == "quote_snapshot" and isinstance(value, dict):
+                gated, gate_gap = _apply_quote_snapshot_gate(
+                    value, trade_date=trade_date, slot=slot, cutoff_iso=cutoff_iso
+                )
+                payload[name] = gated
+                if gate_gap is not None:
+                    gaps.append(gate_gap)
+                continue
+            payload[name] = value
+            if name == "exchange_disclosures" and isinstance(value, dict):
+                for sub_key in ("fund_shares", "margin"):
+                    day_info = (value.get(sub_key) or {}).get(trade_date)
+                    if isinstance(day_info, dict) and day_info.get("status") != "ready":
+                        gaps.append(f"{sub_key}({trade_date})：{day_info.get('status')}")
+
+    payload["gaps"] = gaps
+    storage.write_json(out_path, payload)
+    return _supplemental_receipt(payload, out_path, cache_hit=False)
