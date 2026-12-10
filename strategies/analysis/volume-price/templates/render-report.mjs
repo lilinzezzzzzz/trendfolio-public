@@ -1,12 +1,13 @@
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { writeHtmlReport } from '../../../_shared/write-html-report.mjs';
+import { link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const [inputPath, outputPath, ...extraArgs] = process.argv.slice(2);
 const sessions = ['intraday', 'midday', 'close'];
 const hasPrice = (price) => Number.isFinite(price) && price > 0;
 const hasCode = (label, code) =>
   code && typeof label === 'string' && label.match(/\b\d{6}\b/g)?.includes(code);
+
+const distReportDir = fileURLToPath(new URL('../../../../frontend/dist-report/', import.meta.url));
 
 function alignedChart(data, evidence) {
   const times = evidence.expected_minutes;
@@ -76,8 +77,6 @@ function useTargetOnly(data, evidence, indexCode) {
     `${indexLabel} 缺少完整同窗分钟行情。`,
     ...(evidence.data_gate?.comparison_gaps ?? []),
   ].join(' ');
-  data.dimensions ??= {};
-  data.dimensions['相对强弱'] = { judgment: '待核实', evidence: gap, tone: 'caution' };
   data.gaps = [...(data.gaps ?? []), gap];
   if (hasQuotedChart(data.chart, times, [data.symbol], ['元'])) {
     data.chart.description = [gap, data.chart.description].filter(Boolean).join(' ');
@@ -156,10 +155,10 @@ function prepareChart(data, evidence) {
     return;
   }
 
-  const useFullSession =
-    chart === undefined && data.session === 'intraday' && !data.review && data.cutoff >= '13:01';
-  if (useFullSession) {
-    if (binding.slot === 'intraday') data.chart = alignedChart(data, evidence);
+  if (chart === undefined) {
+    if (binding.slot === data.session && binding.cutoff?.slice(11, 16) === data.cutoff) {
+      data.chart = alignedChart(data, evidence);
+    }
     return;
   }
 
@@ -184,42 +183,113 @@ function prepareChart(data, evidence) {
   }
 }
 
-async function prepareRecentWindows(data, evidence, directory) {
-  if (data.session !== 'intraday' || data.review !== undefined || data.recentWindows !== undefined)
-    return;
-  if (!evidence?.recent_windows || typeof evidence.recent_windows !== 'object') return;
-  const binding = evidence.binding;
-  if (binding?.slot !== 'intraday' || binding?.cutoff?.slice(11, 16) !== data.cutoff) return;
-
-  const recent = structuredClone(evidence.recent_windows);
+async function loadMatchingSupplemental(evidence, directory) {
   try {
     const supplemental = JSON.parse(
       await readFile(join(directory, 'supplemental-evidence.json'), 'utf8'),
     );
-    if (
-      supplemental?.evidence_request_id === evidence.request_id &&
-      supplemental.recent_windows &&
-      typeof supplemental.recent_windows === 'object'
-    ) {
-      for (const [key, supWin] of Object.entries(supplemental.recent_windows)) {
-        const targetWin = recent.windows?.[key];
-        if (!targetWin || targetWin.status !== 'ready' || !supWin || typeof supWin !== 'object')
-          continue;
-        if (supWin.order_flow) targetWin.order_flow = supWin.order_flow;
-        if (supWin.tdx_ticks) targetWin.tdx_ticks = supWin.tdx_ticks;
-      }
-    }
+    if (supplemental?.evidence_request_id === evidence.request_id) return supplemental;
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
+  }
+  return null;
+}
+
+function prepareRecentWindows(data, evidence, supplemental) {
+  if (!['intraday', 'midday'].includes(data.session) || data.recentWindows !== undefined) return;
+  if (!evidence?.recent_windows || typeof evidence.recent_windows !== 'object') return;
+  const binding = evidence.binding;
+  if (binding?.slot !== data.session || binding?.cutoff?.slice(11, 16) !== data.cutoff) return;
+
+  const recent = structuredClone(evidence.recent_windows);
+  if (supplemental?.recent_windows && typeof supplemental.recent_windows === 'object') {
+    for (const [key, supWin] of Object.entries(supplemental.recent_windows)) {
+      const targetWin = recent.windows?.[key];
+      if (!targetWin || targetWin.status !== 'ready' || !supWin || typeof supWin !== 'object')
+        continue;
+      if (supWin.order_flow) targetWin.order_flow = supWin.order_flow;
+      if (supWin.tdx_ticks) targetWin.tdx_ticks = supWin.tdx_ticks;
+    }
   }
   data.recentWindows = recent;
 }
 
-try {
-  if (!inputPath || !outputPath || extraArgs.length) {
-    throw new Error('用法：node render-report.mjs <报告数据 JSON> <输出 HTML>');
+function prepareSessionBreakdown(data, evidence, supplemental) {
+  if (data.session !== 'close' || data.sessionBreakdown !== undefined) return;
+  if (!evidence?.session_breakdown || typeof evidence.session_breakdown !== 'object') return;
+  if (evidence.binding?.slot !== 'close') return;
+
+  const breakdown = structuredClone(evidence.session_breakdown);
+  if (supplemental?.session_breakdown && typeof supplemental.session_breakdown === 'object') {
+    for (const [key, supSeg] of Object.entries(supplemental.session_breakdown)) {
+      const targetSeg = breakdown.segments?.[key];
+      if (!targetSeg || targetSeg.status !== 'ready' || !supSeg || typeof supSeg !== 'object')
+        continue;
+      if (supSeg.order_flow) targetSeg.order_flow = supSeg.order_flow;
+      if (supSeg.tdx_ticks) targetSeg.tdx_ticks = supSeg.tdx_ticks;
+    }
+  }
+  data.sessionBreakdown = breakdown;
+}
+
+async function writeReactOfflineReport(data, destination, { distDir = distReportDir } = {}) {
+  let css;
+  let script;
+  try {
+    [css, script] = await Promise.all([
+      readFile(join(distDir, 'volume-price-report.css'), 'utf8'),
+      readFile(join(distDir, 'volume-price-report.iife.js'), 'utf8'),
+    ]);
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new Error(
+        '未找到前端离线报告产物 frontend/dist-report/，请先执行 make build 或 pnpm --dir frontend build:report。',
+      );
+    }
+    throw error;
   }
 
+  const safeCss = css.replace(/<\/style/gi, '<\\/style');
+  const safeScript = script.replace(/<\/script/gi, '<\\/script');
+  const payload = JSON.stringify(data, null, 2).replaceAll('<', '\\u003c');
+  const title = `${data.symbol} ${data.name} · 量价纯指标报告`
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+
+  const html = `<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${title}</title>
+    <style>
+${safeCss}
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="application/json" id="report-data">
+${payload}
+    </script>
+    <script>
+${safeScript}
+    </script>
+  </body>
+</html>
+`;
+
+  const temporaryDirectory = await mkdtemp(join(dirname(destination), '.report-'));
+  try {
+    const temporaryReport = join(temporaryDirectory, 'report.html');
+    await writeFile(temporaryReport, html, 'utf8');
+    await link(temporaryReport, destination);
+  } finally {
+    await rm(temporaryDirectory, { recursive: true });
+  }
+}
+
+export async function renderReportFile(inputPath, outputPath, options = {}) {
   const data = JSON.parse(await readFile(inputPath, 'utf8'));
   if (!sessions.includes(data?.session)) {
     throw new Error('session 须为 intraday、midday 或 close。');
@@ -229,18 +299,30 @@ try {
       throw new Error(`请填写 ${field}。`);
     }
   }
-  const isReview = data.session !== 'intraday' || data.review !== undefined;
-  if (isReview && (typeof data.review?.endpoint !== 'string' || !data.review.endpoint.trim())) {
-    throw new Error('复盘须在 review.endpoint 填写窗口终点表现或待核实原因。');
-  }
 
-  const templateName = isReview ? 'review.html' : 'report.html';
   const outputDir = dirname(outputPath);
   const evidence = await loadMatchingEvidence(data, outputDir);
+  const supplemental = evidence ? await loadMatchingSupplemental(evidence, outputDir) : null;
   prepareChart(data, evidence);
-  await prepareRecentWindows(data, evidence, outputDir);
-  await writeHtmlReport(new URL(templateName, import.meta.url), data, outputPath);
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+  prepareRecentWindows(data, evidence, supplemental);
+  prepareSessionBreakdown(data, evidence, supplemental);
+  await writeReactOfflineReport(data, outputPath, options);
+  return data;
+}
+
+const isDirectExecution =
+  typeof process.argv[1] === 'string' &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectExecution) {
+  const [inputPath, outputPath, ...extraArgs] = process.argv.slice(2);
+  try {
+    if (!inputPath || !outputPath || extraArgs.length) {
+      throw new Error('用法：node render-report.mjs <报告数据 JSON> <输出 HTML>');
+    }
+    await renderReportFile(inputPath, outputPath);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

@@ -1,0 +1,190 @@
+.shell {
+  min-block-size: 100vh;
+  background: var(--tf-canvas);
+  color: var(--semi-color-text-0);
+}
+
+.wrap {
+  box-sizing: border-box;
+  inline-size: min(1240px, 100%);
+  margin-inline: auto;
+  padding-inline: clamp(14px, 3vw, 24px);
+}
+
+.header {
+  background: var(--tf-surface);
+  border-block-end: 1px solid var(--tf-border);
+  padding-block: 20px;
+}
+
+.headerTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.titleGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-block-start: 8px;
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.summaryBox {
+  margin-block-start: 14px;
+  padding: 12px 14px;
+  border-inline-start: 3px solid var(--semi-color-primary);
+  border-radius: 0 var(--semi-border-radius-medium) var(--semi-border-radius-medium) 0;
+  background: var(--tf-surface-subtle);
+}
+
+.summaryLead {
+  font-weight: 600;
+  color: var(--semi-color-text-0);
+}
+
+.highlightList {
+  margin: 8px 0 0;
+  padding: 8px 0 0 18px;
+  border-block-start: 1px solid var(--tf-border);
+  font-size: 13px;
+  color: var(--semi-color-text-1);
+}
+
+.highlightList li + li {
+  margin-block-start: 4px;
+}
+
+.main {
+  display: grid;
+  gap: 18px;
+  padding-block: 20px 36px;
+}
+
+.metricGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 14px;
+}
+
+.metricCard {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--semi-border-radius-large);
+  background: var(--tf-surface);
+  box-shadow: var(--tf-shadow-card);
+}
+
+.metricHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.metricLabel {
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.metricValue {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.metricDetail {
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.cellPrimary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.cellSub {
+  display: block;
+  margin-block-start: 3px;
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: normal;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.cellNote {
+  white-space: normal;
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+}
+
+.sectionNote {
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.gapList {
+  margin: 0;
+  padding-inline-start: 18px;
+  font-size: 13px;
+  color: var(--semi-color-text-1);
+}
+
+.gapList li + li {
+  margin-block-start: 4px;
+}
+
+.footer {
+  padding-block: 16px 32px;
+  border-block-start: 1px solid var(--tf-border);
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+}
+
+.sourceList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media print {
+  .shell {
+    background: #fff;
+  }
+
+  .metricCard {
+    box-shadow: none;
+    break-inside: avoid;
+  }
+}

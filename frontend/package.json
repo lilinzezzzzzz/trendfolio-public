@@ -10,7 +10,8 @@
   },
   "scripts": {
     "dev": "pnpm run api:types && vite",
-    "build": "pnpm run typecheck && vite build",
+    "build:report": "vite build --config vite.report.config.ts",
+    "build": "pnpm run typecheck && vite build && pnpm run build:report",
     "format": "prettier . ../README.md \"../docs/**/*.md\" \"../strategies/**/*.md\" \"../**/AGENTS.md\" --ignore-path ../.prettierignore --ignore-path ../.gitignore --write",
     "format:check": "prettier . ../README.md \"../docs/**/*.md\" \"../strategies/**/*.md\" \"../**/AGENTS.md\" --ignore-path ../.prettierignore --ignore-path ../.gitignore --check",
     "lint": "eslint .",
@@ -19,7 +20,8 @@
     "api:types:check": "node scripts/generate-api-types.mjs --check",
     "test:config": "node --test scripts/vite-settings.test.mjs",
     "test:client": "node --test scripts/client.test.mjs",
-    "test:unit": "node --test scripts/vite-settings.test.mjs scripts/client.test.mjs",
+    "test:report": "node --test scripts/render-report.test.mjs",
+    "test:unit": "node --test scripts/vite-settings.test.mjs scripts/client.test.mjs scripts/render-report.test.mjs",
     "test:e2e": "node scripts/run-e2e.mjs"
   },
   "dependencies": {

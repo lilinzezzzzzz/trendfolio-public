@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { renderReportFile } from '../../strategies/analysis/volume-price/templates/render-report.mjs';
+
+const CONTEXT_VERSION = 'a'.repeat(64);
+
+function createFixtureDir(
+  context,
+  { css = 'body { color: #000; }', script = 'window.__ok = 1;' } = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), 'trendfolio-report-test-'));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  const distDir = join(dir, 'dist-report');
+  const workDir = join(dir, 'work');
+  writeFileSync(join(dir, '.keep'), '', 'utf8');
+  return { dir, distDir, workDir, css, script };
+}
+
+function writeJson(filePath, payload) {
+  writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf8');
+}
+
+function buildEvidence({ slot, cutoff, minutes, extra = {} }) {
+  const bars = Object.fromEntries(
+    minutes.map((minute, index) => [
+      minute,
+      {
+        open: 1 + index * 0.01,
+        close: 1 + (index + 1) * 0.01,
+        high: 1 + (index + 1) * 0.01,
+        low: 1 + index * 0.01,
+      },
+    ]),
+  );
+  const compBars = Object.fromEntries(
+    minutes.map((minute, index) => [
+      minute,
+      {
+        open: 100 + index,
+        close: 100 + index + 0.5,
+      },
+    ]),
+  );
+  return {
+    request_id: `req-${slot}-${cutoff}`,
+    binding: {
+      symbol: '588710',
+      trade_date: '2026-11-27',
+      slot,
+      cutoff: `2026-11-27T${cutoff}:00+08:00`,
+      context_version: CONTEXT_VERSION,
+    },
+    expected_minutes: minutes,
+    target: { sessions: { '2026-11-27': bars } },
+    comparison: { kind: 'index', secid: '1.000688', prices: compBars },
+    aligned: minutes.map((minute) => ({
+      minute_end: minute,
+      etf: bars[minute].close,
+      comparison: compBars[minute].close,
+      etf_return_pct: Number(((bars[minute].close / bars[minutes[0]].open - 1) * 100).toFixed(4)),
+      comparison_return_pct: Number(
+        ((compBars[minute].close / compBars[minutes[0]].open - 1) * 100).toFixed(4),
+      ),
+    })),
+    ...extra,
+  };
+}
+
+function extractEmbeddedJson(html) {
+  const match = html.match(
+    /<script type="application\/json" id="report-data">\s*([\s\S]*?)\s*<\/script>/,
+  );
+  assert.ok(match, 'embedded report-data script tag should exist');
+  return JSON.parse(match[1]);
+}
+
+async function prepareDirs(fixture) {
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(fixture.distDir, { recursive: true });
+  await mkdir(fixture.workDir, { recursive: true });
+  writeFileSync(join(fixture.distDir, 'volume-price-report.css'), fixture.css, 'utf8');
+  writeFileSync(join(fixture.distDir, 'volume-price-report.iife.js'), fixture.script, 'utf8');
+}
+
+test('auto-fills recentWindows and chart for intraday and midday with supplemental merge', async (context) => {
+  for (const [slot, cutoff, minutes] of [
+    ['intraday', '10:15', ['09:31', '10:15']],
+    ['midday', '11:30', ['09:31', '11:30']],
+  ]) {
+    const fixture = createFixtureDir(context);
+    await prepareDirs(fixture);
+
+    const evidence = buildEvidence({
+      slot,
+      cutoff,
+      minutes,
+      extra: {
+        recent_windows: {
+          half_session: 'morning',
+          available_half_minutes: 45,
+          windows: {
+            '5m': { status: 'ready', start_minute: '10:11', end_minute: cutoff, trend: '上涨' },
+          },
+        },
+      },
+    });
+    writeJson(join(fixture.workDir, 'evidence.json'), evidence);
+    writeJson(join(fixture.workDir, 'supplemental-evidence.json'), {
+      evidence_request_id: evidence.request_id,
+      recent_windows: {
+        '5m': {
+          order_flow: { status: 'ready', main_cny: 120000 },
+          tdx_ticks: { buy_ratio_pct: 64.5, net_amount_cny: 80000 },
+        },
+      },
+    });
+
+    const inputPath = join(fixture.workDir, 'report.json');
+    const outputPath = join(fixture.workDir, 'report.html');
+    writeJson(inputPath, {
+      symbol: '588710',
+      name: '示例ETF',
+      session: slot,
+      tradeDate: '2026-11-27',
+      cutoff,
+      contextVersion: CONTEXT_VERSION,
+    });
+
+    await renderReportFile(inputPath, outputPath, { distDir: fixture.distDir });
+    const embedded = extractEmbeddedJson(readFileSync(outputPath, 'utf8'));
+
+    assert.equal(embedded.chart?.points?.length, 2, `${slot} should auto-fill chart`);
+    assert.equal(embedded.chart?.series?.[1], '跟踪指数 000688');
+    assert.equal(embedded.recentWindows?.windows?.['5m']?.order_flow?.main_cny, 120000);
+    assert.equal(embedded.recentWindows?.windows?.['5m']?.tdx_ticks?.buy_ratio_pct, 64.5);
+  }
+});
+
+test('auto-fills sessionBreakdown and chart for close reports', async (context) => {
+  const fixture = createFixtureDir(context);
+  await prepareDirs(fixture);
+
+  const evidence = buildEvidence({
+    slot: 'close',
+    cutoff: '15:00',
+    minutes: ['09:31', '11:30', '15:00'],
+    extra: {
+      session_breakdown: {
+        segments: {
+          full_day: { status: 'ready', start_minute: '09:31', end_minute: '14:57', trend: '上涨' },
+          morning: { status: 'ready', start_minute: '09:31', end_minute: '11:30', trend: '上涨' },
+          afternoon: {
+            status: 'ready',
+            start_minute: '13:01',
+            end_minute: '14:57',
+            trend: '震荡横盘',
+          },
+        },
+      },
+    },
+  });
+  writeJson(join(fixture.workDir, 'evidence.json'), evidence);
+  writeJson(join(fixture.workDir, 'supplemental-evidence.json'), {
+    evidence_request_id: evidence.request_id,
+    session_breakdown: {
+      full_day: {
+        order_flow: { status: 'ready', main_cny: -500000 },
+        tdx_ticks: { buy_ratio_pct: 48.2, net_amount_cny: -220000 },
+      },
+    },
+  });
+
+  const inputPath = join(fixture.workDir, 'close.json');
+  const outputPath = join(fixture.workDir, 'report.html');
+  writeJson(inputPath, {
+    symbol: '588710',
+    name: '示例ETF',
+    session: 'close',
+    tradeDate: '2026-11-27',
+    cutoff: '15:00',
+    contextVersion: CONTEXT_VERSION,
+  });
+
+  await renderReportFile(inputPath, outputPath, { distDir: fixture.distDir });
+  const embedded = extractEmbeddedJson(readFileSync(outputPath, 'utf8'));
+
+  assert.equal(embedded.chart?.points?.length, 3);
+  assert.equal(embedded.sessionBreakdown?.segments?.full_day?.order_flow?.main_cny, -500000);
+  assert.equal(embedded.sessionBreakdown?.segments?.full_day?.tdx_ticks?.buy_ratio_pct, 48.2);
+});
+
+test('escapes closing tags case-insensitively, escapes title HTML, and refuses overwrite', async (context) => {
+  const fixture = createFixtureDir(context, {
+    css: '/* </STYLE> */ body { color: #111; }',
+    script: 'const marker = "</SCRIPT></script>";',
+  });
+  await prepareDirs(fixture);
+
+  const inputPath = join(fixture.workDir, 'input.json');
+  const outputPath = join(fixture.workDir, 'report.html');
+  writeJson(inputPath, {
+    symbol: '588710',
+    name: 'A&B <ETF>',
+    session: 'intraday',
+    tradeDate: '2026-11-27',
+    cutoff: '10:30',
+    summary: '含 </script> 与 <tag>',
+  });
+
+  await renderReportFile(inputPath, outputPath, { distDir: fixture.distDir });
+  const html = readFileSync(outputPath, 'utf8');
+
+  assert.match(html, /<title>588710 A&amp;B &lt;ETF&gt; · 量价纯指标报告<\/title>/);
+  assert.ok(!html.includes('</STYLE>'), 'uppercase </STYLE> inside CSS must be escaped');
+  assert.ok(!html.includes('"</SCRIPT>'), 'uppercase </SCRIPT> inside JS must be escaped');
+  assert.ok(html.includes('<\\/style>'), 'escaped style marker should be present');
+  assert.ok(html.includes('<\\/script><\\/script>'), 'escaped script markers should be present');
+  assert.equal(extractEmbeddedJson(html).summary, '含 </script> 与 <tag>');
+
+  await assert.rejects(
+    () => renderReportFile(inputPath, outputPath, { distDir: fixture.distDir }),
+    (error) => error?.code === 'EEXIST',
+  );
+});
