@@ -17,6 +17,203 @@ const chartStyles = [
   { colorToken: '--chart-peer-line', dash: [5, 4] },
 ];
 const formatPercent = (value) => (Number.isFinite(value) ? value.toFixed(2) + '%' : '待核实');
+const formatSignedPercent = (value) =>
+  Number.isFinite(value) ? (value > 0 ? '+' : '') + value.toFixed(2) + '%' : '待核实';
+const formatSignedPp = (value) =>
+  Number.isFinite(value) ? (value > 0 ? '+' : '') + value.toFixed(2) + 'pp' : '待核实';
+
+function formatShares(value) {
+  if (!Number.isFinite(value) || value <= 0) return '待核实';
+  if (value >= 1e8) return (value / 1e8).toFixed(2) + ' 亿份';
+  if (value >= 1e4) return (value / 1e4).toFixed(1) + ' 万份';
+  return Math.round(value) + ' 份';
+}
+
+function formatCnySigned(value) {
+  if (!Number.isFinite(value)) return '待核实';
+  const sign = value > 0 ? '+' : value < 0 ? '-' : '';
+  const abs = Math.abs(value);
+  if (abs >= 1e8) return sign + (abs / 1e8).toFixed(2) + ' 亿';
+  if (abs >= 1e4) return sign + (abs / 1e4).toFixed(0) + ' 万';
+  return sign + Math.round(abs) + ' 元';
+}
+
+function ratioBadgeTone(label) {
+  if (label === '显著放量' || label === '放量') return 'key';
+  if (label === '显著缩量' || label === '缩量' || label === '待核实') return 'caution';
+  return '';
+}
+
+function appendRatioBadge(cell, label, ratio, subtext) {
+  const text = label || '待核实';
+  const tone = ratioBadgeTone(text);
+  if (tone) {
+    append(cell, 'mark', text).dataset.tone = tone;
+  } else {
+    append(cell, 'span', text, 'badge-neutral');
+  }
+  if (Number.isFinite(ratio)) {
+    cell.append(' ' + ratio.toFixed(2) + 'x');
+  }
+  if (subtext) {
+    append(cell, 'span', subtext, 'cell-sub');
+  }
+}
+
+function fillRecentWindows(recent) {
+  const section = byId('recent-windows');
+  const tbody = byId('recent-windows-rows');
+  if (!section || !tbody || !recent || typeof recent !== 'object') return;
+  const windows = recent.windows;
+  if (!windows || typeof windows !== 'object') return;
+  const orderedKeys = ['15m', '5m'].filter((k) => k in windows);
+  for (const key of Object.keys(windows)) {
+    if (!orderedKeys.includes(key)) orderedKeys.push(key);
+  }
+  if (!orderedKeys.length) return;
+
+  const windowTitles = { '15m': '15m 主窗', '5m': '5m 脉冲' };
+  const noteEl = byId('recent-windows-note');
+  if (noteEl) {
+    const halfName =
+      recent.half_session === 'morning'
+        ? '早盘连续半场'
+        : recent.half_session === 'afternoon'
+          ? '午后连续半场'
+          : '';
+    const mins = Number.isFinite(recent.available_half_minutes)
+      ? `已累计 ${recent.available_half_minutes} 分钟`
+      : '';
+    noteEl.textContent =
+      [halfName, mins, '均不跨午休拼接'].filter(Boolean).join(' · ') ||
+      recent.definition ||
+      '';
+  }
+
+  for (const key of orderedKeys) {
+    const item = windows[key] || {};
+    const row = append(tbody, 'tr');
+    append(row, 'th', windowTitles[key] || key).scope = 'row';
+    if (item.status !== 'ready') {
+      append(row, 'td', '—');
+      const noteCell = append(row, 'td', undefined, 'cell-note');
+      noteCell.colSpan = 6;
+      append(noteCell, 'span', '暂不可用', 'badge-neutral');
+      noteCell.append(' ' + (item.reason || '当前半场分钟数不足。'));
+      continue;
+    }
+
+    append(row, 'td', `${item.start_minute}–${item.end_minute}`);
+
+    const priceCell = append(row, 'td');
+    const retSpan = append(priceCell, 'span', formatSignedPercent(item.return_pct), 'num-primary');
+    if (Number.isFinite(item.return_pct) && item.return_pct !== 0) {
+      retSpan.dataset.tone = item.return_pct > 0 ? 'up' : 'down';
+    }
+    if (Number.isFinite(item.range_pct)) {
+      append(priceCell, 'span', '振幅 ' + item.range_pct.toFixed(2) + '%', 'cell-sub');
+    }
+
+    const volCell = append(row, 'td');
+    append(volCell, 'span', formatShares(item.volume_shares), 'num-primary');
+    if (Number.isFinite(item.vwap)) {
+      append(volCell, 'span', '均价 ' + item.vwap.toFixed(3) + ' 元', 'cell-sub');
+    }
+
+    const localCell = append(row, 'td');
+    appendRatioBadge(
+      localCell,
+      item.local_label,
+      item.local_ratio,
+      item.local_window
+        ? '前窗 ' + item.local_window.replace('-', '–')
+        : item.local_reason || '',
+    );
+
+    const prevCell = append(row, 'td');
+    appendRatioBadge(
+      prevCell,
+      item.previous_session_label,
+      item.previous_session_ratio,
+      Number.isFinite(item.previous_session_ratio) && item.previous_session
+        ? '较 ' + item.previous_session.slice(5) + ' 同窗'
+        : item.previous_session_reason || '',
+    );
+
+    const relCell = append(row, 'td');
+    if (Number.isFinite(item.relative_strength_pp)) {
+      const relSpan = append(
+        relCell,
+        'span',
+        formatSignedPp(item.relative_strength_pp),
+        'num-primary',
+      );
+      if (item.relative_strength_pp !== 0) {
+        relSpan.dataset.tone = item.relative_strength_pp > 0 ? 'up' : 'down';
+      }
+      if (Number.isFinite(item.comparison_return_pct)) {
+        append(
+          relCell,
+          'span',
+          '指数 ' + formatSignedPercent(item.comparison_return_pct),
+          'cell-sub',
+        );
+      }
+    } else {
+      append(relCell, 'span', '待核实', 'badge-neutral');
+    }
+
+    const flowCell = append(row, 'td');
+    const mainCny =
+      item.order_flow?.status === 'ready'
+        ? item.order_flow.main_cny
+        : item.order_flow_main_cny;
+    const superCny =
+      item.order_flow?.status === 'ready'
+        ? item.order_flow.super_cny
+        : item.order_flow_super_cny;
+    const tdxNet =
+      item.tdx_ticks && Number.isFinite(item.tdx_ticks.net_amount_cny)
+        ? item.tdx_ticks.net_amount_cny
+        : item.tdx_net_amount_cny;
+    if (Number.isFinite(mainCny)) {
+      const mainSpan = append(
+        flowCell,
+        'span',
+        '主力 ' + formatCnySigned(mainCny),
+        'num-primary',
+      );
+      if (mainCny !== 0) mainSpan.dataset.tone = mainCny > 0 ? 'up' : 'down';
+      const subParts = [];
+      if (Number.isFinite(superCny)) subParts.push('超大 ' + formatCnySigned(superCny));
+      if (Number.isFinite(tdxNet)) subParts.push('TDX ' + formatCnySigned(tdxNet));
+      if (subParts.length) append(flowCell, 'span', subParts.join(' · '), 'cell-sub');
+    } else if (Number.isFinite(tdxNet)) {
+      const tdxSpan = append(
+        flowCell,
+        'span',
+        'TDX ' + formatCnySigned(tdxNet),
+        'num-primary',
+      );
+      if (tdxNet !== 0) tdxSpan.dataset.tone = tdxNet > 0 ? 'up' : 'down';
+    } else {
+      append(flowCell, 'span', '待补充', 'badge-neutral');
+    }
+  }
+
+  const thEl = byId('recent-windows-thresholds');
+  if (thEl) {
+    const t = recent.thresholds || {};
+    const hs = Number.isFinite(t.heavy_shrink_max) ? t.heavy_shrink_max.toFixed(2) : '0.55';
+    const s = Number.isFinite(t.shrink_max) ? t.shrink_max.toFixed(2) : '0.70';
+    const e = Number.isFinite(t.expand_min) ? t.expand_min.toFixed(2) : '1.30';
+    const he = Number.isFinite(t.heavy_expand_min) ? t.heavy_expand_min.toFixed(2) : '1.80';
+    thEl.textContent =
+      `量比试行参考：≤${hs}x 显著缩量 · ${hs}–${s}x 缩量 · ${s}–${e}x 平量 · ${e}–${he}x 放量 · ≥${he}x 显著放量` +
+      '（未做历史回测，仅作分层提示，须与具体量比和双基准并列判读）。';
+  }
+  section.hidden = false;
+}
 
 function append(parent, tag, text, className) {
   const element = document.createElement(tag);
@@ -315,6 +512,32 @@ function fillReport(data) {
     .filter(Boolean)
     .join(' · ');
   byId('report-summary').textContent = data.summary || '结论待核实。';
+  const summaryBox = byId('report-summary-box');
+  if (summaryBox && reportTones.includes(data.summaryTone)) {
+    summaryBox.dataset.tone = data.summaryTone;
+  }
+  const highlightList = byId('report-highlights');
+  if (highlightList && Array.isArray(data.highlights)) {
+    for (const entry of data.highlights.slice(0, 3)) {
+      if (typeof entry === 'string' && entry.trim()) {
+        append(highlightList, 'li', entry.trim());
+        continue;
+      }
+      if (!entry || typeof entry.text !== 'string' || !entry.text.trim()) continue;
+      const item = append(highlightList, 'li');
+      const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+      if (label) {
+        if (reportTones.includes(entry.tone)) {
+          append(item, 'mark', label).dataset.tone = entry.tone;
+        } else {
+          append(item, 'strong', label, 'highlight-label');
+        }
+        item.append('：');
+      }
+      item.append(entry.text.trim());
+    }
+    highlightList.hidden = !highlightList.children.length;
+  }
   byId('report-status').textContent = data.status || '证据覆盖待核实。';
   byId('report-scope').textContent = [
     data.generatedAt && '生成于 ' + data.generatedAt,
@@ -331,6 +554,7 @@ function fillReport(data) {
     if (metric.detail) append(card, 'p', metric.detail, 'detail');
   }
   byId('report-metrics').hidden = !byId('report-metrics').children.length;
+  fillRecentWindows(data.recentWindows);
   writeRows('dimension-rows', dimensionNames, data.dimensions);
   if (data.session === 'close') {
     writeRows('leverage-rows', ['融资', '融券'], data.leverage);

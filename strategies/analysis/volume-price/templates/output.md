@@ -16,16 +16,17 @@ node strategies/analysis/volume-price/templates/render-report.mjs "$report_data"
 
 按[本地留档流程](../../../../docs/guides/agent-workflow.md#量价策略本地留档)核对报告链接指向实际使用的冻结证据，并将依据版本写入研究笔记。生成脚本只创建新文件。对话给出核心结论和可打开的报告链接。
 
-| 字段                                                   | 填写内容                                                                                            |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `symbol`、`name`、`session`                            | 标的代码、名称及 `intraday`、`midday` 或 `close`                                                    |
-| `tradeDate`、`window`、`cutoff`、`generatedAt`         | 北京时间交易日、观察范围、证据截止与报告生成时间                                                    |
-| `strategy`、`contextVersion`、`evidenceMode`、`status` | 采用的策略版本、冻结上下文版本、证据模式及资料状态                                                  |
-| `summary`、`metrics`                                   | `summary` 填八维综合判断。关键数据卡片至多三项，每项为 `{label, value, detail}`，注明单位或比较基准 |
-| `dimensions`、`leverage`                               | 分别以八维名称及「融资」「融券」为键，每项为 `{judgment, evidence}`。日终填两融资料或披露状态       |
-| `stages`、`gaps`、`sources`                            | 时段正文为 `{title, body}` 列表。缺口用文本条目写明时间、口径和影响。公开来源为 `{label, url}` 列表 |
-| `chart`                                                | `{series, priceUnits, points, description, caption}`。按[同窗走势图](#同窗走势图)填写               |
-| `review`                                               | 复盘用途和窗口终点等说明。按[复盘字段](#复盘字段)填写                                               |
+| 字段                                                   | 填写内容                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `symbol`、`name`、`session`                            | 标的代码、名称及 `intraday`、`midday` 或 `close`                                                                                                                                                                                                                              |
+| `tradeDate`、`window`、`cutoff`、`generatedAt`         | 北京时间交易日、观察范围、证据截止与报告生成时间                                                                                                                                                                                                                              |
+| `strategy`、`contextVersion`、`evidenceMode`、`status` | 采用的策略版本、冻结上下文版本、证据模式及资料状态                                                                                                                                                                                                                            |
+| `summary`、`highlights`、`metrics`                     | `summary` 填 1 句核心定调（建议 40–60 字，避免堆砌明细数字）；`highlights`（可选，至多 3 项）为 `{label, text, tone?}` 要点列表，概括量价与位置、关键位反馈、分歧与缺口；`metrics` 至多三项，每项为 `{label, value, detail}`，盘中优先呈当前价位与偏离、`15m` 主窗、`5m` 脉冲 |
+| `recentWindows`                                        | 盘中可选，结构同冻结证据 `recent_windows`（可含 `supplemental-evidence.json` 的资金与分笔增量）。盘中报告省略时由 `render-report.mjs` 按同目录匹配的冻结证据自动补齐，并在核心指标卡下方渲染 `15m 主窗` 与 `5m 脉冲` 实时看板                                                 |
+| `dimensions`、`leverage`                               | 分别以八维名称及「融资」「融券」为键，每项为 `{judgment, evidence}`。日终填两融资料或披露状态                                                                                                                                                                                 |
+| `stages`、`gaps`、`sources`                            | 时段正文为 `{title, body}` 列表。缺口用文本条目写明时间、口径和影响。公开来源为 `{label, url}` 列表                                                                                                                                                                           |
+| `chart`                                                | `{series, priceUnits, points, description, caption}`。按[同窗走势图](#同窗走势图)填写                                                                                                                                                                                         |
+| `review`                                               | 复盘用途和窗口终点等说明。按[复盘字段](#复盘字段)填写                                                                                                                                                                                                                         |
 
 ### 复盘字段
 
@@ -72,7 +73,7 @@ node strategies/analysis/volume-price/templates/render-report.mjs "$report_data"
 
 按[上下文版本选择](../market-data.md#上下文版本选择)绑定资料。当前分析使用本次 CLI 返回的冻结版本，历史复盘优先使用目标时点版本，并注明目标截止、实际依据的 `context_version` 与证据模式（目标时点冻结或事后重建）。盘中和午间按[窗口汇总](../market-data.md#开盘至截止时点的汇总)填写。日终分别核验[收盘价与全天量额](../market-data.md#收盘价与全天量额)。
 
-开头的 `summary` 按[八维综合判断](../analysis.md#八维综合判断)写成一段可独立阅读的结论。首句给出关键窗口的量价组合及走势，接着用与上一交易日同一时段的量比和涨跌幅交代变化。振幅、成交均价偏离、相对指数表现或净买卖变化影响判断时，加入相应对照，并和前序结构、关键位反馈串起来。窗口不同或资料晚于该时点时，注明适用范围。下列要求用于八维表。
+开头的 `summary` 与 `highlights` 按[八维综合判断](../analysis.md#八维综合判断)拆为两层：`summary` 用 **1 句精炼定调（建议 40–60 字）**给出核心走势、最新收价与定性结论，不在句中堆砌多层括号数字；`highlights` 用 **至多 3 条结构化要点**分别承接「量价与位置」「关键位反馈」「交叉分歧与缺口」，具体逐段数值与明细下沉至 `.metrics` 卡片、八维表和 `stages` 正文。省略 `highlights` 时保持单段向后兼容。下列要求用于八维表。
 
 - **本次判断。** 按[术语表](../glossary.md)先给简短的观察结论，如「上涨，冲高回落」「放量（较上一交易日同一时段）」或「主动买盘占优」。两套基准给出不同的量能判断时，在本列分别标明基准。
 - **关键依据。** 只列支撑该判断的价位、收价、量额、基准和必要的来源口径。完整路径和相反证据放在时段正文。

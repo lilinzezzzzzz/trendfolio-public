@@ -108,13 +108,13 @@ function useTargetOnly(data, evidence, indexCode) {
   };
 }
 
-async function prepareChart(data, directory) {
-  if (!data.contextVersion) return;
+async function loadMatchingEvidence(data, directory) {
+  if (!data.contextVersion) return null;
   let evidence;
   try {
     evidence = JSON.parse(await readFile(join(directory, 'evidence.json'), 'utf8'));
   } catch (error) {
-    if (error.code === 'ENOENT') return;
+    if (error.code === 'ENOENT') return null;
     throw error;
   }
   const binding = evidence.binding;
@@ -123,7 +123,13 @@ async function prepareChart(data, directory) {
     binding?.trade_date !== data.tradeDate ||
     binding?.context_version !== data.contextVersion
   )
-    return;
+    return null;
+  return evidence;
+}
+
+function prepareChart(data, evidence) {
+  if (!evidence) return;
+  const binding = evidence.binding;
 
   const chart = data.chart;
   const policy = evidence.comparison_policy;
@@ -178,6 +184,37 @@ async function prepareChart(data, directory) {
   }
 }
 
+async function prepareRecentWindows(data, evidence, directory) {
+  if (data.session !== 'intraday' || data.review !== undefined || data.recentWindows !== undefined)
+    return;
+  if (!evidence?.recent_windows || typeof evidence.recent_windows !== 'object') return;
+  const binding = evidence.binding;
+  if (binding?.slot !== 'intraday' || binding?.cutoff?.slice(11, 16) !== data.cutoff) return;
+
+  const recent = structuredClone(evidence.recent_windows);
+  try {
+    const supplemental = JSON.parse(
+      await readFile(join(directory, 'supplemental-evidence.json'), 'utf8'),
+    );
+    if (
+      supplemental?.evidence_request_id === evidence.request_id &&
+      supplemental.recent_windows &&
+      typeof supplemental.recent_windows === 'object'
+    ) {
+      for (const [key, supWin] of Object.entries(supplemental.recent_windows)) {
+        const targetWin = recent.windows?.[key];
+        if (!targetWin || targetWin.status !== 'ready' || !supWin || typeof supWin !== 'object')
+          continue;
+        if (supWin.order_flow) targetWin.order_flow = supWin.order_flow;
+        if (supWin.tdx_ticks) targetWin.tdx_ticks = supWin.tdx_ticks;
+      }
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  data.recentWindows = recent;
+}
+
 try {
   if (!inputPath || !outputPath || extraArgs.length) {
     throw new Error('用法：node render-report.mjs <报告数据 JSON> <输出 HTML>');
@@ -198,7 +235,10 @@ try {
   }
 
   const templateName = isReview ? 'review.html' : 'report.html';
-  await prepareChart(data, dirname(outputPath));
+  const outputDir = dirname(outputPath);
+  const evidence = await loadMatchingEvidence(data, outputDir);
+  prepareChart(data, evidence);
+  await prepareRecentWindows(data, evidence, outputDir);
   await writeHtmlReport(new URL(templateName, import.meta.url), data, outputPath);
 } catch (error) {
   console.error(error.message);

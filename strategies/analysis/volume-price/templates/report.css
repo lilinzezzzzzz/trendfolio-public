@@ -70,11 +70,33 @@ body {
 }
 .cover .report-summary {
   margin-top: 1rem;
+  max-width: 52rem;
   padding: 0.75rem 1rem;
   border-inline-start: 3px solid var(--tone-text);
   border-radius: 0 0.5rem 0.5rem 0;
   background: var(--tone-background);
   font-weight: 600;
+}
+.cover .report-summary-lead {
+  margin: 0;
+  max-width: none;
+  font-weight: 600;
+  color: var(--semi-color-text-0);
+}
+.report-highlights {
+  margin: 0.55rem 0 0;
+  padding: 0.55rem 0 0 1.15rem;
+  border-top: 1px solid rgb(28 31 35 / 10%);
+  font-weight: 400;
+  font-size: 0.92rem;
+  color: var(--semi-color-text-1);
+}
+.report-highlights li + li {
+  margin-top: 0.35rem;
+}
+.report-highlights .highlight-label {
+  font-weight: 600;
+  color: var(--semi-color-text-0);
 }
 h1,
 h2,
@@ -270,6 +292,63 @@ table {
 .dimensions {
   min-inline-size: 41rem;
 }
+.recent-windows-table {
+  min-inline-size: 52rem;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+.recent-windows-table th,
+.recent-windows-table td {
+  padding: 10px 12px;
+  white-space: nowrap;
+}
+.recent-windows-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  background: var(--semi-color-bg-0);
+  z-index: 1;
+  font-weight: 700;
+}
+.recent-windows-table thead th:first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 2;
+}
+.recent-windows-table .cell-note {
+  white-space: normal;
+  color: var(--semi-color-text-2);
+}
+.recent-windows-table .num-primary {
+  font-weight: 700;
+}
+.recent-windows-table .num-primary[data-tone] {
+  color: var(--tone-text);
+}
+.recent-windows-table .cell-sub {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--semi-color-text-2);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+.badge-neutral {
+  display: inline-block;
+  padding: 0.1em 0.35em;
+  border-radius: 0.3em;
+  background: rgb(28 31 35 / 6%);
+  color: var(--semi-color-text-1);
+  font-weight: 600;
+}
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+}
+.panel-head .detail {
+  margin: 0;
+}
 td,
 th {
   padding: 12px 16px;
@@ -402,10 +481,12 @@ footer ul {
   .table-wrap {
     overflow: visible;
   }
-  .dimensions {
+  .dimensions,
+  .recent-windows-table {
     min-inline-size: 0;
   }
-  .dimensions th:first-child {
+  .dimensions th:first-child,
+  .recent-windows-table th:first-child {
     position: static;
   }
   .scroll-hint {

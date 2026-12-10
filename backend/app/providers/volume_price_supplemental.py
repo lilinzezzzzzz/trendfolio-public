@@ -45,10 +45,31 @@ def _finalize_continuous(
     }
 
 
+def _tick_minute_end(stamp: str) -> str:
+    """将 HH:MM:SS 映射到左开右闭的连续竞价分钟结束标签 HH:MM。"""
+    hh, mm, ss = int(stamp[:2]), int(stamp[3:5]), int(stamp[6:8])
+    if hh == 9 and mm == 30:
+        return "09:31"
+    if hh == 11 and mm == 30:
+        return "11:30"
+    if hh == 13 and mm == 0:
+        return "13:01"
+    if ss == 0:
+        return f"{hh:02d}:{mm:02d}"
+    nh, nm = divmod(hh * 60 + mm + 1, 60)
+    label = f"{nh:02d}:{nm:02d}"
+    if label == "11:31":
+        return "11:30"
+    if label == "14:58":
+        return "14:57"
+    return label
+
+
 def summarize_tdx_ticks(
     records: Sequence[Any],
     *,
     cutoff_time: str | None = None,
+    recent_windows: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """清洗并汇总通达信分笔：剔除 bs_flag=8 虚拟竞价申报，单列 bs_flag=5 盘后成交。"""
     open_auction = _empty_side()
@@ -57,6 +78,9 @@ def summarize_tdx_ticks(
     cont_buy, cont_sell, cont_neutral = _empty_side(), _empty_side(), _empty_side()
     am_buy, am_sell, am_neutral = _empty_side(), _empty_side(), _empty_side()
     pm_buy, pm_sell, pm_neutral = _empty_side(), _empty_side(), _empty_side()
+    window_buckets: dict[str, tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = {
+        key: (_empty_side(), _empty_side(), _empty_side()) for key in (recent_windows or {})
+    }
     excluded_indicative = 0
 
     for row in records:
@@ -93,8 +117,19 @@ def summarize_tdx_ticks(
             else:
                 _add_side(cont_neutral, lots, amount)
                 _add_side(am_neutral if is_morning else pm_neutral, lots, amount)
+            if recent_windows:
+                minute_label = _tick_minute_end(stamp)
+                for key, (start_m, end_m) in recent_windows.items():
+                    if start_m <= minute_label <= end_m:
+                        wb, ws, wn = window_buckets[key]
+                        if flag == 0:
+                            _add_side(wb, lots, amount)
+                        elif flag == 1:
+                            _add_side(ws, lots, amount)
+                        else:
+                            _add_side(wn, lots, amount)
 
-    return {
+    result: dict[str, Any] = {
         "classification_method": (
             "按通达信聚合分笔行级 bs_flag 估算"
             "（剔除 bs_flag=8 集合竞价未撮合虚拟申报，单列 bs_flag=5 盘后固定价格交易）"
@@ -109,6 +144,11 @@ def summarize_tdx_ticks(
         "close_auction": close_auction,
         "after_hours_fixed_price": after_hours,
     }
+    if recent_windows:
+        result["by_recent_window"] = {
+            key: _finalize_continuous(*window_buckets[key]) for key in recent_windows
+        }
+    return result
 
 
 def _to_float(value: str) -> float | None:
@@ -261,6 +301,7 @@ class SupplementalSources:
         day: str,
         *,
         cutoff_time: str | None = None,
+        recent_windows: dict[str, tuple[str, str]] | None = None,
     ) -> dict[str, Any]:
         market = int(symbol.startswith("5"))
         ymd = int(day.replace("-", ""))
@@ -283,7 +324,9 @@ class SupplementalSources:
                         start += len(page)
                         if start >= cmd.total:
                             break
-                summary = summarize_tdx_ticks(records, cutoff_time=cutoff_time)
+                summary = summarize_tdx_ticks(
+                    records, cutoff_time=cutoff_time, recent_windows=recent_windows
+                )
                 summary.update(
                     {
                         "source": f"tdx:pytdxdata:{server.host}:{server.port}:MacTransactionCmd",

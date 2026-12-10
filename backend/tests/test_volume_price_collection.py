@@ -731,3 +731,191 @@ async def test_collect_supplemental_reuses_existing_frozen_file_without_overwrit
     assert second["supplemental_sha256"] == first["supplemental_sha256"]
     assert calls == 1
     assert Path(second["supplemental_file"]).read_bytes() == original_bytes
+
+
+def test_classify_volume_ratio_thresholds():
+    from app.services.volume_price import classify_volume_ratio
+
+    assert classify_volume_ratio(None) == "待核实"
+    assert classify_volume_ratio(0.55) == "显著缩量"
+    assert classify_volume_ratio(0.56) == "缩量"
+    assert classify_volume_ratio(0.70) == "缩量"
+    assert classify_volume_ratio(0.71) == "平量"
+    assert classify_volume_ratio(1.29) == "平量"
+    assert classify_volume_ratio(1.30) == "放量"
+    assert classify_volume_ratio(1.79) == "放量"
+    assert classify_volume_ratio(1.80) == "显著放量"
+
+
+def test_compute_recent_windows_calculates_5m_and_15m_and_respects_lunch_boundary():
+    from app.services.volume_price import compute_recent_windows, window_minutes
+
+    prev_day, cur_day = DAYS[-2], DAYS[-1]
+
+    # 1. Early afternoon (13:06): afternoon half has only 6 minutes ->
+    #    5m is ready with local_label="不适用" (never crosses lunch to 11:26-11:30),
+    #    15m is insufficient_minutes.
+    _, times_1306 = window_minutes(
+        DAY, "intraday", "13:06", NOW.replace(hour=13, minute=10), "588170"
+    )
+    target_1306 = synthetic_data([prev_day, cur_day], times_1306)
+    comp_1306 = {
+        "kind": "index",
+        "secid": "2.950125",
+        "prices": {
+            m: {"open": 100.0, "close": 100.0, "high": 100.5, "low": 99.5} for m in times_1306
+        },
+    }
+    res_1306 = compute_recent_windows(target_1306, comp_1306, [prev_day, cur_day], times_1306, [])
+    assert res_1306["half_session"] == "afternoon"
+    assert res_1306["available_half_minutes"] == 6
+    w15_early = res_1306["windows"]["15m"]
+    assert w15_early["status"] == "insufficient_minutes"
+    assert w15_early["available_minutes"] == 6
+    w5_early = res_1306["windows"]["5m"]
+    assert w5_early["status"] == "ready"
+    assert w5_early["start_minute"] == "13:02"
+    assert w5_early["end_minute"] == "13:06"
+    assert w5_early["local_ratio"] is None
+    assert w5_early["local_label"] == "不适用"
+    assert w5_early["previous_session_ratio"] == pytest.approx(1.0)
+    assert w5_early["previous_session_label"] == "平量"
+
+    # 2. Mid-afternoon (13:35): 35 continuous afternoon minutes -> both 15m and 5m ready with
+    #    distinct local and previous-session volume ratios and relative strength.
+    _, times_1335 = window_minutes(
+        DAY, "intraday", "13:35", NOW.replace(hour=13, minute=40), "588170"
+    )
+    target_1335 = synthetic_data([prev_day, cur_day], times_1335)
+    # Customize current afternoon 15m (13:21-13:35) and 5m (13:31-13:35)
+    for m in times_1335:
+        if "13:06" <= m <= "13:20":
+            target_1335["sessions"][cur_day][m]["volume"] = 100
+            target_1335["sessions"][cur_day][m]["amount"] = 100.0
+        elif "13:21" <= m <= "13:30":
+            target_1335["sessions"][cur_day][m]["volume"] = 100
+            target_1335["sessions"][cur_day][m]["amount"] = 100.0
+        elif "13:31" <= m <= "13:35":
+            # 2.0x vs 13:26-13:30 (100 -> 200/min); 15m sum = 2000 vs 1500 (1.333x)
+            target_1335["sessions"][cur_day][m]["volume"] = 200
+            target_1335["sessions"][cur_day][m]["amount"] = 204.0
+            target_1335["sessions"][cur_day][m]["close"] = 1.02
+            target_1335["sessions"][cur_day][m]["high"] = 1.03
+            target_1335["sessions"][cur_day][m]["low"] = 1.00
+            # Set previous session 5m to heavy volume (1000/min) to verify dual-benchmark divergence
+            target_1335["sessions"][prev_day][m]["volume"] = 1000
+            target_1335["sessions"][prev_day][m]["amount"] = 1000.0
+    comp_1335 = {
+        "kind": "index",
+        "secid": "2.950125",
+        "prices": {
+            m: {
+                "open": 100.0,
+                "close": 101.0 if m >= "13:31" else 100.0,
+                "high": 101.0,
+                "low": 99.5,
+            }
+            for m in times_1335
+        },
+    }
+    res_1335 = compute_recent_windows(target_1335, comp_1335, [prev_day, cur_day], times_1335, [])
+    w15 = res_1335["windows"]["15m"]
+    assert w15["status"] == "ready"
+    assert w15["start_minute"] == "13:21" and w15["end_minute"] == "13:35"
+    assert w15["local_window"] == "13:06-13:20"
+    assert w15["local_ratio"] == pytest.approx(2000 / 1500, rel=1e-5)
+    assert w15["local_label"] == "放量"
+    assert w15["return_pct"] == pytest.approx(2.0)
+    assert w15["comparison_return_pct"] == pytest.approx(1.0)
+    assert w15["relative_strength_pp"] == pytest.approx(1.0)
+
+    w5 = res_1335["windows"]["5m"]
+    assert w5["status"] == "ready"
+    assert w5["start_minute"] == "13:31" and w5["end_minute"] == "13:35"
+    assert w5["local_window"] == "13:26-13:30"
+    assert w5["local_ratio"] == pytest.approx(1000 / 500, rel=1e-5)
+    assert w5["local_label"] == "显著放量"
+    assert w5["previous_session_ratio"] == pytest.approx(1000 / 5000, rel=1e-5)
+    assert w5["previous_session_label"] == "显著缩量"
+
+
+async def test_supplemental_recent_windows_flow_and_tick_deltas(
+    configured_settings, monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    from app.providers.volume_price_supplemental import SupplementalSources, summarize_tdx_ticks
+    from app.services.volume_price import collect_supplemental, window_minutes
+
+    _, times = window_minutes(DAY, "intraday", "13:20", NOW.replace(hour=13, minute=25), "588170")
+    seen_recent_windows = None
+
+    async def ok_ticks(self, symbol, day, *, cutoff_time=None, recent_windows=None):
+        nonlocal seen_recent_windows
+        seen_recent_windows = recent_windows
+        recs = [
+            SimpleNamespace(time="13:06:10", price=1.00, vol=100, bs_flag=0),  # 13:07 (in 15m)
+            SimpleNamespace(time="13:16:05", price=1.00, vol=200, bs_flag=0),  # 13:17 (in 15m & 5m)
+            SimpleNamespace(time="13:19:50", price=1.00, vol=50, bs_flag=1),  # 13:20 (in 15m & 5m)
+        ]
+        return summarize_tdx_ticks(recs, cutoff_time=cutoff_time, recent_windows=recent_windows)
+
+    async def ok_ofi(self, secid, day, *, cutoff_minute=None):
+        return {
+            "source": "em:synthetic",
+            "klines": [
+                f"{day} 13:05,1000.0,-200.0,100.0,400.0,600.0",
+                f"{day} 13:15,1500.0,-300.0,150.0,500.0,1000.0",
+                f"{day} 13:20,1200.0,-100.0,50.0,450.0,750.0",
+            ],
+        }
+
+    async def ok_ofd(self, secid, *, limit=10, max_date=None):
+        return {"source": "em:synthetic", "max_date": max_date, "klines": []}
+
+    async def ok_quote(self, symbol):
+        return {
+            "status": "ready",
+            "source": "tencent:synthetic",
+            "fetched_at": NOW.isoformat(),
+            "parsed": {"price": 1.00, "quote_time": "20261127132010"},
+        }
+
+    monkeypatch.setattr(SupplementalSources, "fetch_tdx_ticks", ok_ticks)
+    monkeypatch.setattr(SupplementalSources, "fetch_order_flow_intraday", ok_ofi)
+    monkeypatch.setattr(SupplementalSources, "fetch_order_flow_daily", ok_ofd)
+    monkeypatch.setattr(SupplementalSources, "fetch_quote_snapshot", ok_quote)
+
+    ev_path = tmp_path / "evidence.json"
+    ev_path.write_text("{}")
+    evidence = {
+        "request_id": "synthetic-recent-sup",
+        "evidence_mode": "当时采集",
+        "continuous_minutes": times,
+        "binding": {
+            "symbol": "588170",
+            "trade_date": DAYS[-1],
+            "slot": "intraday",
+            "cutoff": f"{DAYS[-1]}T13:20:00+08:00",
+            "context_version": "a" * 64,
+        },
+        "recent_windows": {
+            "windows": {
+                "15m": {"status": "ready", "start_minute": "13:06", "end_minute": "13:20"},
+                "5m": {"status": "ready", "start_minute": "13:16", "end_minute": "13:20"},
+            }
+        },
+        "data_gate": {"previous_session": DAYS[-2]},
+    }
+    res = await collect_supplemental(configured_settings, evidence, ev_path)
+    assert seen_recent_windows == {"15m": ("13:06", "13:20"), "5m": ("13:16", "13:20")}
+    rw = res["recent_windows"]
+    # Eastmoney deltas: 15m (13:20-13:05) main +200/super +150; 5m (13:20-13:15) -300/-250
+    assert rw["15m"]["order_flow"]["status"] == "ready"
+    assert rw["15m"]["order_flow"]["main_cny"] == pytest.approx(200.0)
+    assert rw["15m"]["order_flow"]["super_cny"] == pytest.approx(150.0)
+    assert rw["5m"]["order_flow"]["main_cny"] == pytest.approx(-300.0)
+    assert rw["5m"]["order_flow"]["super_cny"] == pytest.approx(-250.0)
+    # TDX ticks: 15m net = (100+200-50)*100*1.00 = 25000; 5m net = (200-50)*100*1.00 = 15000
+    assert rw["15m"]["tdx_ticks"]["net_amount_cny"] == pytest.approx(25000.0)
+    assert rw["5m"]["tdx_ticks"]["net_amount_cny"] == pytest.approx(15000.0)
