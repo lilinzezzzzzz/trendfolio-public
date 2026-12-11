@@ -18,6 +18,21 @@ export function formatSignedPercent(value: number | null | undefined): string {
   return `${sign}${value.toFixed(2)}%`;
 }
 
+export function formatPrice(value: number | null | undefined): string {
+  return isFiniteNumber(value) ? value.toFixed(3) : '待核实';
+}
+
+/** 分钟线以结束时间命名；返回该分钟的起始时刻，例如 09:31 → 09:30。 */
+export function minuteStart(minuteEnd: string): string | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(minuteEnd);
+  if (!match) return null;
+  const total = Number(match[1]) * 60 + Number(match[2]) - 1;
+  if (total < 0) return null;
+  const hours = String(Math.floor(total / 60)).padStart(2, '0');
+  const minutes = String(total % 60).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
 export function formatShares(value: number | null | undefined): string {
   if (!isFiniteNumber(value) || value <= 0) return '待核实';
   if (value >= 1e8) return `${(value / 1e8).toFixed(2)} 亿份`;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -166,6 +166,10 @@ test('auto-fills sessionBreakdown and chart for close reports', async (context) 
   writeJson(join(fixture.workDir, 'evidence.json'), evidence);
   writeJson(join(fixture.workDir, 'supplemental-evidence.json'), {
     evidence_request_id: evidence.request_id,
+    quote_snapshot: {
+      status: 'ready',
+      parsed: { quote_time: '20261127161500', prev_close: 1.0, price: 1.03 },
+    },
     session_breakdown: {
       full_day: {
         order_flow: { status: 'ready', main_cny: -500000 },
@@ -191,9 +195,69 @@ test('auto-fills sessionBreakdown and chart for close reports', async (context) 
   assert.equal(embedded.chart?.points?.length, 3);
   assert.equal(embedded.sessionBreakdown?.segments?.full_day?.order_flow?.main_cny, -500000);
   assert.equal(embedded.sessionBreakdown?.segments?.full_day?.tdx_ticks?.buy_ratio_pct, 48.2);
+  const daily = embedded.sessionBreakdown?.daily_close;
+  assert.equal(daily?.close, 1.03);
+  assert.equal(daily?.close_minute, '15:00');
+  assert.equal(daily?.previous_close, 1.0);
+  assert.equal(daily?.previous_close_source, 'quote_snapshot.prev_close');
+  assert.ok(Math.abs(daily.return_pct - 3) < 1e-9, 'daily return uses previous close as baseline');
 });
 
-test('links shared dist assets by default, escapes title HTML, and refuses overwrite', async (context) => {
+test('close reports overwrite in place and ignore quote snapshots from another date', async (context) => {
+  const fixture = createFixtureDir(context);
+  await prepareDirs(fixture);
+
+  const evidence = buildEvidence({
+    slot: 'close',
+    cutoff: '15:00',
+    minutes: ['09:31', '11:30', '15:00'],
+    extra: {
+      session_breakdown: {
+        segments: {
+          full_day: { status: 'ready', start_minute: '09:31', end_minute: '14:57' },
+        },
+      },
+    },
+  });
+  writeJson(join(fixture.workDir, 'evidence.json'), evidence);
+  writeJson(join(fixture.workDir, 'supplemental-evidence.json'), {
+    evidence_request_id: evidence.request_id,
+    quote_snapshot: {
+      status: 'ready',
+      parsed: { quote_time: '20261130100000', prev_close: 1.2, price: 1.1 },
+    },
+  });
+
+  const inputPath = join(fixture.workDir, 'close.json');
+  const outputPath = join(fixture.workDir, 'report.html');
+  const input = {
+    symbol: '588710',
+    name: '示例ETF',
+    session: 'close',
+    tradeDate: '2026-11-27',
+    cutoff: '15:00',
+    contextVersion: CONTEXT_VERSION,
+    summary: '第一版',
+  };
+  writeJson(inputPath, input);
+  await renderReportFile(inputPath, outputPath, { distDir: fixture.distDir });
+
+  const first = extractEmbeddedJson(readFileSync(outputPath, 'utf8'));
+  assert.equal(first.sessionBreakdown?.daily_close?.close, 1.03);
+  assert.equal(first.sessionBreakdown?.daily_close?.previous_close, null);
+  assert.equal(first.sessionBreakdown?.daily_close?.return_pct, null);
+
+  writeJson(inputPath, { ...input, summary: '第二版' });
+  await renderReportFile(inputPath, outputPath, { distDir: fixture.distDir });
+  assert.equal(extractEmbeddedJson(readFileSync(outputPath, 'utf8')).summary, '第二版');
+  assert.deepEqual(
+    readdirSync(fixture.workDir).filter((name) => name.startsWith('.report-')),
+    [],
+    'temporary directories are cleaned up',
+  );
+});
+
+test('links shared dist assets by default, escapes title HTML, and refuses intraday overwrite', async (context) => {
   const fixture = createFixtureDir(context, {
     css: 'body { color: #111; }',
     script: 'window.__externalLoaded = true;',

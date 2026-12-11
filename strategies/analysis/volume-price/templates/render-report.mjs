@@ -1,8 +1,10 @@
-import { access, link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, link, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const sessions = ['intraday', 'midday', 'close'];
+// 盘后复盘报告允许在原归档目录重新生成并覆盖；盘中与午间报告保持只写一次。
+const overwritableSessions = new Set(['close']);
 const hasPrice = (price) => Number.isFinite(price) && price > 0;
 const hasCode = (label, code) =>
   code && typeof label === 'string' && label.match(/\b\d{6}\b/g)?.includes(code);
@@ -229,7 +231,28 @@ function prepareSessionBreakdown(data, evidence, supplemental) {
       if (supSeg.tdx_ticks) targetSeg.tdx_ticks = supSeg.tdx_ticks;
     }
   }
+  breakdown.daily_close ??= buildDailyClose(data, evidence, supplemental);
   data.sessionBreakdown = breakdown;
+}
+
+// 日涨跌以交易所昨收参考价为基准、15:00 收盘集合竞价价为终点，与连续竞价分段涨跌分开列示。
+// 昨收只采用与交易日同日的报价快照；历史重采时快照日期不符，昨收与日涨跌留空待核实。
+function buildDailyClose(data, evidence, supplemental) {
+  const closeBar = evidence.target?.sessions?.[data.tradeDate]?.['15:00'];
+  const close = hasPrice(closeBar?.close) ? closeBar.close : null;
+  const quote =
+    supplemental?.quote_snapshot?.status === 'ready' ? supplemental.quote_snapshot.parsed : null;
+  const quoteOnTradeDate =
+    typeof quote?.quote_time === 'string' &&
+    quote.quote_time.slice(0, 8) === data.tradeDate.replaceAll('-', '');
+  const previousClose = quoteOnTradeDate && hasPrice(quote.prev_close) ? quote.prev_close : null;
+  return {
+    close,
+    close_minute: close === null ? null : '15:00',
+    previous_close: previousClose,
+    previous_close_source: previousClose === null ? null : 'quote_snapshot.prev_close',
+    return_pct: close !== null && previousClose !== null ? (close / previousClose - 1) * 100 : null,
+  };
 }
 
 function toRelativeHref(fromDir, targetFile) {
@@ -316,7 +339,11 @@ ${scriptBlock}
   try {
     const temporaryReport = join(temporaryDirectory, 'report.html');
     await writeFile(temporaryReport, html, 'utf8');
-    await link(temporaryReport, destination);
+    if (overwritableSessions.has(data.session)) {
+      await rename(temporaryReport, destination);
+    } else {
+      await link(temporaryReport, destination);
+    }
   } finally {
     await rm(temporaryDirectory, { recursive: true });
   }
