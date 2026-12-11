@@ -1181,3 +1181,51 @@ async def test_collect_supplemental_close_builds_session_breakdown_flow_and_tick
     assert sb["morning"]["tdx_ticks"]["net_amount_cny"] == pytest.approx(10000.0)
     assert sb["afternoon"]["tdx_ticks"]["net_amount_cny"] == pytest.approx(-6000.0)
     assert sb["full_day"]["tdx_ticks"]["net_amount_cny"] == pytest.approx(4000.0)
+
+
+async def test_close_slot_keeps_single_directory_and_updates_in_place(
+    configured_settings, monkeypatch
+):
+    context = {
+        "context_version": "c" * 64,
+        "generated_at": f"{DAYS[-1]}T15:30:00+08:00",
+        "market_evidence_file": "synthetic-close.json",
+        "research_targets": [{"symbol": "588170", "name": "科创半导体ETF华夏"}],
+        "calendar": {"source": "SSE:2026:synthetic", "sessions": DAYS},
+    }
+
+    async def fake_tdx(self, symbol, days, times):
+        self.requests["tdx_minute_page"] += 1
+        data = synthetic_data(days, times)
+        data["source"] = "synthetic-tdx"
+        return data
+
+    async def fake_em(self, secid, days, times, *, trends):
+        self.requests["eastmoney_http"] += 1
+        data = synthetic_data(days, times)
+        data["source"] = "synthetic-eastmoney"
+        return data
+
+    monkeypatch.setattr("app.services.volume_price.MinuteSources.tdx", fake_tdx)
+    monkeypatch.setattr("app.services.volume_price.MinuteSources.eastmoney", fake_em)
+
+    now = datetime(2026, 11, 27, 15, 35, tzinfo=SHANGHAI)
+    first = await collect_window(
+        configured_settings, context, "588170", DAY, "close", None, refresh=False, now=now
+    )
+    second = await collect_window(
+        configured_settings, context, "588170", DAY, "close", None, refresh=True, now=now
+    )
+
+    first_path = Path(first["evidence_file"])
+    second_path = Path(second["evidence_file"])
+    assert first_path == second_path
+    assert first_path.parent.name == "close"
+    assert first["request_id"] != second["request_id"]
+    day_dirs = [p.name for p in first_path.parent.parent.iterdir() if p.is_dir()]
+    assert day_dirs == ["close"]
+    cached = await collect_window(
+        configured_settings, context, "588170", DAY, "close", None, refresh=False, now=now
+    )
+    assert cached["cache_hit"] is True
+    assert cached["request_id"] == second["request_id"]
