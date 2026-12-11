@@ -193,10 +193,10 @@ test('auto-fills sessionBreakdown and chart for close reports', async (context) 
   assert.equal(embedded.sessionBreakdown?.segments?.full_day?.tdx_ticks?.buy_ratio_pct, 48.2);
 });
 
-test('escapes closing tags case-insensitively, escapes title HTML, and refuses overwrite', async (context) => {
+test('links shared dist assets by default, escapes title HTML, and refuses overwrite', async (context) => {
   const fixture = createFixtureDir(context, {
-    css: '/* </STYLE> */ body { color: #111; }',
-    script: 'const marker = "</SCRIPT></script>";',
+    css: 'body { color: #111; }',
+    script: 'window.__externalLoaded = true;',
   });
   await prepareDirs(fixture);
 
@@ -215,14 +215,42 @@ test('escapes closing tags case-insensitively, escapes title HTML, and refuses o
   const html = readFileSync(outputPath, 'utf8');
 
   assert.match(html, /<title>588710 A&amp;B &lt;ETF&gt; · 量价纯指标报告<\/title>/);
-  assert.ok(!html.includes('</STYLE>'), 'uppercase </STYLE> inside CSS must be escaped');
-  assert.ok(!html.includes('"</SCRIPT>'), 'uppercase </SCRIPT> inside JS must be escaped');
-  assert.ok(html.includes('<\\/style>'), 'escaped style marker should be present');
-  assert.ok(html.includes('<\\/script><\\/script>'), 'escaped script markers should be present');
+  assert.match(
+    html,
+    /<link rel="stylesheet" href="\.\.\/dist-report\/volume-price-report\.css" \/>/,
+  );
+  assert.match(html, /<script src="\.\.\/dist-report\/volume-price-report\.iife\.js"/);
+  assert.ok(!html.includes('window.__externalLoaded'), 'external mode should not inline JS bundle');
   assert.equal(extractEmbeddedJson(html).summary, '含 </script> 与 <tag>');
 
   await assert.rejects(
     () => renderReportFile(inputPath, outputPath, { distDir: fixture.distDir }),
     (error) => error?.code === 'EEXIST',
   );
+});
+
+test('inline mode embeds assets and escapes closing tags case-insensitively', async (context) => {
+  const fixture = createFixtureDir(context, {
+    css: '/* </STYLE> */ body { color: #111; }',
+    script: 'const marker = "</SCRIPT></script>";',
+  });
+  await prepareDirs(fixture);
+
+  const inputPath = join(fixture.workDir, 'input.json');
+  const outputPath = join(fixture.workDir, 'report.html');
+  writeJson(inputPath, {
+    symbol: '588710',
+    name: '示例ETF',
+    session: 'intraday',
+    tradeDate: '2026-11-27',
+    cutoff: '10:30',
+  });
+
+  await renderReportFile(inputPath, outputPath, { distDir: fixture.distDir, inline: true });
+  const html = readFileSync(outputPath, 'utf8');
+
+  assert.ok(!html.includes('</STYLE>'), 'uppercase </STYLE> inside CSS must be escaped');
+  assert.ok(!html.includes('"</SCRIPT>'), 'uppercase </SCRIPT> inside JS must be escaped');
+  assert.ok(html.includes('<\\/style>'), 'escaped style marker should be present');
+  assert.ok(html.includes('<\\/script><\\/script>'), 'escaped script markers should be present');
 });

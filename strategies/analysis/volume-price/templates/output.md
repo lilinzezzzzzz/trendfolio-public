@@ -1,16 +1,16 @@
 # 共用输出模板
 
-量价策略的盘中、午间与盘后默认直接在对话中输出纯客观指标表；需要离线页面查看时，通过 [render-report.mjs](render-report.mjs) 生成单个可离线打开的 `report.html`。离线报告直接复用主前端的 **React + Semi Design + ECharts** 组件（源码位于 [volume-price-report](../../../../frontend/src/features/volume-price-report/volume-price-report-app.tsx)，视觉主题对齐 [global.css](../../../../frontend/src/styles/global.css)）。
+量价策略的盘中、午间与盘后默认直接在对话中输出纯客观指标表；需要本地浏览器查看时，通过 [render-report.mjs](render-report.mjs) 生成 `report.html`。报告直接复用主前端的 **React + Semi Design + ECharts** 组件（源码位于 [volume-price-report](../../../../frontend/src/features/volume-price-report/volume-price-report-app.tsx)，视觉主题对齐 [global.css](../../../../frontend/src/styles/global.css)）。
 
 ## 生成 HTML 报告
 
-生成脚本依赖预先构建好的前端离线报告产物 `frontend/dist-report/`（执行 `make build` 或 `pnpm --dir frontend build:report` 自动生成）。将本次指标数据保存为 JSON，从项目根目录执行：
+生成脚本依赖预先构建好的前端报告产物 `frontend/dist-report/`（执行 `make build` 或 `pnpm --dir frontend build:report` 自动生成）。将本次指标数据保存为 JSON，从项目根目录执行：
 
 ```bash
 node strategies/analysis/volume-price/templates/render-report.mjs "$report_data" "$report_dir/report.html"
 ```
 
-生成脚本将前端构建产物（CSS + JS）与报告 JSON 嵌入同一个 HTML 文件，无需启动后端即可离线双击打开，且不会覆盖已存在的归档报告。按[本地留档流程](../../../../docs/guides/agent-workflow.md#量价策略本地留档)核对报告链接指向实际使用的冻结证据，并将依据版本写入研究笔记。
+默认模式下，脚本通过相对路径外链共享的 `frontend/dist-report/`（CSS + IIFE JS），单份 `report.html` 仅保留本次报告 JSON，在本地使用 Chrome / Edge 打开即可离线渲染，且不会覆盖已存在的归档报告。若偶发需要拷走单文件分享，可附加 `--inline` 参数将前端产物内联进 HTML。按[本地留档流程](../../../../docs/guides/agent-workflow.md#量价策略本地留档)核对报告链接指向实际使用的冻结证据，并将依据版本写入研究笔记。
 
 | 字段                                                   | 填写内容                                                                                                                                                                                            |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
