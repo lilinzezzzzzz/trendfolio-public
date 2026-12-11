@@ -138,7 +138,8 @@ bash backend/entrypoints/research.sh note private/my-review.json
 首次使用 CLI 冻结的证据出具报告时，沿用回执的 `request_id` 作为研究笔记标识，报告放在 `evidence_file` 所在目录。未通过 CLI 采集时，为本次研究生成 UUID。以下为默认目录，尖括号表示实际归档值。
 
 ```text
-private/volume-price/<标的代码>/<YYYY-MM-DD>/<request_id>/
+private/volume-price/<标的代码>/<YYYY-MM-DD>/<request_id>/   # 盘中 / 午间（按次独立归档）
+private/volume-price/<标的代码>/<YYYY-MM-DD>/close/          # 盘后复盘（单日单份，多次复盘原地更新）
   report.html
   evidence.json
   supplemental-evidence.json   # 使用 --supplemental 或手工补查时生成
@@ -146,7 +147,7 @@ private/volume-price/<标的代码>/<YYYY-MM-DD>/<request_id>/
 
 CLI 冻结的 `evidence.json` 保存分析时段、证据截止与生成时间、依据版本、`market_evidence_file`、规则原文与哈希，以及实际取得的分钟线、可比样本和采集缺口。Agent 按[资料闸门](../../strategies/analysis/volume-price/market-data.md#资料闸门)复核，并将主动买卖、份额、两融等补充证据另存为附件，在报告或笔记中引用。保留冻结文件原文及指纹。补充资料注明来源、适用时间、取得时间和时区，行情另记复权口径、适用批次、量能单位及换算系数。
 
-相同笔记重试沿用原请求标识和内容。盘后复盘报告只修正展示或补充口径、不改变依据证据时，可在原目录重新生成并覆盖 `report.html`，冻结证据与已入库笔记保持不变。复用同一份分钟证据撰写新的分析时，为新笔记生成新的 `request_id`，把新报告与补充附件写入新目录，将报告中的证据链接改为指向原冻结文件的相对路径。旧报告和旧笔记可据此独立回查。
+相同笔记重试沿用原请求标识和内容。**盘后复盘按标的与交易日仅保留一份**：同一交易日多次复盘（包括修正展示、补充口径或次日补采份额与两融）直接更新该日盘后复盘目录中的 `report.html` 与盘后资料，不保留多份重复盘后归档。盘中与午间若复用同一份分钟证据撰写新的分析，为新笔记生成新的 `request_id`，把新报告与补充附件写入新目录，将报告中的证据链接改为指向原冻结文件的相对路径，以便独立回查。
 
 用 `note` 保存当前盘中分析或复盘，分别使用 `analysis` 或 `review`。笔记顶层 `context_version` 与报告和证据文件中的依据版本一致。正文记录分析时段、核心依据、资料缺口及相对于项目根的报告和证据路径。历史复盘还记录目标截止和证据模式。取得补充资料后，可引用原笔记并追加新记录。[手动证据与历史文件](../technical/research-context.md#手动证据与历史文件)
 

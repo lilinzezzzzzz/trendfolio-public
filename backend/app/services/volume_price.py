@@ -771,6 +771,13 @@ def aligned_prices(
     ]
 
 
+def _evidence_path(records: Path, slot: str, identifier: str) -> Path:
+    """返回指定时段的量价证据落盘路径；盘后复盘按标的与交易日固定复用单目录。"""
+    if slot == "close":
+        return records / "close" / "evidence.json"
+    return records / identifier / "evidence.json"
+
+
 def _previous_full_day_volume(
     context: dict,
     symbol: str,
@@ -906,16 +913,21 @@ async def collect_window(
         if not refresh and index_path.is_file():
             pointer = storage.read_json(index_path)
             identifier = str(UUID(pointer["request_id"]))
-            path = records / identifier / "evidence.json"
+            path = _evidence_path(records, slot, identifier)
             if path.is_file():
                 evidence = storage.read_json(path)
-                if (
-                    content_hash(evidence) != pointer["sha256"]
-                    or evidence["binding"] != binding
-                    or evidence["request_id"] != identifier
+                if slot == "close" and (
+                    evidence.get("binding") != binding or evidence.get("request_id") != identifier
                 ):
-                    raise ValueError("量价冻结文件校验失败")
-                return receipt(evidence, path, True, {}, started)
+                    pass
+                else:
+                    if (
+                        content_hash(evidence) != pointer["sha256"]
+                        or evidence["binding"] != binding
+                        or evidence["request_id"] != identifier
+                    ):
+                        raise ValueError("量价冻结文件校验失败")
+                    return receipt(evidence, path, True, {}, started)
 
         timeout = settings.research.data.sources.eastmoney.timeout_seconds
         async with httpx.AsyncClient(
@@ -995,8 +1007,8 @@ async def collect_window(
             },
             "rules": rules,
         }
-        path = records / evidence["request_id"] / "evidence.json"
-        path.parent.mkdir(parents=True, exist_ok=False)
+        path = _evidence_path(records, slot, evidence["request_id"])
+        path.parent.mkdir(parents=True, exist_ok=(slot == "close"))
         storage.write_json(path, evidence)
         if ready:
             storage.write_json(
@@ -1225,7 +1237,8 @@ async def collect_supplemental(
     out_path = evidence_path.parent / "supplemental-evidence.json"
     if not refresh and out_path.is_file():
         existing = storage.read_json(out_path)
-        return _supplemental_receipt(existing, out_path, cache_hit=True)
+        if existing.get("evidence_request_id") == evidence["request_id"]:
+            return _supplemental_receipt(existing, out_path, cache_hit=True)
 
     binding = evidence["binding"]
     symbol = binding["symbol"]
