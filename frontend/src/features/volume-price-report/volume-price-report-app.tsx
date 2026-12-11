@@ -10,21 +10,68 @@ import {
   SESSION_LABELS,
   formatCnySigned,
   formatCnyUnsigned,
+  formatPrice,
   formatShares,
   formatSignedPercent,
   formatThresholdLegend,
   isFiniteNumber,
+  minuteStart,
   ratioLabelToTagColor,
   toneToTagColor,
   trendToTagColor,
 } from './format';
-import type { LeverageItem, ReportTone, VolumePriceReportData, WindowMetricItem } from './types';
+import type {
+  DailyCloseData,
+  LeverageItem,
+  ReportTone,
+  VolumePriceReportData,
+  WindowMetricItem,
+} from './types';
 import styles from './volume-price-report.module.css';
 
 interface IndicatorRow {
   key: string;
   label: string;
   item: WindowMetricItem;
+  /** 实际覆盖时间（分钟起始时刻–结束时刻），缺省时显示分钟线标签。 */
+  interval?: string;
+  /** 涨跌与振幅的基准说明。 */
+  baseline?: string;
+  /** 全天行附带的日涨跌（较昨收）。 */
+  dailyClose?: DailyCloseData | null;
+}
+
+const SEGMENT_TITLES: Record<string, string> = {
+  full_day: '全天',
+  morning: '上午',
+  afternoon: '午后',
+};
+
+function segmentInterval(item: WindowMetricItem): string | undefined {
+  if (item.status !== 'ready' || !item.start_minute || !item.end_minute) return undefined;
+  const start = minuteStart(item.start_minute);
+  return start ? `${start}–${item.end_minute}` : undefined;
+}
+
+function segmentBaseline(key: string, item: WindowMetricItem): string | undefined {
+  if (item.status !== 'ready' || !isFiniteNumber(item.p0)) return undefined;
+  if (item.p0_type === 'window_open' && item.start_minute) {
+    return `较 ${item.start_minute} 首分钟开盘 ${formatPrice(item.p0)}`;
+  }
+  if (item.p0_type === 'prior_close') {
+    const prior = item.prior_minute ?? (key === 'afternoon' ? '11:30' : null);
+    return prior
+      ? `较 ${prior} 收价 ${formatPrice(item.p0)}`
+      : `较前一分钟收价 ${formatPrice(item.p0)}`;
+  }
+  return `基准 ${formatPrice(item.p0)}`;
+}
+
+function formatDailyClose(daily: DailyCloseData): string {
+  if (!isFiniteNumber(daily.return_pct)) return '日涨跌（较昨收）待核实';
+  return `日涨跌 ${formatSignedPercent(daily.return_pct)}（昨收 ${formatPrice(
+    daily.previous_close,
+  )} → ${daily.close_minute ?? ''} 收盘 ${formatPrice(daily.close)}）`;
 }
 
 interface LeverageRow {
@@ -72,16 +119,25 @@ function buildIndicatorColumns(includeLocal: boolean): Column<IndicatorRow>[] {
     },
     {
       title: '区间',
-      cell: ({ item }) =>
-        item.status === 'ready' && item.start_minute && item.end_minute ? (
+      cell: ({ item, interval }) => {
+        if (interval) {
+          return (
+            <div>
+              <span className="cell-nowrap">{interval}</span>
+              <span className={styles.cellSub}>连续竞价</span>
+            </div>
+          );
+        }
+        return item.status === 'ready' && item.start_minute && item.end_minute ? (
           <span className="cell-nowrap">{`${item.start_minute}–${item.end_minute}`}</span>
         ) : (
           <span className="secondary-text">—</span>
-        ),
+        );
+      },
     },
     {
       title: '价格趋势 / 形态',
-      cell: ({ item }) => {
+      cell: ({ item, baseline, dailyClose }) => {
         if (item.status !== 'ready') {
           return (
             <span className={styles.cellNote}>
@@ -94,11 +150,14 @@ function buildIndicatorColumns(includeLocal: boolean): Column<IndicatorRow>[] {
         }
         const shapeParts: string[] = [];
         if (isFiniteNumber(item.range_pct)) shapeParts.push(`振 ${item.range_pct.toFixed(2)}%`);
+        if (isFiniteNumber(item.close_position_pct)) {
+          shapeParts.push(`收位 ${item.close_position_pct.toFixed(2)}%`);
+        }
         if (isFiniteNumber(item.pullback_ratio_pct)) {
-          shapeParts.push(`回吐 ${item.pullback_ratio_pct.toFixed(0)}%`);
+          shapeParts.push(`回吐 ${item.pullback_ratio_pct.toFixed(2)}%`);
         }
         if (isFiniteNumber(item.lower_shadow_ratio_pct)) {
-          shapeParts.push(`下影 ${item.lower_shadow_ratio_pct.toFixed(0)}%`);
+          shapeParts.push(`下影 ${item.lower_shadow_ratio_pct.toFixed(2)}%`);
         }
         if (includeLocal && isFiniteNumber(item.low_vs_local_low)) {
           const sign = item.low_vs_local_low > 0 ? '+' : '';
@@ -116,9 +175,11 @@ function buildIndicatorColumns(includeLocal: boolean): Column<IndicatorRow>[] {
                 {formatSignedPercent(item.return_pct)}
               </span>
             </span>
+            {baseline && <span className={styles.cellSub}>{baseline}</span>}
             {shapeParts.length > 0 && (
               <span className={styles.cellSub}>{shapeParts.join(' · ')}</span>
             )}
+            {dailyClose && <span className={styles.cellSub}>{formatDailyClose(dailyClose)}</span>}
           </div>
         );
       },
@@ -317,16 +378,22 @@ export function VolumePriceReportApp({ data }: { data: VolumePriceReportData }) 
   }, [data.recentWindows]);
 
   const breakdownRows = useMemo<IndicatorRow[]>(() => {
-    const segments = data.sessionBreakdown?.segments;
+    const breakdown = data.sessionBreakdown;
+    const segments = breakdown?.segments;
     if (!segments) return [];
-    const titles: Record<string, string> = {
-      full_day: '全天',
-      morning: '上午',
-      afternoon: '午后',
-    };
     return ['full_day', 'morning', 'afternoon']
       .filter((k) => k in segments)
-      .map((key) => ({ key, label: titles[key] ?? key, item: segments[key] ?? {} }));
+      .map((key) => {
+        const item = segments[key] ?? {};
+        return {
+          key,
+          label: SEGMENT_TITLES[key] ?? key,
+          item,
+          interval: segmentInterval(item),
+          baseline: segmentBaseline(key, item),
+          dailyClose: key === 'full_day' ? (breakdown.daily_close ?? null) : null,
+        };
+      });
   }, [data.sessionBreakdown]);
 
   const leverageRows = useMemo<LeverageRow[]>(() => {
@@ -489,6 +556,13 @@ export function VolumePriceReportApp({ data }: { data: VolumePriceReportData }) 
               minWidth={920}
               showFooter={false}
             />
+            <p className={styles.sectionNote}>
+              统计口径：仅连续竞价（上午 09:30–11:30、午后 13:00–14:57），不含开盘／收盘集合竞价与
+              15:05–15:30 盘后固定价格成交。全天与上午以 09:31 首分钟开盘价为基准，午后以 11:30
+              收价为基准；上午与午后涨跌按乘法衔接为全天，不可直接相加。振幅为（最高 − 最低）÷
+              基准，收位、回吐、下影均为占该段高低差的比例。日涨跌以昨收为基准、含开盘跳空与收盘集合竞价；
+              较昨日量比为连续竞价同窗口径，与日线常规时段量比可能略有差异。
+            </p>
             <p className={styles.sectionNote}>
               {formatThresholdLegend(data.sessionBreakdown?.thresholds)}
             </p>

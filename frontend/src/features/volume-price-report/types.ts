@@ -48,6 +48,9 @@ export interface WindowMetricItem {
   reason?: string;
   start_minute?: string;
   end_minute?: string;
+  prior_minute?: string | null;
+  p0?: number | null;
+  p0_type?: string | null;
   trend?: string;
   return_pct?: number | null;
   range_pct?: number | null;
@@ -90,10 +93,19 @@ export interface RecentWindowsPayload {
   windows?: Record<string, WindowMetricItem>;
 }
 
+export interface DailyCloseData {
+  close?: number | null;
+  close_minute?: string | null;
+  previous_close?: number | null;
+  previous_close_source?: string | null;
+  return_pct?: number | null;
+}
+
 export interface SessionBreakdownPayload {
   definition?: string;
   thresholds?: VolumeRatioThresholds;
   segments?: Record<string, WindowMetricItem>;
+  daily_close?: DailyCloseData | null;
 }
 
 export interface LeverageItem {

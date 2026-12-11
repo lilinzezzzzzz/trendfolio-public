@@ -1,8 +1,10 @@
-import { link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { access, link, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const sessions = ['intraday', 'midday', 'close'];
+// 盘后复盘报告允许在原归档目录重新生成并覆盖；盘中与午间报告保持只写一次。
+const overwritableSessions = new Set(['close']);
 const hasPrice = (price) => Number.isFinite(price) && price > 0;
 const hasCode = (label, code) =>
   code && typeof label === 'string' && label.match(/\b\d{6}\b/g)?.includes(code);
@@ -229,17 +231,62 @@ function prepareSessionBreakdown(data, evidence, supplemental) {
       if (supSeg.tdx_ticks) targetSeg.tdx_ticks = supSeg.tdx_ticks;
     }
   }
+  breakdown.daily_close ??= buildDailyClose(data, evidence, supplemental);
   data.sessionBreakdown = breakdown;
 }
 
-async function writeReactOfflineReport(data, destination, { distDir = distReportDir } = {}) {
+// 日涨跌以交易所昨收参考价为基准、15:00 收盘集合竞价价为终点，与连续竞价分段涨跌分开列示。
+// 昨收只采用与交易日同日的报价快照；历史重采时快照日期不符，昨收与日涨跌留空待核实。
+function buildDailyClose(data, evidence, supplemental) {
+  const closeBar = evidence.target?.sessions?.[data.tradeDate]?.['15:00'];
+  const close = hasPrice(closeBar?.close) ? closeBar.close : null;
+  const quote =
+    supplemental?.quote_snapshot?.status === 'ready' ? supplemental.quote_snapshot.parsed : null;
+  const quoteOnTradeDate =
+    typeof quote?.quote_time === 'string' &&
+    quote.quote_time.slice(0, 8) === data.tradeDate.replaceAll('-', '');
+  const previousClose = quoteOnTradeDate && hasPrice(quote.prev_close) ? quote.prev_close : null;
+  return {
+    close,
+    close_minute: close === null ? null : '15:00',
+    previous_close: previousClose,
+    previous_close_source: previousClose === null ? null : 'quote_snapshot.prev_close',
+    return_pct: close !== null && previousClose !== null ? (close / previousClose - 1) * 100 : null,
+  };
+}
+
+function toRelativeHref(fromDir, targetFile) {
+  const rel = relative(fromDir, targetFile)
+    .split(sep)
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  return rel.startsWith('.') ? rel : `./${rel}`;
+}
+
+function escapeHtmlAttr(value) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+async function writeReactOfflineReport(
+  data,
+  destination,
+  { distDir = distReportDir, inline = false } = {},
+) {
+  const cssFile = join(resolve(distDir), 'volume-price-report.css');
+  const scriptFile = join(resolve(distDir), 'volume-price-report.iife.js');
+
   let css;
   let script;
   try {
-    [css, script] = await Promise.all([
-      readFile(join(distDir, 'volume-price-report.css'), 'utf8'),
-      readFile(join(distDir, 'volume-price-report.iife.js'), 'utf8'),
-    ]);
+    if (inline) {
+      [css, script] = await Promise.all([readFile(cssFile, 'utf8'), readFile(scriptFile, 'utf8')]);
+    } else {
+      await Promise.all([access(cssFile), access(scriptFile)]);
+    }
   } catch (error) {
     if (error.code === 'ENOENT') {
       throw new Error(
@@ -249,13 +296,26 @@ async function writeReactOfflineReport(data, destination, { distDir = distReport
     throw error;
   }
 
-  const safeCss = css.replace(/<\/style/gi, '<\\/style');
-  const safeScript = script.replace(/<\/script/gi, '<\\/script');
-  const payload = JSON.stringify(data, null, 2).replaceAll('<', '\\u003c');
+  const payload = JSON.stringify(data).replaceAll('<', '\\u003c');
   const title = `${data.symbol} ${data.name} · 量价纯指标报告`
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
+
+  let styleBlock;
+  let scriptBlock;
+  if (inline) {
+    const safeCss = css.replace(/<\/style/gi, '<\\/style');
+    const safeScript = script.replace(/<\/script/gi, '<\\/script');
+    styleBlock = `    <style>\n${safeCss}\n    </style>`;
+    scriptBlock = `    <script>\n${safeScript}\n    </script>`;
+  } else {
+    const destDir = dirname(resolve(destination));
+    const cssHref = escapeHtmlAttr(toRelativeHref(destDir, cssFile));
+    const scriptHref = escapeHtmlAttr(toRelativeHref(destDir, scriptFile));
+    styleBlock = `    <link rel="stylesheet" href="${cssHref}" />`;
+    scriptBlock = `    <script src="${scriptHref}" onerror="document.getElementById('root').textContent='未加载前端报告产物，请先在项目根目录执行 make build 后刷新，或使用 Chrome / Edge 打开。'"></script>`;
+  }
 
   const html = `<!doctype html>
 <html lang="zh-CN">
@@ -263,18 +323,14 @@ async function writeReactOfflineReport(data, destination, { distDir = distReport
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${title}</title>
-    <style>
-${safeCss}
-    </style>
+${styleBlock}
   </head>
   <body>
     <div id="root"></div>
     <script type="application/json" id="report-data">
 ${payload}
     </script>
-    <script>
-${safeScript}
-    </script>
+${scriptBlock}
   </body>
 </html>
 `;
@@ -283,7 +339,11 @@ ${safeScript}
   try {
     const temporaryReport = join(temporaryDirectory, 'report.html');
     await writeFile(temporaryReport, html, 'utf8');
-    await link(temporaryReport, destination);
+    if (overwritableSessions.has(data.session)) {
+      await rename(temporaryReport, destination);
+    } else {
+      await link(temporaryReport, destination);
+    }
   } finally {
     await rm(temporaryDirectory, { recursive: true });
   }
@@ -315,12 +375,15 @@ const isDirectExecution =
   resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectExecution) {
-  const [inputPath, outputPath, ...extraArgs] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const inline = args.includes('--inline');
+  const positional = args.filter((arg) => arg !== '--inline');
+  const [inputPath, outputPath, ...extraArgs] = positional;
   try {
     if (!inputPath || !outputPath || extraArgs.length) {
-      throw new Error('用法：node render-report.mjs <报告数据 JSON> <输出 HTML>');
+      throw new Error('用法：node render-report.mjs [--inline] <报告数据 JSON> <输出 HTML>');
     }
-    await renderReportFile(inputPath, outputPath);
+    await renderReportFile(inputPath, outputPath, { inline });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
