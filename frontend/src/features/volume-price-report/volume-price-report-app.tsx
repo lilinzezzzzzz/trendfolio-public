@@ -369,8 +369,9 @@ export function VolumePriceReportApp({ data }: { data: VolumePriceReportData }) 
       '5m': '5 分钟',
       '15m': '15 分钟',
       '30m': '30 分钟',
+      '60m': '60 分钟',
     };
-    const ordered = ['5m', '15m', '30m'].filter((k) => k in windows);
+    const ordered = ['5m', '15m', '30m', '60m'].filter((k) => k in windows);
     for (const key of Object.keys(windows)) {
       if (!ordered.includes(key)) ordered.push(key);
     }
@@ -519,14 +520,14 @@ export function VolumePriceReportApp({ data }: { data: VolumePriceReportData }) 
         {recentRows.length > 0 && (
           <Section
             surface="card"
-            title="最近 5m / 15m / 30m 实时量价指标"
+            title="连续半场滚动量价指标"
             actions={recentMetaNote ? <span className="meta">{recentMetaNote}</span> : undefined}
           >
             <DataTable
               rows={recentRows}
               columns={recentColumns}
               rowKey="key"
-              label="最近 5m / 15m / 30m 实时量价指标"
+              label="连续半场滚动量价指标"
               pageSize={10}
               minWidth={980}
               showFooter={false}

@@ -18,6 +18,17 @@ HTTP 业务用例通过 Service 构造函数接收依赖。Service 接收业务�
 
 Agent 按用户请求执行研究并留档。标的详情向 Codex 传递单标的证据的网页入口列在[接入计划第二阶段](../plans/codex-agent.md#第二阶段-标的研究与趋势预测)。
 
+## 盘中量价指标与回看
+
+标的详情的「盘中量价与历史回看」和 [CLI 完整采集](../guides/agent-workflow.md#盘中量价与历史回看)共用 [collect_metrics](../../backend/app/services/intraday_metrics.py)。主证据 `minute-collection-v3` 的 `recent_windows` 支持 5、15、30、60 分钟。`--historical-volume` 增加各窗和开盘累计的前 5/20 日分布。`--intraday-metrics` 进一步生成 `intraday-metrics-v2` 附件，以下字段在 CLI 的 `metrics.trend`、附件的 `report.trend` 和采集 API 的 `trend` 中对应。
+
+- `periods.since_open` 记录开盘至截止的连续竞价量价、分笔和推动能力。昨收只读冻结日线中上一实际交易日可比的原价。午后保留上午路径并单列 `morning`、`afternoon`。高低点取首次出现的分钟，同分钟内先后未知。
+- `path` 逐分钟保存高、低、收、当分钟量额和当时累计 VWAP。午休不补点，缺量后累计均价留空。`expansions` 按半场开盘起完整 5 分钟窗记录环比显著放量及其当时价格。
+- `periods.60m` 只取本半场最近 60 分钟，最早在 10:30、14:00 形成。`quarter_1` 至 `quarter_4` 从该窗起点顺序拆分。起价取前一分钟收价，半场首窗取首分钟开价。缺少等长前窗只影响环比和加速度。原 `flows` 仍是截止前最近三个相邻 5 分钟段。
+- `change_bp` 为带符号涨跌基点。总额、买盘、卖盘各自的每亿元读数为 `bp_per_100m_cny`、`buy_bp_per_100m_cny`、`sell_bp_per_100m_cny`。买侧用涨跌基点，卖侧取反，再除以同窗相应主动成交额（亿元）。方向按通达信聚合分笔估算，校验分页和成交分钟覆盖。缺分笔或方向不明时保留独立量价，某一侧金额为零或不足窗内最低价一手时仅停算该侧。各项缺口见对应 `*_gap`。
+
+旧报告没有 `trend` 时按原字段展示。重新获取生成独立附件，不回写旧报告。分笔按节点、标的、日期、截止分钟及分段口径缓存，一批数据汇总全部窗口。程序只输出客观读数，不生成交易信号。
+
 ## 依赖与生命周期
 
 HTTP 工厂与业务类同文件，通过 `Annotated[..., Depends(...)]` 声明协作者。Router 从具体 Service 模块导入依赖。CLI 通过 `research_session` 和 `app.composition.create_services(session, settings)` 装配研究服务。量价 CLI 选定上下文后退出数据库会话，再采集分钟行情并冻结文件。

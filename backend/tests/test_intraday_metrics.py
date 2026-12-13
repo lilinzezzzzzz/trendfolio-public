@@ -135,7 +135,8 @@ def test_motion_and_tick_boundaries() -> None:
     data = frozen([TODAY], times)
     data["sessions"][TODAY]["13:12"]["close"] = 1.01
     data["sessions"][TODAY]["13:17"]["close"] = 1.0302
-    short, medium, long = price_motion(data, TODAY, times)
+    short, medium, long, hour = price_motion(data, TODAY, times)
+    assert hour["minutes"] == 60 and "reason" in hour
     assert short["speed"] == pytest.approx(40)
     assert short["acceleration"] == pytest.approx(4)
     assert short["bp_per_100m_cny"] == pytest.approx(200 * 1e8 / 500)
@@ -275,7 +276,15 @@ async def test_tick_profile_day_cache_price_guard_and_net(configured_settings, m
     storage.write_json(daily, {"daily_evidence": {SYMBOL: series}})
     calls = []
 
-    async def ticks(symbol, day, *, feed, cutoff_time=None, recent_windows=None):
+    async def ticks(
+        symbol,
+        day,
+        *,
+        feed,
+        cutoff_time=None,
+        recent_windows=None,
+        include_close=False,
+    ):
         calls.append(day)
         price = 1 if day in DAYS[-3:] else 2
         result = summarize_tdx_ticks(
@@ -283,7 +292,7 @@ async def test_tick_profile_day_cache_price_guard_and_net(configured_settings, m
             recent_windows=recent_windows,
             include_levels=True,
         )
-        return dict(result, total_records=1, fetched_at=NOW.isoformat(), last_tick="10:00:00")
+        return dict(result, total_records=1, fetched_at=NOW.isoformat(), pages_verified=True)
 
     monkeypatch.setattr(sources, "fetch_tdx_ticks", ticks)
     first = await tick_metrics(storage, sources, evidence, DAYS, [], False)

@@ -151,13 +151,21 @@ def summarize_tdx_ticks(
     pm_price_shares: dict[float, int] = {}
     window_price_shares: dict[str, dict[float, int]] = {key: {} for key in (recent_windows or {})}
     excluded_indicative = 0
+    traded_minutes: set[str] = set()
+    uncertain_minutes: set[str] = set()
 
     for row in records:
+        stamp = str(row.time)
+        if (
+            include_levels
+            and cutoff_time is not None
+            and (stamp > cutoff_time or "11:30:00" < stamp < "13:00:00")
+        ):
+            continue
         flag = int(row.bs_flag)
         if flag == 8:
             excluded_indicative += 1
             continue
-        stamp = str(row.time)
         lots = int(row.vol)
         price = round(float(row.price), 3)
         if include_levels:
@@ -165,8 +173,11 @@ def summarize_tdx_ticks(
                 "09:25:00" <= stamp < "11:31:00" or "13:00:00" <= stamp < "15:05:00"
             ):
                 continue
-            if not math.isfinite(price) or price <= 0 or lots < 0 or flag not in (0, 1, 2):
+            if not math.isfinite(price) or price <= 0 or lots < 0:
                 raise ValueError("分笔价格、手数或成交方向无效")
+            if flag not in (0, 1, 2):
+                uncertain_minutes.add(_tick_minute_end(stamp))
+                continue
         amount = lots * SHARES_PER_LOT * price
 
         if flag == 5 and stamp >= "15:05:00":
@@ -200,6 +211,8 @@ def summarize_tdx_ticks(
                 _add_side(am_neutral if is_morning else pm_neutral, lots, amount)
             if recent_windows:
                 minute_label = _tick_minute_end(stamp)
+                if shares > 0:
+                    traded_minutes.add(minute_label)
                 for key, (start_m, end_m) in recent_windows.items():
                     if start_m <= minute_label <= end_m:
                         wb, ws, wn = window_buckets[key]
@@ -230,6 +243,8 @@ def summarize_tdx_ticks(
     }
     if include_levels:
         result["levels"] = {str(price): shares for price, shares in cont_price_shares.items()}
+        result["traded_minutes"] = sorted(traded_minutes)
+        result["uncertain_minutes"] = sorted(uncertain_minutes)
     if recent_windows:
         result["by_recent_window"] = {
             key: _finalize_continuous(*window_buckets[key], window_price_shares[key])
@@ -404,6 +419,7 @@ class SupplementalSources:
         cutoff_time: str | None = None,
         recent_windows: dict[str, tuple[str, str]] | None = None,
         feed: str | None = None,
+        include_close: bool = False,
     ) -> dict[str, Any]:
         market = int(symbol.startswith("5"))
         ymd = int(day.replace("-", ""))
@@ -446,6 +462,8 @@ class SupplementalSources:
                         start += len(page)
                         if start >= cmd.total:
                             break
+                if feed is not None and cutoff_time is not None and not include_close:
+                    records = [row for row in records if row.time <= cutoff_time]
                 summary = summarize_tdx_ticks(
                     records,
                     cutoff_time=cutoff_time,
@@ -453,7 +471,7 @@ class SupplementalSources:
                     include_levels=feed is not None,
                 )
                 if feed is not None:
-                    summary["last_tick"] = max(row.time for row in records)
+                    summary["pages_verified"] = True
                 summary.update(
                     {
                         "source": f"tdx:pytdxdata:{server.host}:{server.port}:MacTransactionCmd",
@@ -462,6 +480,11 @@ class SupplementalSources:
                         "total_records": len(records),
                     }
                 )
+                if include_close:
+                    full = summarize_tdx_ticks(records, recent_windows=recent_windows)
+                    for name in ("source", "fetched_at", "trade_date", "total_records"):
+                        full[name] = summary[name]
+                    summary["full_session"] = full
                 return summary
             except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
                 failures.append(f"{type(exc).__name__}: {exc}")

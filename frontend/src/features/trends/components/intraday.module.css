@@ -56,3 +56,30 @@
 .details[open] > * {
   margin-block: 8px;
 }
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 10px;
+  font-size: 13px;
+}
+.stats strong {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.stats small {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--semi-color-text-2);
+}
+.pathChart {
+  min-width: 0;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--semi-border-radius-medium);
+  padding: 12px 8px;
+  font-size: 13px;
+}
+.pathChart .controls {
+  padding: 8px;
+  background: var(--tf-surface-subtle);
+  gap: 6px 16px;
+}

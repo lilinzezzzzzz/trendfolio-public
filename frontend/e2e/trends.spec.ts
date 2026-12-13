@@ -709,3 +709,117 @@ test('手动盘中回看按日期与截止隔离，缺口可重试，真实时�
   await expect(page.getByText(/当日没有可核实/)).toBeVisible();
   expect(attempts).toBe(2);
 });
+
+test('日内回看显示 60 分钟四段与分侧推动，旧记录保留缺口', async ({ page }) => {
+  const symbol = '515880';
+  const day = '2026-08-10';
+  const stamp = day + 'T14:02:00+08:00';
+  const prior: components['schemas']['IntradayReport'] = {
+    symbol,
+    trade_date: day,
+    source: '模拟分钟',
+    status: 'ready',
+    gaps: [],
+    evidence_mode: '事后重建',
+    context_version: 'old',
+    request_id: 'old-id',
+    generated_at: stamp,
+    cutoff: '10:00',
+    windows: {},
+    motion: [],
+    flows: [],
+    phases: [],
+    profiles: [],
+  };
+  const sample: components['schemas']['TrendPeriod'] = {
+    start: '13:03',
+    end: '14:02',
+    prior_minute: '13:02',
+    p0: 1.1,
+    close: 1.08,
+    high: 1.11,
+    high_at: '13:05',
+    low: 1.02,
+    low_at: '13:50',
+    change_bp: -181.82,
+    buy_cny: 2e8,
+    sell_cny: 4e8,
+    bp_per_100m_cny: -30.3,
+    buy_bp_per_100m_cny: -90.91,
+    sell_bp_per_100m_cny: 45.45,
+  };
+  const current: components['schemas']['IntradayReport'] = {
+    ...prior,
+    request_id: 'new-id',
+    cutoff: '14:02',
+    windows: {
+      '60m': {
+        status: 'ready',
+        current: { volume_shares: 123e6, missing: [] },
+        periods: {},
+        samples: {},
+      },
+    },
+    trend: {
+      previous_day: '2026-08-07',
+      previous_close: 1,
+      previous_gap: null,
+      half_minutes: 62,
+      expansions: [],
+      periods: {
+        since_open: {
+          ...sample,
+          start: '09:31',
+          open: 1,
+          p0: 1,
+          prior_minute: null,
+          from_previous_pct: 8,
+          change_bp: 800,
+          buy_gap: '方向成交额为零',
+          buy_bp_per_100m_cny: null,
+          buy_cny: 0,
+        },
+        '60m': sample,
+        quarter_1: { ...sample, end: '13:17' },
+        quarter_2: { ...sample, start: '13:18', end: '13:32' },
+        quarter_3: { ...sample, start: '13:33', end: '13:47' },
+        quarter_4: { ...sample, start: '13:48' },
+      },
+      path: [
+        { minute: '09:31', high: 1.02, low: 1, close: 1.01, vwap: 1.002 },
+        { minute: '13:01', close: 1.08, vwap: 1.045 },
+        { minute: '14:02', close: 1.08, vwap: 1.06 },
+      ],
+    },
+  };
+  await page.route('**/market/515880/intraday?*', (route) => {
+    const date = new URL(route.request().url()).searchParams.get('trade_date');
+    return route.fulfill({
+      json: {
+        symbol,
+        trade_date: date,
+        gaps: [],
+        quotes: [],
+        reports: date === day ? [current, prior] : [],
+      },
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/targets/' + symbol);
+  await page.getByText('盘中量价与历史回看', { exact: true }).click();
+  await page.getByLabel('交易日', { exact: true }).fill(day);
+  const quarters = page.getByRole('region', { name: '最近60分钟四段明细' });
+  await expect(quarters.getByRole('row')).toHaveCount(5);
+  await expect(quarters).toContainText('13:03–13:17');
+  const push = page.getByRole('region', { name: '买卖盘推动能力' });
+  await expect(push).toContainText('-90.91');
+  await expect(push).toContainText('45.45');
+  await expect(push).toContainText('方向成交额为零');
+  await page.getByLabel(/核对分钟/).selectOption('09:31');
+  await expect(page.getByText(/累计 VWAP 1.00200/)).toBeVisible();
+  expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByLabel(/本地回看/).selectOption('10:00');
+  await expect(page.getByText(/旧版归档未记录/)).toBeVisible();
+  await expect(quarters).toHaveCount(0);
+  await expect(push).toHaveCount(0);
+});

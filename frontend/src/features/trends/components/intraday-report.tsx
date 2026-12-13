@@ -4,20 +4,11 @@ import type { IntradayArchive, IntradayReport } from '@/api/intraday';
 import { DataTable } from '@/components/data-table';
 import { marketTimestamp } from '@/lib/format';
 
+import { fmt, range, yi } from './intraday-format';
+import { TrendOverview } from './intraday-trend';
 import styles from './intraday.module.css';
 
 type Period = IntradayReport['windows'][string]['periods'][string];
-function fmt(v: number | null | undefined, digits = 2, suffix = '') {
-  if (v == null) return '—';
-  const rounded = v.toFixed(digits);
-  if (v !== 0 && Number(rounded) === 0) {
-    return v.toPrecision(2) + suffix;
-  }
-  return rounded + suffix;
-}
-const yi = (v: number | null | undefined) => fmt(v == null ? null : v / 1e8);
-const range = (row: { start?: string | null; end?: string | null }) =>
-  row.start ? `${row.start}–${row.end}` : '—';
 
 function Distribution({ period, size }: { period?: Period; size: number }) {
   if (!period) return '—';
@@ -38,7 +29,9 @@ function Distribution({ period, size }: { period?: Period; size: number }) {
 
 export function Metrics({ report }: { report: IntradayReport }) {
   const [selection, setSelection] = useState('5m');
-  const rows = ['5m', '15m', '30m', 'since_open'].map((key) => ({ key, ...report.windows[key] }));
+  const rows = ['5m', '15m', '30m', '60m', 'since_open']
+    .filter((key) => key in report.windows)
+    .map((key) => ({ key, ...report.windows[key] }));
   const latest = report.phases.at(-1);
   const samples = Object.entries(report.windows[selection]?.samples ?? {}).map(([day, sample]) => ({
     day,
@@ -55,6 +48,11 @@ export function Metrics({ report }: { report: IntradayReport }) {
         </span>
       </div>
       {report.gaps.length > 0 && <p role="status">部分数据待核实 · {report.gaps.join('；')}</p>}
+      {report.trend ? (
+        <TrendOverview key={report.request_id} trend={report.trend} />
+      ) : (
+        <p className="meta">旧版归档未记录日内路径和推动能力，可获取同窗指标生成新版报告。</p>
+      )}
       <h4>同窗成交量 · 亿份</h4>
       <DataTable
         label="历史同窗成交量"

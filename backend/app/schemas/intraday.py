@@ -32,6 +32,7 @@ class VolumePeriod(BaseModel):
 
 class VolumeWindow(BaseModel):
     status: str
+    available_minutes: int | None = None
     reason: str | None = None
     start_minute: str | None = None
     end_minute: str | None = None
@@ -50,6 +51,78 @@ class PriceMotion(BaseModel):
     bp_per_100m_cny: float | None = None
     reason: str | None = None
     acceleration_gap: str | None = None
+
+
+class IntradayPoint(BaseModel):
+    minute: str
+    close: float | None = None
+    high: float | None = None
+    low: float | None = None
+    volume_shares: float | None = None
+    amount_cny: float | None = None
+    vwap: float | None = None
+
+
+class TrendPeriod(BaseModel):
+    start: str
+    end: str
+    prior_minute: str | None = None
+    p0: float | None = None
+    open: float | None = None
+    close: float | None = None
+    high: float | None = None
+    high_at: str | None = None
+    low: float | None = None
+    low_at: str | None = None
+    change_bp: float | None = None
+    from_previous_pct: float | None = None
+    from_high_pct: float | None = None
+    from_low_pct: float | None = None
+    position_pct: float | None = None
+    volume_shares: float | None = None
+    amount_cny: float | None = None
+    vwap: float | None = None
+    vwap_delta: float | None = None
+    deviation_pct: float | None = None
+    local_ratio: float | None = None
+    local_label: str | None = None
+    local_gap: str | None = None
+    yesterday_ratio: float | None = None
+    yesterday_label: str | None = None
+    yesterday_gap: str | None = None
+    buy_cny: float | None = None
+    sell_cny: float | None = None
+    neutral_cny: float | None = None
+    net_amount_cny: float | None = None
+    buy_ratio_pct: float | None = None
+    bp_per_100m_cny: float | None = None
+    buy_bp_per_100m_cny: float | None = None
+    sell_bp_per_100m_cny: float | None = None
+    price_gap: str | None = None
+    volume_gap: str | None = None
+    flow_gap: str | None = None
+    buy_gap: str | None = None
+    sell_gap: str | None = None
+
+
+class IntradayExpansion(BaseModel):
+    start: str
+    end: str
+    volume_shares: float
+    local_ratio: float
+    close: float
+    change_bp: float
+    vwap: float | None
+
+
+class IntradayTrend(BaseModel):
+    previous_day: str | None
+    previous_close: float | None
+    previous_gap: str | None
+    half_minutes: int
+    periods: dict[str, TrendPeriod]
+    path: list[IntradayPoint]
+    expansions: list[IntradayExpansion]
 
 
 class VolumePhase(VolumeSample):
@@ -105,6 +178,7 @@ class IntradayReport(BaseModel):
     flows: list[TradeFlow]
     profiles: list[PriceProfile]
     gaps: list[str]
+    trend: IntradayTrend | None = None
 
 
 class BookLevel(BaseModel):

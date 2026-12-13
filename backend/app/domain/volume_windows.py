@@ -2,7 +2,7 @@
 
 from statistics import median
 
-RECENT_WINDOW_MINUTES = (5, 15, 30)
+RECENT_WINDOW_MINUTES = (5, 15, 30, 60)
 VOLUME_RATIO_THRESHOLDS = {
     "heavy_shrink_max": 0.55,
     "shrink_max": 0.70,
@@ -119,7 +119,7 @@ def historical_windows(
             windows[key] = {
                 "status": "insufficient_minutes",
                 "available_minutes": len(half),
-                "reason": "当前连续半场分钟不足",
+                "reason": f"本半场仅 {len(half)} 分钟，未满 {size} 分钟",
             }
         else:
             ranges[key] = half[-size:]

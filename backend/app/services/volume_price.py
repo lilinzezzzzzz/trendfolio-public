@@ -26,7 +26,7 @@ from app.providers.volume_price_supplemental import SupplementalSources
 from app.services.workflow import WorkflowService
 
 RULES = PROJECT_ROOT / "strategies/analysis/volume-price"
-FORMAT = "minute-collection-v2"
+FORMAT = "minute-collection-v3"
 PRICE_TREND_FLAT_THRESHOLD_PCT = 0.15
 
 
@@ -237,11 +237,12 @@ def _slice_price_metrics(
     start_m, end_m = slice_minutes[0], slice_minutes[-1]
     p0: float | None = None
     p0_type = "window_open"
-    if prior_minute is not None and prior_minute in rows:
-        prior_close = rows[prior_minute].get("close")
-        if prior_close is not None and prior_close > 0:
-            p0 = prior_close
-            p0_type = "prior_close"
+    if prior_minute is not None:
+        prior_close = rows.get(prior_minute, {}).get("close")
+        if prior_close is None or prior_close <= 0:
+            return None
+        p0 = prior_close
+        p0_type = "prior_close"
     if p0 is None:
         opening = rows[start_m].get("open")
         if opening is None or opening <= 0:
@@ -285,7 +286,7 @@ def compute_recent_windows(
     *,
     windows: tuple[int, ...] = RECENT_WINDOW_MINUTES,
 ) -> dict:
-    """计算当前连续半场内最近 N 分钟窗口（默认 5m / 15m / 30m）的量价与双基准量比。"""
+    """计算当前连续半场内最近 5 / 15 / 30 / 60 分钟的量价与双基准量比。"""
     if not times:
         return {
             "definition": "当前连续半场末段滚动窗口（不跨午休拼接）",
@@ -350,6 +351,8 @@ def compute_recent_windows(
                 "half_session": half_name,
                 "start_minute": start_m,
                 "end_minute": end_m,
+                **cur_vol,
+                **(cur_price or {}),
                 "reason": cur_vol.get("reason") or "窗口价格分钟不齐",
             }
             continue
@@ -1199,6 +1202,7 @@ async def collect_supplemental(
     *,
     include_disclosures: bool | None = None,
     refresh: bool = False,
+    metric_ticks: dict | None = None,
 ) -> dict:
     """采集标准补充交叉验证资料并写入同目录 supplemental-evidence.json。"""
     storage = FileStorage(settings.research.storage_path(), settings.research.storage)
@@ -1257,14 +1261,19 @@ async def collect_supplemental(
             tdx_kwargs["recent_windows"] = window_ranges
         tasks = [
             run_part(
-                "tdx_ticks",
-                sources.fetch_tdx_ticks(symbol, trade_date, **tdx_kwargs),
-            ),
-            run_part(
                 "order_flow_intraday",
                 sources.fetch_order_flow_intraday(secid, trade_date, cutoff_minute=cutoff_hhmm),
             ),
         ]
+        if metric_ticks is not None:
+            payload["tdx_ticks"] = metric_ticks
+        else:
+            tasks.append(
+                run_part(
+                    "tdx_ticks",
+                    sources.fetch_tdx_ticks(symbol, trade_date, **tdx_kwargs),
+                ),
+            )
         if daily_max_date is not None:
             tasks.append(
                 run_part(

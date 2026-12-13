@@ -13,6 +13,7 @@ import httpx
 
 from app.config import SHANGHAI, Settings
 from app.domain.intraday import price_motion, volume_phases
+from app.domain.intraday_trend import intraday_trend
 from app.domain.volume_windows import historical_windows
 from app.infrastructure.files import FileStorage
 from app.infrastructure.minute_cache import content_hash
@@ -58,7 +59,7 @@ async def collect_metrics(
     if changes is not None:
         changes = [date.fromisoformat(d).isoformat() for d in changes]
     identity = {
-        "format": "intraday-metrics-v1",
+        "format": "intraday-metrics-v2",
         "extended": extended,
         "sessions": days,
         "evidence_sha256": receipt["evidence_sha256"],
@@ -109,18 +110,50 @@ async def collect_metrics(
                 requests.update(ticks.requests)
                 windows = historical_windows(data, day, days, times)
                 gaps = []
-                if any(w["status"] != "ready" for w in windows.values()):
+                # 前窗不足是由截止时点决定的，重试不会增加可用分钟。
+                cacheable = all(w["status"] != "partial" for w in windows.values())
+                if not cacheable:
                     gaps.append("部分历史同窗待核实")
+                if any(w["status"] == "insufficient_minutes" for w in windows.values()):
+                    gaps.append("当前半场尚未形成全部滚动窗口")
                 if extended:
+                    previous = days[-1] if days else None
+                    trend = intraday_trend(data, day, previous, times, metrics["tick_evidence"])
+                    metrics["trend"] = trend
+                    periods = trend["periods"]
+                    for flow in metrics["flows"]:
+                        period = periods[flow["end"]]
+                        if period.get("flow_gap"):
+                            flow.clear()
+                            flow.update(
+                                start=period["start"],
+                                end=period["end"],
+                                reason=period["flow_gap"],
+                            )
+                    if trend["previous_gap"]:
+                        gaps.append(trend["previous_gap"])
+                    if any(p.get("flow_gap") for p in periods.values()):
+                        gaps.append("部分时段分笔覆盖不足")
+                        cacheable = False
+                    if any(p.get("buy_gap") or p.get("sell_gap") for p in periods.values()):
+                        gaps.append("部分时段推动能力待核实")
+                    if any(p.get("price_gap") or p.get("volume_gap") for p in periods.values()):
+                        gaps.append("部分时段量价资料不足")
+                        cacheable = False
                     if len(metrics["flows"]) < 3 or any(f.get("reason") for f in metrics["flows"]):
                         gaps.append("最近三段主动成交未全部覆盖")
                     if any("poc_price" not in p for p in metrics["profiles"]):
                         gaps.append("历史分价样本不足或不可比")
+                        cacheable = False
                     metrics["motion"] = price_motion(data, day, times)
                     metrics["phases"] = volume_phases(data, day, days[-1] if days else None, times)
                     if any(p.get("reason") for p in metrics["phases"]):
                         gaps.append("连续量能存在窗口缺口")
-                    if any(m.get("reason") or m.get("acceleration_gap") for m in metrics["motion"]):
+                    if any(
+                        m.get("reason")
+                        or (m["minutes"] * 2 <= trend["half_minutes"] and m.get("acceleration_gap"))
+                        for m in metrics["motion"]
+                    ):
                         gaps.append("部分价格变化指标暂不可用")
                 identifier = str(uuid4())
                 report = {
@@ -156,7 +189,7 @@ async def collect_metrics(
                         out.with_name("report.json"),
                         {"report": public, "sha256": content_hash(public)},
                     )
-                if not gaps:
+                if cacheable:
                     storage.write_json(index, {"id": identifier, "sha256": content_hash(payload)})
     receipt["request_counts"] = dict(Counter(receipt["request_counts"]) + requests)
     receipt["external_requests"] += sum(v for k, v in requests.items() if k != "tdx_connect")

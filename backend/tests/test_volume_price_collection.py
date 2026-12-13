@@ -940,7 +940,9 @@ def test_recent_windows_includes_30m_and_shape_indicators():
         target["sessions"][cur_day][m].update(open=1.00, high=1.05, low=0.99, close=1.01)
 
     res = compute_recent_windows(target, None, [prev_day, cur_day], times_1335, [])
-    assert set(res["windows"]) == {"5m", "15m", "30m"}
+    assert set(res["windows"]) == {"5m", "15m", "30m", "60m"}
+    assert res["windows"]["60m"]["status"] == "insufficient_minutes"
+    assert res["windows"]["60m"]["available_minutes"] == 35
 
     w30 = res["windows"]["30m"]
     assert w30["status"] == "ready"

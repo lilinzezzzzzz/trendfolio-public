@@ -55,6 +55,7 @@ async def run_command(args: argparse.Namespace, settings: Settings) -> int:
             workflow = create_services(session, settings).workflow
             context = await select_context(workflow, args.symbol, cutoff, args.context_version)
         extended = getattr(args, "intraday_metrics", False)
+        supplemental = getattr(args, "supplemental", False)
         history = extended or getattr(args, "historical_volume", False)
         output = await collect_window(
             settings,
@@ -74,13 +75,26 @@ async def run_command(args: argparse.Namespace, settings: Settings) -> int:
                 output,
                 extended=extended,
                 refresh=args.refresh,
-                live=args.slot == "intraday" and args.cutoff is None,
+                live=args.slot == "intraday" and args.cutoff is None and not supplemental,
             )
-        if getattr(args, "supplemental", False):
+        if supplemental:
             evidence_path = Path(output["evidence_file"])
             evidence = json.loads(evidence_path.read_text())
+            ticks = None
+            if extended:
+                attachment = output["metrics"]
+                raw = Path(attachment["evidence_file"]).read_bytes()
+                if hashlib.sha256(raw).hexdigest() != attachment["evidence_sha256"]:
+                    raise ValueError("指标附件指纹不符")
+                ticks = json.loads(raw)["tick_evidence"]["current"] or None
+                if ticks and args.slot == "close":
+                    ticks = ticks.get("full_session")
             output["supplemental"] = await collect_supplemental(
-                settings, evidence, evidence_path, refresh=args.refresh
+                settings,
+                evidence,
+                evidence_path,
+                refresh=args.refresh,
+                metric_ticks=ticks,
             )
         if extended:
             storage = FileStorage(settings.research.storage_path(), settings.research.storage)
