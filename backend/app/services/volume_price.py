@@ -843,6 +843,16 @@ async def collect_window(
         "templates/output.md",
         f"templates/{slot}.md",
     ]
+    if slot == "intraday":
+        # 盘中判断和历史回放共用同一套规则。教学样例不参与证据版本计算。
+        rule_names.extend(
+            [
+                "intraday-signals.md",
+                "signal-evidence.md",
+                "templates/signals.md",
+                "replay.md",
+            ]
+        )
     for name in rule_names:
         rules[name] = (RULES / name).read_text()
     hashes = {n: hashlib.sha256(t.encode()).hexdigest() for n, t in rules.items()}

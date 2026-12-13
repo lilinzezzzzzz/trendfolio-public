@@ -1,13 +1,17 @@
 """合成行情，只验证手动采集的时间边界、同源量比、缓存和证据绑定。"""
 
 import asyncio
+import hashlib
 import json
+import shutil
 from datetime import date, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
-from app.config import SHANGHAI
+from app.config import SHANGHAI, Settings
+from app.services import volume_price
 from app.services.volume_price import (
     collect_window,
     compare_prices_since_open,
@@ -164,6 +168,53 @@ async def test_concurrent_collection_freezes_once_and_validates_reuse(
     path.write_text(json.dumps(saved))
     with pytest.raises(ValueError, match="校验失败"):
         await collect()
+
+
+async def test_intraday_replay_binds_signal_rules_and_reuses_only_matching_versions(
+    configured_settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rules = shutil.copytree(volume_price.RULES, tmp_path / "rules")
+    monkeypatch.setattr(volume_price, "RULES", rules)
+    context = {
+        "context_version": "e" * 64,
+        "research_targets": [{"symbol": "588170"}],
+        "calendar": {"sessions": DAYS},
+        "market_evidence_file": "synthetic-calendar.json",
+    }
+    _, times = window_minutes(DAY, "intraday", "11:04", NOW, "588170")
+    monkeypatch.setattr(
+        volume_price.MinuteSources, "tdx", AsyncMock(return_value=synthetic_data(DAYS[-2:], times))
+    )
+    monkeypatch.setattr(
+        volume_price.MinuteSources,
+        "eastmoney",
+        AsyncMock(return_value=synthetic_data(DAYS[-1:], times)),
+    )
+
+    async def collect() -> Path:
+        result = await collect_window(
+            configured_settings, context, "588170", DAY, "intraday", "11:04", now=NOW
+        )
+        assert result["status"] == "ready"
+        return Path(result["evidence_file"])
+
+    first = await collect()
+    original = first.read_bytes()
+    saved = json.loads(original)
+    for name in ("intraday-signals.md", "signal-evidence.md", "templates/signals.md", "replay.md"):
+        source = (rules / name).read_text()
+        assert saved["rules"][name] == source
+        assert (
+            saved["binding"]["rule_revisions"][name] == hashlib.sha256(source.encode()).hexdigest()
+        )
+
+    (rules / "examples.md").write_text("更新示例不改变判断规则")
+    assert await collect() == first
+    (rules / "intraday-signals.md").write_text("更新判断规则")
+    second = await collect()
+    assert second != first
+    assert first.read_bytes() == original
+    assert json.loads(second.read_text())["rules"]["intraday-signals.md"] == "更新判断规则"
 
 
 @pytest.mark.parametrize("index_failure", ["request", "missing_minute"])

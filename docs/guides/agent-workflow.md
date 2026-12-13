@@ -1,6 +1,6 @@
 # Agent 研究工作流
 
-从项目根目录运行研究 CLI，使用独立观察列表和公开资料。网页服务和个人账户都不是运行 CLI 的前提。按请求选择[研究策略](../../strategies/README.md)，再[准备冻结上下文](#agent-如何承接上下文)。量价复盘使用[分钟采集和 HTML 报告流程](#量价策略三时段研究)，未来走势和原预测复核使用[预测与到期验证流程](#趋势预测与到期验证)。
+从项目根目录运行研究 CLI，使用独立观察列表和公开资料。网页服务和个人账户都不是运行 CLI 的前提。按请求选择[研究策略](../../strategies/README.md)，再[准备冻结上下文](#agent-如何承接上下文)。量价复盘使用[分钟采集与信号交付流程](#量价策略三时段研究)，未来走势和原预测复核使用[预测与到期验证流程](#趋势预测与到期验证)。
 
 历史研究记录引用旧绝对路径时，如存在 `private/workflow/path-migrations.json`，参照其中的映射替换旧目录前缀，保留后续相对路径。映射用于查找，历史正文和原始证据按原文保存。
 
@@ -101,9 +101,9 @@ sh backend/entrypoints/research.sh analyze --slot close --offline --request-id r
 
 ## 量价策略三时段研究
 
-用户在对话中指定观察列表中的 ETF 后，Agent 按[三时段拆分](../../strategies/analysis/volume-price/README.md#三时段拆分)与[策略执行顺序](../../strategies/analysis/volume-price/README.md#执行顺序)完成采集与交付。盘中场景默认按[盘中纯指标规范](../../strategies/analysis/volume-price/intraday.md)运行 `volume-price --slot intraday --supplemental` 并直接输出客观指标表；盘后场景默认按[盘后纯指标规范](../../strategies/analysis/volume-price/post-close.md)运行 `volume-price --slot close --supplemental` 输出全天／上下午指标与融资融券表；按需生成[离线 HTML 报告](../../strategies/analysis/volume-price/templates/output.md#生成-html-报告)并提交 `note` 留档。缓存命中时沿用原证据和版本；采集结果为 `partial` 时，核对受影响的指标或维度，保留可核实的事实及缺口。前述 `make premarket/midday/close` 命令生成各自的规则报告。
+Agent 按[三时段拆分](../../strategies/analysis/volume-price/README.md#三时段拆分)与[执行顺序](../../strategies/analysis/volume-price/README.md#执行顺序)选择交付。盘中默认运行 `volume-price --slot intraday --intraday-metrics --supplemental`，按[盘中策略](../../strategies/analysis/volume-price/intraday-signals.md)判断低吸、追涨、高抛，另列风险与关键位。明确只看指标时按所问字段交付。午间、盘后默认纯指标，按需另做[信号回放](../../strategies/analysis/volume-price/replay.md)。
 
-为缩短执行时间，每个标的和窗口先用默认参数（或 `--supplemental`）采集一次。核对冻结附件后，使用与上一交易日同一时段的量比、价格对照、已对齐的分钟序列及 `supplemental-evidence.json` 写综合判断、填四维分析表和画同窗图。关键阶段从两日冻结分钟重算。已冻结目录内的 `evidence.json` 与 `supplemental-evidence.json` 均不可原地覆盖；仅在需要核实上游修订、补采晚披露资料（如次日份额与两融）或明确要求重采时加 `--refresh` 生成新归档目录。
+一次采齐目标时段所需附件。按[回执与附件](../../strategies/analysis/volume-price/market-data.md#回执与附件)分别查验主证据、历史同窗与补充来源。单项缺口不影响其他已核实的结果。按需生成[离线指标报告](../../strategies/analysis/volume-price/templates/output.md#生成-html-报告)，信号及偏离依据写入对话或笔记。前述 `make premarket/midday/close` 仍生成各自的规则报告。
 
 如需承接此前的量价解释，通过笔记索引读取同标的的相关记录，区分原记录及本次补充的证据。按[本地留档](#量价策略本地留档)保存本次记录。
 
@@ -158,8 +158,9 @@ bash backend/entrypoints/research.sh note private/my-review.json
 首次使用 CLI 冻结的证据出具报告时，沿用回执的 `request_id` 作为研究笔记标识，报告放在 `evidence_file` 所在目录。未通过 CLI 采集时，为本次研究生成 UUID。以下为默认目录，尖括号表示实际归档值。
 
 ```text
-private/volume-price/<标的代码>/<YYYY-MM-DD>/<request_id>/   # 盘中 / 午间（按次独立归档）
-private/volume-price/<标的代码>/<YYYY-MM-DD>/close/          # 盘后复盘（单日单份，多次复盘原地更新）
+private/volume-price/<标的代码>/<YYYY-MM-DD>/<request_id>/   # 盘中、午间及带扩展采集的日终主证据
+private/volume-price/<标的代码>/<YYYY-MM-DD>/metrics/<独立编号>/evidence.json  # 扩展附件
+private/volume-price/<标的代码>/<YYYY-MM-DD>/close/          # 常规日终复盘（单日单份）
   report.html
   evidence.json
   supplemental-evidence.json   # 使用 --supplemental 或手工补查时生成
@@ -167,7 +168,7 @@ private/volume-price/<标的代码>/<YYYY-MM-DD>/close/          # 盘后复盘�
 
 CLI 冻结的 `evidence.json` 保存分析时段、证据截止与生成时间、依据版本、`market_evidence_file`、规则原文与哈希，以及实际取得的分钟线、可比样本和采集缺口。Agent 按[资料闸门](../../strategies/analysis/volume-price/market-data.md#资料闸门)复核，并将主动买卖、份额、两融等补充证据另存为附件，在报告或笔记中引用。保留冻结文件原文及指纹。补充资料注明来源、适用时间、取得时间和时区，行情另记复权口径、适用批次、量能单位及换算系数。
 
-相同笔记重试沿用原请求标识和内容。**盘后复盘按标的与交易日仅保留一份**：同一交易日多次复盘（包括修正展示、补充口径或次日补采份额与两融）直接更新该日盘后复盘目录中的 `report.html` 与盘后资料，不保留多份重复盘后归档。盘中与午间若复用同一份分钟证据撰写新的分析，为新笔记生成新的 `request_id`，把新报告与补充附件写入新目录，将报告中的证据链接改为指向原冻结文件的相对路径，以便独立回查。
+相同笔记重试沿用原请求标识和内容。常规日终在 `close/` 原地更新，扩展日终以回执为准。复用已有证据撰写新结论时为新笔记生成新的 `request_id`，引用原主证据与实际采用的指标附件，不改写旧判断。
 
 用 `note` 保存当前盘中分析或复盘，分别使用 `analysis` 或 `review`。笔记顶层 `context_version` 与报告和证据文件中的依据版本一致。正文记录分析时段、核心依据、资料缺口及相对于项目根的报告和证据路径。历史复盘还记录目标截止和证据模式。取得补充资料后，可引用原笔记并追加新记录。[手动证据与历史文件](../technical/research-context.md#手动证据与历史文件)
 
@@ -199,7 +200,7 @@ bash backend/entrypoints/research.sh holdings private/confirmed-holdings.json --
 
 - 日线：由 `research.data.daily.source` 选择通达信 `tdx`（当前来源）或东方财富 `eastmoney`，分别保存 raw 与 qfq，重取完整窗口以避免复权批次混用。通达信 MAC 返回原生前复权数据，成交量为股，来源记录包含节点和客户端版本。账户估值使用 raw；盘前与午间只使用上一已收盘交易日的日线。
 - 应用午间快照：主备来源由 `research.data.intraday` 选择，接口和连接由 `research.data.sources` 配置，默认使用 AKShare `fund_etf_hist_min_em` 的未复权一分钟数据，失败或过期时尝试新浪报价；也可将新浪设为主来源，显式选择东方财富备用或禁用备用。具体字段及合法组合见[配置约定](../technical/configuration.md#行情数据源与接口)。一分钟数据的时间是 `minute_bar_end`；新浪报价时间是 `provider_quote_time`，不能称为真实成交发生时间或最终日线。两个来源都须有当天有效时间戳，旧报价不会通过午间校验。[AKShare 分时文档](https://akshare.akfamily.xyz/data/fund/fund_public.html)
-- 分时研究。Agent 按次调用[量价采集 CLI](../../strategies/analysis/volume-price/market-data.md#手动采集一个时段)获取连续分钟行情，盘中按[盘中纯指标规范](../../strategies/analysis/volume-price/intraday.md)、盘后按[盘后纯指标规范](../../strategies/analysis/volume-price/post-close.md)使用。应用午间快照仅覆盖其报价时点。
+- 分时研究。Agent 通过[量价采集 CLI](../../strategies/analysis/volume-price/market-data.md#手动采集一个时段)取证，按[时段与请求](../../strategies/analysis/volume-price/README.md#三时段拆分)输出。应用午间快照仅覆盖其报价时点。
 - 日历：首次缺少可用日历时，使用已核实的 [上交所2026年度休市公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml)，内置日历资源保存在 `backend/app/resources/exchange_calendar_2026.json`。它明确扣除公告休市区间，调休周末仍休市；不采用单纯工作日推断。已有且覆盖当前日期的导入日历会保留。年度文件只覆盖2026年，2027年和临时停市需要核实后更新，不自动延长覆盖。
 - 程序检查日期、完整性、来源和价格关系，不能单靠接口请求成功证明上游价格绝对正确。行情失败保留原数据，报告携带采集错误，不静默提升旧缓存的可信度。
 

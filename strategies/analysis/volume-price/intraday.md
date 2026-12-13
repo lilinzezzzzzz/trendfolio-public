@@ -1,6 +1,6 @@
 # 盘中纯指标规范
 
-本文件专用于**盘中实时取数与指标展示**：只输出客观量价、买卖盘、资金与分价筹码数据，**不做任何买卖判断、策略归因或分析结论**。盘后复盘（全天／上下午指标与融资融券）见[盘后纯指标规范](post-close.md)，盘前预测／周度展望见[趋势预测策略](../trend-forecast/README.md)。
+本页供只看指标、午间汇总和核对原始证据时使用。纯指标表只列数值、标签与缺口。普通盘中看盘按[信号策略](intraday-signals.md)判断，盘后按[日终指标](post-close.md)汇总。
 
 ## 采集命令
 
@@ -8,7 +8,7 @@
 sh backend/entrypoints/research.sh volume-price --symbol <ETF代码> --date <YYYY-MM-DD> --slot intraday --supplemental
 ```
 
-读取回执与同目录 `evidence.json`、`supplemental-evidence.json`，直接按以下两张表输出纯客观数值。缺失字段标「待核实」，不附加任何分析或建议。
+从回执的 `evidence_file` 定位主证据及同目录补充附件，按需输出下列客观数值。历史时点需加 `--cutoff HH:MM`。需要累计与分段趋势、买卖盘推动能力、多日同窗、三段主动成交或历史快照时，加 `--intraday-metrics` 并[直接读取对应字段](signal-evidence.md#从回执定位证据)。缺失字段标「待核实」，不附加分析或建议。
 
 ## 指标清单
 
@@ -19,7 +19,7 @@ sh backend/entrypoints/research.sh volume-price --symbol <ETF代码> --date <YYY
 | 当前价与涨跌   | 最新完整分钟收价、较开盘涨跌幅、日内开高低、日内 VWAP 与偏离                             | `evidence.json`：`price_comparison`、`volume_comparison.windows[today]`                                   |
 | 开盘至今成交量 | 累计连续竞价成交量（份）、成交额（元）                                                   | `evidence.json`：`volume_comparison.windows[today]`                                                       |
 | 对比昨日成交量 | 较昨日同时段量比（倍 + **显著放量／放量／平量／缩量／显著缩量**）、占昨日全天量比例（%） | `evidence.json`：`volume_comparison.relative_volume`、`relative_volume_label`、`vs_previous_full_day_pct` |
-| 当前五档盘口   | 买一～买五总量（手）、卖一～卖五总量（手）、五档委比（%）、相对价差（%）                 | `supplemental-evidence.json`：`quote_snapshot.parsed`（当前快照，无历史回放）                             |
+| 当前五档盘口   | 买一～买五总量（手）、卖一～卖五总量（手）、五档委比（%）、相对价差（%）                 | `supplemental-evidence.json`：`quote_snapshot.parsed`（仅对应报价时点，历史快照另查 `quote_replay`）      |
 | 全天筹码分布   | 开盘至今成交峰值价（POC）、70% 成交密集区                                                | `supplemental-evidence.json`：`tdx_ticks.continuous.price_distribution`                                   |
 
 ### 2. 最近 `5m / 15m / 30m / 60m` 滚动窗口指标
