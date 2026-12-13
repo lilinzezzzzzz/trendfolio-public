@@ -19,13 +19,17 @@ from .config import (
     use_settings,
 )
 from .errors import AppError, DomainError
+from .infrastructure.files import FileStorage
 from .research_runtime import research_session
 from .research_settings import config_path
 from .schemas import EntryInput
 from .schemas.portfolio import HoldingsSnapshotInput
 from .schemas.research_targets import ResearchTargetInput
 from .schemas.workflow import AnalysisInput, NoteInput
+from .services.intraday_archive import read_archive
+from .services.intraday_metrics import collect_metrics
 from .services.strategy import StrategyService
+from .services.swing import swing_window
 from .services.volume_price import (
     collect_supplemental,
     collect_window,
@@ -47,19 +51,69 @@ async def run_command(args: argparse.Namespace, settings: Settings) -> int:
     if args.command == "volume-price":
         etf_secid(args.symbol)
         now = datetime.now(SHANGHAI)
-        cutoff, _ = window_minutes(args.date, args.slot, args.cutoff, now, args.symbol)
+        cutoff, times = window_minutes(args.date, args.slot, args.cutoff, now, args.symbol)
         async with research_session(settings) as session:
             workflow = create_services(session, settings).workflow
             context = await select_context(workflow, args.symbol, cutoff, args.context_version)
-        output = await collect_window(
-            settings, context, args.symbol, args.date, args.slot, args.cutoff, args.refresh, now=now
+        swing = swing_window(
+            context["calendar"]["sessions"],
+            args.symbol,
+            cutoff,
+            times,
+            getattr(args, "swing_start", None),
+            getattr(args, "swing_confirmed_at", None),
         )
-        if getattr(args, "supplemental", False):
+        extended = getattr(args, "intraday_metrics", False) or swing is not None
+        supplemental = getattr(args, "supplemental", False)
+        history = extended or getattr(args, "historical_volume", False)
+        output = await collect_window(
+            settings,
+            context,
+            args.symbol,
+            args.date,
+            args.slot,
+            args.cutoff,
+            args.refresh,
+            now=now,
+            for_metrics=history,
+        )
+        if history:
+            await collect_metrics(
+                settings,
+                context,
+                output,
+                extended=extended,
+                refresh=args.refresh,
+                live=args.slot == "intraday" and args.cutoff is None and not supplemental,
+                swing=swing,
+            )
+        if supplemental:
             evidence_path = Path(output["evidence_file"])
             evidence = json.loads(evidence_path.read_text())
+            ticks = None
+            if extended:
+                attachment = output["metrics"]
+                raw = Path(attachment["evidence_file"]).read_bytes()
+                if hashlib.sha256(raw).hexdigest() != attachment["evidence_sha256"]:
+                    raise ValueError("指标附件指纹不符")
+                ticks = json.loads(raw)["tick_evidence"]["current"] or None
+                if ticks and args.slot == "close":
+                    ticks = ticks.get("full_session")
             output["supplemental"] = await collect_supplemental(
-                settings, evidence, evidence_path, refresh=args.refresh
+                settings,
+                evidence,
+                evidence_path,
+                refresh=args.refresh,
+                metric_ticks=ticks,
             )
+        if extended:
+            storage = FileStorage(settings.research.storage_path(), settings.research.storage)
+            archive = read_archive(storage, args.symbol, args.date)
+            output["quote_replay"] = {
+                "scope": "当日独立报价时点，不代替指标截止时点",
+                "quotes": [q.model_dump(mode="json") for q in archive.quotes],
+                "gaps": archive.gaps if archive.quotes else [*archive.gaps, "当日无可核实快照"],
+            }
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return 0 if output["status"] == "ready" else 2
     async with research_session(settings) as session:
@@ -196,6 +250,24 @@ def main() -> int:
     volume.add_argument("--cutoff", help="盘中窗口截止 HH:MM（北京时间）")
     volume.add_argument("--context-version", help="绑定指定冻结上下文，历史复盘优先用目标时点版本")
     volume.add_argument("--refresh", action="store_true", help="重新取证并新建归档")
+    volume.add_argument(
+        "--historical-volume",
+        action="store_true",
+        help="补取前 5 / 20 个交易日同窗成交量并冻结独立附件",
+    )
+    volume.add_argument(
+        "--intraday-metrics",
+        action="store_true",
+        help="含历史同窗、份额与换手率、价格动量、连续量能、主动成交、密集区及快照",
+    )
+    volume.add_argument(
+        "--swing-start",
+        help="波段首个计入的连续竞价分钟 YYYY-MM-DDTHH:MM，自动启用完整指标",
+    )
+    volume.add_argument(
+        "--swing-confirmed-at",
+        help="波段确认时点 YYYY-MM-DDTHH:MM，与 --swing-start 配对使用（北京时间）",
+    )
     volume.add_argument(
         "--supplemental",
         action="store_true",

@@ -36,7 +36,7 @@ sh entrypoints/service.sh run      # 前台运行，Ctrl+C 停止
 
 | 你要做的事                 | 入口与结果                                                                                                                                                                                       |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 复盘一只 ETF               | 在有终端权限的项目会话说“复盘〈ETF 代码〉”。Agent 选择盘中、午间或日终窗口，采集分钟线，返回八维判断和离线 HTML 报告。[量价策略](strategies/analysis/volume-price/README.md)                     |
+| 盘中看盘与量价复盘         | 在项目会话指定 ETF 和交易时段。盘中默认给出低吸、追涨、高抛三种信号，另提示破位风险。午间、盘后默认给出纯指标，按需回放信号。[量价策略](strategies/analysis/volume-price/README.md)              |
 | 预测未来走势或验证此前判断 | 在项目会话指定 ETF 和期限，或指明要验证的原预测。预测和验证分别留档。[趋势预测策略](strategies/analysis/trend-forecast/README.md)                                                                |
 | 查看日线模型的数值预测     | 打开标的详情的「趋势与预测」，手动生成未来 5、10、20 个交易日的对数趋势外推。原始资料和采集状态在「行情资料」中查看。[模型口径](docs/technical/trend-analysis.md#本地趋势预测)                   |
 | 编辑一份数据库策略         | 进入[策略中心](http://127.0.0.1:8000/strategy)编辑、复制或导出 Markdown，按修订查看历史。Agent 使用的两套仓库策略在 `strategies/` 维护。[页面操作](docs/technical/research-strategy.md#页面操作) |
@@ -50,7 +50,7 @@ make research-sync  # 按需更新观察列表的日线和交易日历
 make context        # 基于本地资料准备 Agent 上下文
 ```
 
-需要程序生成的盘前、午间或收盘规则报告时，分别运行 `make premarket`、`make midday` 或 `make close`。量价复盘由 Agent 使用 `volume-price` 采集分钟证据，再按时段模板出具报告。[执行与留档](docs/guides/agent-workflow.md)
+需要程序生成的盘前、午间或收盘规则报告时，分别运行 `make premarket`、`make midday` 或 `make close`。量价复盘由 Agent 使用 `volume-price` 采集分钟证据，再按请求交付信号或指标。[执行与留档](docs/guides/agent-workflow.md)
 
 ## 开发与维护
 

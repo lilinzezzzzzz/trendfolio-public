@@ -1,6 +1,9 @@
 """量价策略标准补充交叉验证资料采集与清洗。"""
 
 import asyncio
+import hashlib
+import math
+from collections import Counter
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -10,10 +13,13 @@ import httpx
 from pytdxdata.pool.connection import TdxConnection
 
 from app.config import SHANGHAI
+from app.infrastructure.files import FileStorage
+from app.providers.fund_shares import share_history
 from app.providers.volume_price import AuctionTicks
 from app.research_settings import DataSettings
 
 SHARES_PER_LOT = 100
+TICK_PAGE_LIMIT = 8
 
 
 def _empty_side() -> dict[str, Any]:
@@ -130,6 +136,7 @@ def summarize_tdx_ticks(
     *,
     cutoff_time: str | None = None,
     recent_windows: dict[str, tuple[str, str]] | None = None,
+    include_levels: bool = False,
 ) -> dict[str, Any]:
     """清洗并汇总通达信分笔：剔除 bs_flag=8 虚拟竞价申报，单列 bs_flag=5 盘后成交。"""
     open_auction = _empty_side()
@@ -146,15 +153,33 @@ def summarize_tdx_ticks(
     pm_price_shares: dict[float, int] = {}
     window_price_shares: dict[str, dict[float, int]] = {key: {} for key in (recent_windows or {})}
     excluded_indicative = 0
+    traded_minutes: set[str] = set()
+    uncertain_minutes: set[str] = set()
 
     for row in records:
+        stamp = str(row.time)
+        if (
+            include_levels
+            and cutoff_time is not None
+            and (stamp > cutoff_time or "11:30:00" < stamp < "13:00:00")
+        ):
+            continue
         flag = int(row.bs_flag)
         if flag == 8:
             excluded_indicative += 1
             continue
-        stamp = str(row.time)
         lots = int(row.vol)
         price = round(float(row.price), 3)
+        if include_levels:
+            if flag == 5 or not (
+                "09:25:00" <= stamp < "11:31:00" or "13:00:00" <= stamp < "15:05:00"
+            ):
+                continue
+            if not math.isfinite(price) or price <= 0 or lots < 0:
+                raise ValueError("分笔价格、手数或成交方向无效")
+            if flag not in (0, 1, 2):
+                uncertain_minutes.add(_tick_minute_end(stamp))
+                continue
         amount = lots * SHARES_PER_LOT * price
 
         if flag == 5 and stamp >= "15:05:00":
@@ -188,6 +213,8 @@ def summarize_tdx_ticks(
                 _add_side(am_neutral if is_morning else pm_neutral, lots, amount)
             if recent_windows:
                 minute_label = _tick_minute_end(stamp)
+                if shares > 0:
+                    traded_minutes.add(minute_label)
                 for key, (start_m, end_m) in recent_windows.items():
                     if start_m <= minute_label <= end_m:
                         wb, ws, wn = window_buckets[key]
@@ -216,6 +243,10 @@ def summarize_tdx_ticks(
         "close_auction": close_auction,
         "after_hours_fixed_price": after_hours,
     }
+    if include_levels:
+        result["levels"] = {str(price): shares for price, shares in cont_price_shares.items()}
+        result["traded_minutes"] = sorted(traded_minutes)
+        result["uncertain_minutes"] = sorted(uncertain_minutes)
     if recent_windows:
         result["by_recent_window"] = {
             key: _finalize_continuous(*window_buckets[key], window_price_shares[key])
@@ -321,36 +352,14 @@ def parse_tencent_quote(raw: str) -> dict[str, Any]:
     }
 
 
-def _fetch_exchange_disclosure_sync(symbol: str, days: list[str]) -> dict[str, Any]:
+def _fetch_margin_sync(symbol: str, days: list[str]) -> dict[str, Any]:
     import akshare as ak
 
     is_sse = symbol.startswith("5")
-    shares: dict[str, Any] = {}
     margin: dict[str, Any] = {}
     for day in days:
         compact = day.replace("-", "")
         fetched_at = datetime.now(SHANGHAI).isoformat(timespec="seconds")
-        try:
-            if is_sse:
-                df = ak.fund_etf_scale_sse(date=compact)
-                sub = df[df["基金代码"].astype(str) == symbol]
-            else:
-                df = ak.fund_scale_daily_szse(date=compact)
-                code_col = "基金代码" if "基金代码" in df.columns else df.columns[0]
-                sub = df[df[code_col].astype(str) == symbol]
-            rows = [{k: str(v) for k, v in rec.items()} for rec in sub.to_dict(orient="records")]
-            shares[day] = {
-                "status": "ready" if rows else "not_disclosed",
-                "fetched_at": fetched_at,
-                "rows": rows,
-            }
-        except Exception as exc:
-            shares[day] = {
-                "status": "not_disclosed_or_unavailable",
-                "fetched_at": fetched_at,
-                "error": f"{type(exc).__name__}: {exc}",
-            }
-
         try:
             if is_sse:
                 df = ak.stock_margin_detail_sse(date=compact)
@@ -371,15 +380,22 @@ def _fetch_exchange_disclosure_sync(symbol: str, days: list[str]) -> dict[str, A
                 "fetched_at": fetched_at,
                 "error": f"{type(exc).__name__}: {exc}",
             }
-    return {"fund_shares": shares, "margin": margin}
+    return margin
 
 
 class SupplementalSources:
     """标准量价补充交叉验证数据源。"""
 
-    def __init__(self, settings: DataSettings, client: httpx.AsyncClient):
+    def __init__(
+        self,
+        settings: DataSettings,
+        client: httpx.AsyncClient,
+        storage: FileStorage | None = None,
+    ):
+        self.storage = storage
         self.settings = settings
         self.client = client
+        self.requests: Counter[str] = Counter()
 
     async def fetch_tdx_ticks(
         self,
@@ -388,31 +404,60 @@ class SupplementalSources:
         *,
         cutoff_time: str | None = None,
         recent_windows: dict[str, tuple[str, str]] | None = None,
+        feed: str | None = None,
+        include_close: bool = False,
     ) -> dict[str, Any]:
         market = int(symbol.startswith("5"))
         ymd = int(day.replace("-", ""))
         failures = []
         for server in self.settings.sources.tdx.servers:
+            node = hashlib.sha256(f"{server.host}:{server.port}".encode()).hexdigest()[:16]
+            if feed is not None and feed != node:
+                continue
             conn = TdxConnection(
                 server.host, server.port, self.settings.sources.tdx.timeout_seconds
             )
             try:
+                self.requests["tdx_connect"] += 1
                 await conn.connect()
                 records: list[Any] = []
                 start = 0
+                total = None
+                pages = 0
                 async with asyncio.timeout(self.settings.daily.timeout_seconds):
                     while True:
+                        if feed is not None and pages >= TICK_PAGE_LIMIT:
+                            raise ValueError("分笔页数超限")
                         cmd = AuctionTicks(market, symbol, ymd, start, 1000)
+                        self.requests["tdx_tick_page"] += 1
+                        pages += 1
                         page = await conn.execute(cmd)
+                        if feed is not None:
+                            if total is None:
+                                total = cmd.total
+                            if (
+                                not page
+                                or total != cmd.total
+                                or start + len(page) > total
+                                or total > TICK_PAGE_LIMIT * 1000
+                            ):
+                                raise ValueError("分笔分页不完整、总数变化或超限")
                         if not page:
                             break
                         records.extend(page)
                         start += len(page)
                         if start >= cmd.total:
                             break
+                if feed is not None and cutoff_time is not None and not include_close:
+                    records = [row for row in records if row.time <= cutoff_time]
                 summary = summarize_tdx_ticks(
-                    records, cutoff_time=cutoff_time, recent_windows=recent_windows
+                    records,
+                    cutoff_time=cutoff_time,
+                    recent_windows=recent_windows,
+                    include_levels=feed is not None,
                 )
+                if feed is not None:
+                    summary["pages_verified"] = True
                 summary.update(
                     {
                         "source": f"tdx:pytdxdata:{server.host}:{server.port}:MacTransactionCmd",
@@ -421,6 +466,11 @@ class SupplementalSources:
                         "total_records": len(records),
                     }
                 )
+                if include_close:
+                    full = summarize_tdx_ticks(records, recent_windows=recent_windows)
+                    for name in ("source", "fetched_at", "trade_date", "total_records"):
+                        full[name] = summary[name]
+                    summary["full_session"] = full
                 return summary
             except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
                 failures.append(f"{type(exc).__name__}: {exc}")
@@ -531,4 +581,39 @@ class SupplementalSources:
         }
 
     async def fetch_exchange_disclosures(self, symbol: str, days: list[str]) -> dict[str, Any]:
-        return await anyio.to_thread.run_sync(_fetch_exchange_disclosure_sync, symbol, days)
+        if self.storage is None:
+            raise ValueError("交易所披露采集需要研究存储")
+        history = await share_history(
+            self.storage,
+            self.client,
+            symbol,
+            days,
+            self.requests,
+            refresh=True,
+        )
+        shares = {}
+        for day in days:
+            if day in history.gaps:
+                reason = history.gaps[day]
+                shares[day] = {
+                    "status": "not_disclosed"
+                    if day in history.not_disclosed
+                    else "not_disclosed_or_unavailable",
+                    "rows": [],
+                    "error": reason,
+                    "fetched_at": datetime.now(SHANGHAI).isoformat(),
+                }
+                continue
+            item = history.observations[day][-1]
+            row = {"基金代码": symbol, "基金简称": item.name, "基金份额": str(item.shares)}
+            if item.source == "SSE":
+                row.update({"统计日期": day, "ETF类型": item.etf_type, "序号": item.sequence})
+            else:
+                row["日期"] = day
+            shares[day] = {
+                "status": "ready",
+                "fetched_at": item.fetched_at.isoformat(),
+                "rows": [row],
+            }
+        margin = await anyio.to_thread.run_sync(_fetch_margin_sync, symbol, days)
+        return {"fund_shares": shares, "margin": margin}

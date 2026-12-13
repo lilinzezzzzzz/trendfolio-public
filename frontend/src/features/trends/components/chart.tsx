@@ -33,11 +33,13 @@ export interface ChartZoomRequest {
 
 export function Chart({
   option,
+  label = 'ETF行情数据图表',
   height = 360,
   zoomRequest,
   onUserZoom,
 }: {
   option: EChartsOption;
+  label?: string;
   height?: number;
   zoomRequest?: ChartZoomRequest | null;
   onUserZoom?: () => void;
@@ -98,7 +100,7 @@ export function Chart({
       ref={container}
       style={{ height, width: '100%', minWidth: 0, overflow: 'hidden' }}
       role="img"
-      aria-label="ETF行情数据图表"
+      aria-label={label}
     />
   );
 }

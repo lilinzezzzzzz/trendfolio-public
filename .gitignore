@@ -77,6 +77,9 @@ private/
 exports/
 *.log
 
+# 旧版每日交易计划与证据链接仅保存在本机。
+/strategies/trading/*/????-??-??/
+
 # 本地文档归档目录仅跟踪占位文件。
 /docs/archive/*
 !/docs/archive/.gitkeep

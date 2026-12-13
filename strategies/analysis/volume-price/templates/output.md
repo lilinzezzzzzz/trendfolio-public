@@ -1,6 +1,10 @@
 # 共用输出模板
 
-量价策略的盘中、午间与盘后默认直接在对话中输出纯客观指标表；需要本地浏览器查看时，通过 [render-report.mjs](render-report.mjs) 生成 `report.html`。报告直接复用主前端的 **React + Semi Design + ECharts** 组件（源码位于 [volume-price-report](../../../../frontend/src/features/volume-price-report/volume-price-report-app.tsx)，视觉主题对齐 [global.css](../../../../frontend/src/styles/global.css)）。
+默认交付按[时段与请求](../README.md#三时段拆分)选择。信号使用[三种信号与风险提示模板](signals.md)，在对话中给出，按需保存为研究笔记。离线 HTML 用于客观指标和图表，渲染器不会自动生成 Agent 信号。
+
+## 研究笔记与证据
+
+按[量价策略本地留档](../../../../docs/guides/agent-workflow.md#量价策略本地留档)使用 `note`。当前判断记 `analysis`，历史复盘记 `review`。记录当时上下文、规则版本、标的、时段、截止、证据模式，引用[主文件及实际采用的附件](../market-data.md#回执与附件)。信号另记原关键位、首次观察与候选时间、增强及解除、级别变更、[机会结束或撤销](../intraday-signals.md#候选何时结束)的时间与依据及偏离理由。独立保留未修复风险和待验证事项。复用证据撰写新结论时使用新笔记标识，保留原判断。
 
 ## 生成 HTML 报告
 
@@ -10,7 +14,7 @@
 node strategies/analysis/volume-price/templates/render-report.mjs "$report_data" "$report_dir/report.html"
 ```
 
-默认模式下，脚本通过相对路径外链共享的 `frontend/dist-report/`（CSS + IIFE JS），单份 `report.html` 仅保留本次报告 JSON，在本地使用 Chrome / Edge 打开即可离线渲染。盘后（`session=close`）同一标的同一交易日仅保留一份复盘，多次复盘直接原地更新已有 `report.html`（含修正展示、补充口径或补采份额与两融后刷新）；盘中与午间报告仍不覆盖已存在的归档报告。若偶发需要拷走单文件分享，可附加 `--inline` 参数将前端产物内联进 HTML。按[本地留档流程](../../../../docs/guides/agent-workflow.md#量价策略本地留档)核对报告链接指向实际使用的冻结证据，并将依据版本写入研究笔记。
+默认模式下，脚本通过相对路径外链共享的 `frontend/dist-report/`（CSS + IIFE JS），单份 `report.html` 仅保留本次报告 JSON，在本地使用 Chrome / Edge 打开即可离线渲染。常规日终在 `close/` 保留一份复盘，多次复盘直接原地更新已有 `report.html`（含修正展示、补充口径或补采份额与两融后刷新）；扩展日终按回执目录保存。盘中与午间报告不覆盖已存在的归档报告。若偶发需要拷走单文件分享，可附加 `--inline` 参数将前端产物内联进 HTML。按[本地留档流程](../../../../docs/guides/agent-workflow.md#量价策略本地留档)核对报告链接指向实际使用的冻结证据，并将依据版本写入研究笔记。
 
 | 字段                                                   | 填写内容                                                                                                                                                                                                                                                                                                                            |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -18,7 +22,7 @@ node strategies/analysis/volume-price/templates/render-report.mjs "$report_data"
 | `tradeDate`、`window`、`cutoff`、`generatedAt`         | 北京时间交易日、观察范围、证据截止与报告生成时间                                                                                                                                                                                                                                                                                    |
 | `strategy`、`contextVersion`、`evidenceMode`、`status` | 采用的策略名称、冻结上下文版本、证据模式及资料状态                                                                                                                                                                                                                                                                                  |
 | `summary`、`highlights`、`metrics`                     | `summary` 与 `highlights`（均可选）填简短客观状态摘要；`metrics`（至多 3 张）为 `{label, value, detail, tone?}` 核心数据卡                                                                                                                                                                                                          |
-| `recentWindows`                                        | 盘中／午间可选，结构同冻结证据 `recent_windows`（含 `5m`/`15m`/`30m` 及补充买卖盘、资金与分价筹码）。省略时由 `render-report.mjs` 自动从同目录 `evidence.json` 与 `supplemental-evidence.json` 补齐                                                                                                                                 |
+| `recentWindows`                                        | 盘中／午间可选，结构同冻结证据 `recent_windows`（含 `5m`/`15m`/`30m`/`60m` 及补充买卖盘、资金与分价筹码）。省略时由 `render-report.mjs` 自动从同目录 `evidence.json` 与 `supplemental-evidence.json` 补齐                                                                                                                           |
 | `sessionBreakdown`                                     | 盘后可选，结构同冻结证据 `session_breakdown`（全天、上午、午后分段及补充买卖盘、资金与分价筹码）。省略时由 `render-report.mjs` 自动从同目录冻结证据补齐，并附 `daily_close`：15:00 收盘价、同交易日报价快照的昨收及日涨跌（快照日期不符时昨收留空、显示待核实）。报告表格显示实际覆盖时间（如 09:30–11:30）、各段涨跌基准与收价位置 |
 | `chart`                                                | `{series, priceUnits, points, description, caption}`，由项目 `Chart`（ECharts）渲染交互折线图。按[同窗走势图](#同窗走势图)填写                                                                                                                                                                                                      |
 | `leverage`                                             | 盘后日终两融对象，以「融资」「融券」为键，每项为 `{judgment, evidence, tone?}`                                                                                                                                                                                                                                                      |

@@ -96,7 +96,7 @@ sh backend/entrypoints/research.sh sync --force
 ### 手动证据与历史文件
 
 - 用户或 Agent 可按次留存另行取得的分时证据、公告和复盘附件，在研究笔记中记录来源、适用时点及实际路径。即使同放在 `evidence/`，手动命名的附件也通过笔记引用读取，`market_evidence_file` 专用于程序生成并校验的行情证据。
-- 量价采集 CLI 按标的代码、交易日和采集 `request_id` 冻结分钟证据。默认目录为项目根目录下的 `private/volume-price/`。Agent 通过笔记引用实际路径，后续研究可以复用同一份证据。[量价策略本地留档](../guides/agent-workflow.md#量价策略本地留档)
+- 量价采集 CLI 在 `private/volume-price/` 下按标的、交易日和请求归档，常规日终更新 `close/`。扩展指标附件独立绑定主证据指纹。盘中信号和回放规则随主证据冻结，Agent 保存笔记时引用实际路径。[量价策略本地留档](../guides/agent-workflow.md#量价策略本地留档)
 - 工作流根目录里手动保存的草稿是独立文件。需要把结论或计划纳入研究历史时，通过 `note` 命令或笔记 API 入库。
 - `path-migrations.json` 用于定位研究历史中引用的旧绝对路径。`automation/` 如有留存，属于旧定时工作流的本地历史目录。参见[历史路径查找](../guides/agent-workflow.md)和[手动工作流边界](../guides/agent-workflow.md#存储与界面)。
 

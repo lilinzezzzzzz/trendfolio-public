@@ -19,6 +19,8 @@ from app.infrastructure.minute_cache import MinuteCache
 from app.providers.tdx_kline import PAGE_SIZE, VerifiedKlineCommand
 from app.research_settings import DataSettings
 
+HISTORY_PAGE_LIMIT = 32
+
 
 class AuctionTicks(MacTransactionCmd):
     total: int
@@ -72,11 +74,13 @@ class MinuteSources:
         storage: FileStorage,
         *,
         refresh: bool = False,
+        bounded: bool = False,
     ):
         self.settings = settings
         self.client = client
         self.storage = storage
         self.refresh = refresh
+        self.bounded = bounded
         self.requests: Counter[str] = Counter()
 
     async def eastmoney(self, secid: str, days: list[str], times: list[str], *, trends: bool):
@@ -189,19 +193,36 @@ class MinuteSources:
             "first_continuous_lots": first_lots,
         }
 
-    async def tdx(self, symbol: str, days: list[str], times: list[str]) -> dict[str, Any]:
+    async def tdx(
+        self,
+        symbol: str,
+        days: list[str],
+        times: list[str],
+        *,
+        history_feed: str | None = None,
+    ) -> dict[str, Any]:
+        """历史补采限定主证据节点，保留逐日命中的缓存，避免因断连丢失其他样本。"""
         market = int(symbol.startswith("5"))
         failures = []
         for server in self.settings.sources.tdx.servers:
             feed = hashlib.sha256(f"{server.host}:{server.port}".encode()).hexdigest()[:16]
+            if history_feed is not None and feed != history_feed:
+                continue
             cache = MinuteCache(self.storage, feed, symbol)
             cached = {}
+            rejected = {}
             if not self.refresh:
                 for day in days:
-                    record = cache.load(day, times)
+                    try:
+                        record = cache.load(day, times)
+                    except (OSError, KeyError, TypeError, ValueError) as exc:
+                        if history_feed is None:
+                            raise
+                        rejected[day] = f"分钟缓存不可用：{type(exc).__name__}"
+                        continue
                     if record is not None:
                         cached[day] = record
-            missing = [day for day in days if day not in cached]
+            missing = [day for day in days if day not in cached and day not in rejected]
             conn = TdxConnection(
                 server.host, server.port, self.settings.sources.tdx.timeout_seconds
             )
@@ -211,16 +232,35 @@ class MinuteSources:
                     "secid": f"{market}.{symbol}",
                     "sessions": {},
                     "auctions": {},
-                    "source_gaps": {},
+                    "source_gaps": rejected,
                     "lunch_label_checks": {},
                     "fetched_at_by_day": {},
                     "feed": feed,
                 }
                 if missing:
                     self.requests["tdx_connect"] += 1
-                    await conn.connect()
-                    async with asyncio.timeout(self.settings.daily.timeout_seconds):
-                        result.update(await self._tdx_window(conn, market, symbol, missing, times))
+                    try:
+                        if history_feed is None:
+                            await conn.connect()
+                        async with asyncio.timeout(self.settings.daily.timeout_seconds):
+                            if history_feed is not None:
+                                await conn.connect()
+                            window = await self._tdx_window(
+                                conn,
+                                market,
+                                symbol,
+                                missing,
+                                times,
+                                history=history_feed is not None,
+                            )
+                        result.update(window)
+                        result["source_gaps"].update(rejected)
+                    except (OSError, RuntimeError, ValueError, struct.error) as exc:
+                        if history_feed is None:
+                            raise
+                        for day in missing:
+                            result["source_gaps"][day] = f"历史分钟补采失败：{type(exc).__name__}"
+                        missing = []
                     for day in missing:
                         result["fetched_at_by_day"][day] = result["fetched_at"]
                         minutes = result["sessions"][day]
@@ -247,17 +287,47 @@ class MinuteSources:
                 await conn.close()
         raise ValueError("通达信分时取数失败：" + "，".join(failures))
 
-    async def _tdx_window(self, conn, market: int, symbol: str, days: list[str], times: list[str]):
+    async def _tdx_window(
+        self,
+        conn: TdxConnection,
+        market: int,
+        symbol: str,
+        days: list[str],
+        times: list[str],
+        *,
+        history: bool = False,
+    ) -> dict[str, Any]:
         sessions = {day: {} for day in days}
         lunch_candidates = {}
+        errors = {}
         first_day = date.fromisoformat(days[0])
         pos = 0
         oldest = None
         while True:
+            if (history or self.bounded) and pos >= HISTORY_PAGE_LIMIT * PAGE_SIZE:
+                for day, minutes in sessions.items():
+                    if "09:31" not in minutes:
+                        errors[day] = "已到历史分钟分页上限"
+                break
             self.requests["tdx_minute_page"] += 1
-            rows = await conn.execute(
-                VerifiedKlineCommand(market, symbol, KlinePeriod.MIN_1, Adjust.NONE, pos, PAGE_SIZE)
-            )
+            try:
+                rows = await conn.execute(
+                    VerifiedKlineCommand(
+                        market,
+                        symbol,
+                        KlinePeriod.MIN_1,
+                        Adjust.NONE,
+                        pos,
+                        PAGE_SIZE,
+                    ),
+                )
+            except (OSError, ValueError, struct.error) as exc:
+                if not history:
+                    raise
+                for day, minutes in sessions.items():
+                    if not minutes:
+                        errors[day] = f"历史分钟分页失败：{type(exc).__name__}"
+                break
             if not rows:
                 break
             first = (rows[0].trading_date, rows[0].hour, rows[0].minute)
@@ -284,8 +354,9 @@ class MinuteSources:
                 break
             pos += len(rows)
 
-        auctions, errors, lunch_checks = {}, {}, {}
-        for day, minutes in sessions.items():
+        auctions, lunch_checks = {}, {}
+        for day in reversed(days) if history else days:
+            minutes = sessions[day]
             if "09:31" not in minutes:
                 continue
             # 部分 MAC 批次把上午末窗标在 13:00。仅当同日东财 11:30
@@ -322,6 +393,10 @@ class MinuteSources:
                 auctions[day] = await self._auction(conn, market, symbol, day, minutes["09:31"])
             except ValueError as exc:
                 errors[day] = str(exc)
+            except OSError as exc:
+                if not history:
+                    raise
+                errors[day] = f"开盘分笔补采失败：{type(exc).__name__}"
         return {
             "source": "tdx:pytdxdata:mac_minute",
             "secid": f"{market}.{symbol}",

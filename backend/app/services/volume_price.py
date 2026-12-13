@@ -13,6 +13,12 @@ from uuid import UUID, uuid4
 import httpx
 
 from app.config import PROJECT_ROOT, SHANGHAI, Settings
+from app.domain.volume_windows import (
+    RECENT_WINDOW_MINUTES,
+    VOLUME_RATIO_THRESHOLDS,
+    classify_volume_ratio,
+    continuous_slice_stats,
+)
 from app.infrastructure.files import FileStorage
 from app.infrastructure.minute_cache import content_hash
 from app.providers.volume_price import MinuteSources
@@ -20,15 +26,8 @@ from app.providers.volume_price_supplemental import SupplementalSources
 from app.services.workflow import WorkflowService
 
 RULES = PROJECT_ROOT / "strategies/analysis/volume-price"
-FORMAT = "minute-collection-v2"
-RECENT_WINDOW_MINUTES = (5, 15, 30)
+FORMAT = "minute-collection-v3"
 PRICE_TREND_FLAT_THRESHOLD_PCT = 0.15
-VOLUME_RATIO_THRESHOLDS = {
-    "heavy_shrink_max": 0.55,
-    "shrink_max": 0.70,
-    "expand_min": 1.30,
-    "heavy_expand_min": 1.80,
-}
 
 
 def classify_price_trend(return_pct: float | None) -> str:
@@ -40,21 +39,6 @@ def classify_price_trend(return_pct: float | None) -> str:
     if return_pct < -PRICE_TREND_FLAT_THRESHOLD_PCT:
         return "下跌"
     return "震荡横盘"
-
-
-def classify_volume_ratio(ratio: float | None) -> str:
-    """按试行参考区间分类量比；展示时须与具体数值及双基准并列。"""
-    if ratio is None:
-        return "待核实"
-    if ratio <= VOLUME_RATIO_THRESHOLDS["heavy_shrink_max"]:
-        return "显著缩量"
-    if ratio <= VOLUME_RATIO_THRESHOLDS["shrink_max"]:
-        return "缩量"
-    if ratio < VOLUME_RATIO_THRESHOLDS["expand_min"]:
-        return "平量"
-    if ratio < VOLUME_RATIO_THRESHOLDS["heavy_expand_min"]:
-        return "放量"
-    return "显著放量"
 
 
 def window_minutes(
@@ -245,33 +229,6 @@ def compare_prices_since_open(data: dict, days: list[str], times: list[str]) -> 
     return result
 
 
-def _continuous_slice_stats(data: dict, day: str, slice_minutes: list[str]) -> dict:
-    rows = data["sessions"].get(day, {})
-    missing = [minute for minute in slice_minutes if minute not in rows]
-    if missing:
-        return {"missing": missing, "reason": "分钟不齐"}
-    volume = sum(rows[minute]["volume"] for minute in slice_minutes)
-    amount = sum(rows[minute]["amount"] for minute in slice_minutes)
-    positive = sum(rows[minute]["volume"] > 0 for minute in slice_minutes)
-    if "09:31" in slice_minutes and data["source"].startswith("tdx:"):
-        auction = data["auctions"].get(day)
-        if auction is None:
-            return {"missing": [], "reason": "开盘竞价待核实"}
-        volume -= auction["volume"]
-        amount -= auction["amount"]
-        if rows["09:31"]["volume"] <= auction["volume"]:
-            positive -= 1
-    if positive == 0 or volume <= 0 or amount <= 0:
-        return {"reason": "窗口成交充分性待核实", "positive_minutes": positive}
-    return {
-        "volume_shares": volume,
-        "amount_cny": amount,
-        "positive_minutes": positive,
-        "zero_minutes": len(slice_minutes) - positive,
-        "vwap": amount / volume,
-    }
-
-
 def _slice_price_metrics(
     rows: dict, slice_minutes: list[str], prior_minute: str | None
 ) -> dict | None:
@@ -280,11 +237,12 @@ def _slice_price_metrics(
     start_m, end_m = slice_minutes[0], slice_minutes[-1]
     p0: float | None = None
     p0_type = "window_open"
-    if prior_minute is not None and prior_minute in rows:
-        prior_close = rows[prior_minute].get("close")
-        if prior_close is not None and prior_close > 0:
-            p0 = prior_close
-            p0_type = "prior_close"
+    if prior_minute is not None:
+        prior_close = rows.get(prior_minute, {}).get("close")
+        if prior_close is None or prior_close <= 0:
+            return None
+        p0 = prior_close
+        p0_type = "prior_close"
     if p0 is None:
         opening = rows[start_m].get("open")
         if opening is None or opening <= 0:
@@ -328,7 +286,7 @@ def compute_recent_windows(
     *,
     windows: tuple[int, ...] = RECENT_WINDOW_MINUTES,
 ) -> dict:
-    """计算当前连续半场内最近 N 分钟窗口（默认 5m / 15m / 30m）的量价与双基准量比。"""
+    """计算当前连续半场内最近 5 / 15 / 30 / 60 分钟的量价与双基准量比。"""
     if not times:
         return {
             "definition": "当前连续半场末段滚动窗口（不跨午休拼接）",
@@ -384,7 +342,7 @@ def compute_recent_windows(
             }
             continue
 
-        cur_vol = _continuous_slice_stats(target, target_day, win)
+        cur_vol = continuous_slice_stats(target, target_day, win)
         cur_price = _slice_price_metrics(target_rows, win, prior_m)
         if "reason" in cur_vol or cur_price is None:
             window_results[key] = {
@@ -393,6 +351,8 @@ def compute_recent_windows(
                 "half_session": half_name,
                 "start_minute": start_m,
                 "end_minute": end_m,
+                **cur_vol,
+                **(cur_price or {}),
                 "reason": cur_vol.get("reason") or "窗口价格分钟不齐",
             }
             continue
@@ -417,7 +377,7 @@ def compute_recent_windows(
                 low_vs_local_low = round(cur_price["low"] - local_low, 6)
                 if local_range_pct > 0:
                     range_vs_local_ratio = round(cur_price["range_pct"] / local_range_pct, 4)
-            local_stats = _continuous_slice_stats(target, target_day, local_slice)
+            local_stats = continuous_slice_stats(target, target_day, local_slice)
             if "reason" not in local_stats:
                 local_volume_shares = local_stats["volume_shares"]
                 local_ratio = round(cur_vol["volume_shares"] / local_volume_shares, 6)
@@ -440,7 +400,7 @@ def compute_recent_windows(
         range_delta_pp: float | None = None
         if previous_day is not None:
             if prev_reason is None:
-                prev_stats = _continuous_slice_stats(target, previous_day, win)
+                prev_stats = continuous_slice_stats(target, previous_day, win)
                 if "reason" not in prev_stats:
                     prev_volume_shares = prev_stats["volume_shares"]
                     prev_ratio = round(cur_vol["volume_shares"] / prev_volume_shares, 6)
@@ -561,7 +521,7 @@ def compute_session_breakdown(
                 "reason": "缺少标的分钟行情",
             }
             continue
-        cur_vol = _continuous_slice_stats(target, target_day, seg_minutes)
+        cur_vol = continuous_slice_stats(target, target_day, seg_minutes)
         cur_price = _slice_price_metrics(target_rows, seg_minutes, prior_m)
         if "reason" in cur_vol or cur_price is None:
             segments[key] = {
@@ -579,7 +539,7 @@ def compute_session_breakdown(
         prev_return_pct: float | None = None
         if previous_day is not None:
             if prev_reason is None:
-                prev_stats = _continuous_slice_stats(target, previous_day, seg_minutes)
+                prev_stats = continuous_slice_stats(target, previous_day, seg_minutes)
                 if "reason" not in prev_stats:
                     prev_volume_shares = prev_stats["volume_shares"]
                     prev_ratio = round(cur_vol["volume_shares"] / prev_volume_shares, 6)
@@ -835,6 +795,7 @@ async def collect_window(
     refresh: bool = False,
     *,
     now: datetime | None = None,
+    for_metrics: bool = False,
 ) -> dict:
     started = perf_counter()
     now = now or datetime.now(SHANGHAI)
@@ -882,6 +843,16 @@ async def collect_window(
         "templates/output.md",
         f"templates/{slot}.md",
     ]
+    if slot == "intraday":
+        # 盘中判断和历史回放共用同一套规则。教学样例不参与证据版本计算。
+        rule_names.extend(
+            [
+                "intraday-signals.md",
+                "signal-evidence.md",
+                "templates/signals.md",
+                "replay.md",
+            ]
+        )
     for name in rule_names:
         rules[name] = (RULES / name).read_text()
     hashes = {n: hashlib.sha256(t.encode()).hexdigest() for n, t in rules.items()}
@@ -898,6 +869,10 @@ async def collect_window(
             settings.research.data.sources.model_dump(mode="json")
         ),
     )
+    archive_slot = slot
+    if slot == "close" and for_metrics:
+        binding["archive"] = "by_request"
+        archive_slot = "by_request"
     key = content_hash(binding)
     directory = settings.research.storage_path()
     storage = FileStorage(directory, settings.research.storage)
@@ -913,7 +888,7 @@ async def collect_window(
         if not refresh and index_path.is_file():
             pointer = storage.read_json(index_path)
             identifier = str(UUID(pointer["request_id"]))
-            path = _evidence_path(records, slot, identifier)
+            path = _evidence_path(records, archive_slot, identifier)
             if path.is_file():
                 evidence = storage.read_json(path)
                 if slot == "close" and (
@@ -934,7 +909,13 @@ async def collect_window(
             timeout=timeout,
             headers={"Referer": "https://quote.eastmoney.com/", "User-Agent": "Mozilla/5.0"},
         ) as client:
-            sources = MinuteSources(settings.research.data, client, storage, refresh=refresh)
+            sources = MinuteSources(
+                settings.research.data,
+                client,
+                storage,
+                refresh=refresh,
+                bounded=for_metrics,
+            )
             (target, summary, issues), (comparison, comparison_issues) = await asyncio.gather(
                 target_minutes(sources, symbol, days, times, changes, observation),
                 benchmark_minutes(sources, index, peers, target_day, observation),
@@ -1007,8 +988,8 @@ async def collect_window(
             },
             "rules": rules,
         }
-        path = _evidence_path(records, slot, evidence["request_id"])
-        path.parent.mkdir(parents=True, exist_ok=(slot == "close"))
+        path = _evidence_path(records, archive_slot, evidence["request_id"])
+        path.parent.mkdir(parents=True, exist_ok=(archive_slot == "close"))
         storage.write_json(path, evidence)
         if ready:
             storage.write_json(
@@ -1231,6 +1212,7 @@ async def collect_supplemental(
     *,
     include_disclosures: bool | None = None,
     refresh: bool = False,
+    metric_ticks: dict | None = None,
 ) -> dict:
     """采集标准补充交叉验证资料并写入同目录 supplemental-evidence.json。"""
     storage = FileStorage(settings.research.storage_path(), settings.research.storage)
@@ -1274,7 +1256,7 @@ async def collect_supplemental(
         timeout=timeout,
         headers={"Referer": "https://quote.eastmoney.com/", "User-Agent": "Mozilla/5.0"},
     ) as client:
-        sources = SupplementalSources(settings.research.data, client)
+        sources = SupplementalSources(settings.research.data, client, storage)
 
         async def run_part(name: str, coro):
             try:
@@ -1289,14 +1271,19 @@ async def collect_supplemental(
             tdx_kwargs["recent_windows"] = window_ranges
         tasks = [
             run_part(
-                "tdx_ticks",
-                sources.fetch_tdx_ticks(symbol, trade_date, **tdx_kwargs),
-            ),
-            run_part(
                 "order_flow_intraday",
                 sources.fetch_order_flow_intraday(secid, trade_date, cutoff_minute=cutoff_hhmm),
             ),
         ]
+        if metric_ticks is not None:
+            payload["tdx_ticks"] = metric_ticks
+        else:
+            tasks.append(
+                run_part(
+                    "tdx_ticks",
+                    sources.fetch_tdx_ticks(symbol, trade_date, **tdx_kwargs),
+                ),
+            )
         if daily_max_date is not None:
             tasks.append(
                 run_part(
