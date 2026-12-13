@@ -1,6 +1,9 @@
 """量价策略标准补充交叉验证资料采集与清洗。"""
 
 import asyncio
+import hashlib
+import math
+from collections import Counter
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -14,6 +17,7 @@ from app.providers.volume_price import AuctionTicks
 from app.research_settings import DataSettings
 
 SHARES_PER_LOT = 100
+TICK_PAGE_LIMIT = 8
 
 
 def _empty_side() -> dict[str, Any]:
@@ -130,6 +134,7 @@ def summarize_tdx_ticks(
     *,
     cutoff_time: str | None = None,
     recent_windows: dict[str, tuple[str, str]] | None = None,
+    include_levels: bool = False,
 ) -> dict[str, Any]:
     """清洗并汇总通达信分笔：剔除 bs_flag=8 虚拟竞价申报，单列 bs_flag=5 盘后成交。"""
     open_auction = _empty_side()
@@ -155,6 +160,13 @@ def summarize_tdx_ticks(
         stamp = str(row.time)
         lots = int(row.vol)
         price = round(float(row.price), 3)
+        if include_levels:
+            if flag == 5 or not (
+                "09:25:00" <= stamp < "11:31:00" or "13:00:00" <= stamp < "15:05:00"
+            ):
+                continue
+            if not math.isfinite(price) or price <= 0 or lots < 0 or flag not in (0, 1, 2):
+                raise ValueError("分笔价格、手数或成交方向无效")
         amount = lots * SHARES_PER_LOT * price
 
         if flag == 5 and stamp >= "15:05:00":
@@ -216,6 +228,8 @@ def summarize_tdx_ticks(
         "close_auction": close_auction,
         "after_hours_fixed_price": after_hours,
     }
+    if include_levels:
+        result["levels"] = {str(price): shares for price, shares in cont_price_shares.items()}
     if recent_windows:
         result["by_recent_window"] = {
             key: _finalize_continuous(*window_buckets[key], window_price_shares[key])
@@ -380,6 +394,7 @@ class SupplementalSources:
     def __init__(self, settings: DataSettings, client: httpx.AsyncClient):
         self.settings = settings
         self.client = client
+        self.requests: Counter[str] = Counter()
 
     async def fetch_tdx_ticks(
         self,
@@ -388,22 +403,43 @@ class SupplementalSources:
         *,
         cutoff_time: str | None = None,
         recent_windows: dict[str, tuple[str, str]] | None = None,
+        feed: str | None = None,
     ) -> dict[str, Any]:
         market = int(symbol.startswith("5"))
         ymd = int(day.replace("-", ""))
         failures = []
         for server in self.settings.sources.tdx.servers:
+            node = hashlib.sha256(f"{server.host}:{server.port}".encode()).hexdigest()[:16]
+            if feed is not None and feed != node:
+                continue
             conn = TdxConnection(
                 server.host, server.port, self.settings.sources.tdx.timeout_seconds
             )
             try:
+                self.requests["tdx_connect"] += 1
                 await conn.connect()
                 records: list[Any] = []
                 start = 0
+                total = None
+                pages = 0
                 async with asyncio.timeout(self.settings.daily.timeout_seconds):
                     while True:
+                        if feed is not None and pages >= TICK_PAGE_LIMIT:
+                            raise ValueError("分笔页数超限")
                         cmd = AuctionTicks(market, symbol, ymd, start, 1000)
+                        self.requests["tdx_tick_page"] += 1
+                        pages += 1
                         page = await conn.execute(cmd)
+                        if feed is not None:
+                            if total is None:
+                                total = cmd.total
+                            if (
+                                not page
+                                or total != cmd.total
+                                or start + len(page) > total
+                                or total > TICK_PAGE_LIMIT * 1000
+                            ):
+                                raise ValueError("分笔分页不完整、总数变化或超限")
                         if not page:
                             break
                         records.extend(page)
@@ -411,8 +447,13 @@ class SupplementalSources:
                         if start >= cmd.total:
                             break
                 summary = summarize_tdx_ticks(
-                    records, cutoff_time=cutoff_time, recent_windows=recent_windows
+                    records,
+                    cutoff_time=cutoff_time,
+                    recent_windows=recent_windows,
+                    include_levels=feed is not None,
                 )
+                if feed is not None:
+                    summary["last_tick"] = max(row.time for row in records)
                 summary.update(
                     {
                         "source": f"tdx:pytdxdata:{server.host}:{server.port}:MacTransactionCmd",

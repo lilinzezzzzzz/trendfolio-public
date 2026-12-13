@@ -1,0 +1,58 @@
+.section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.section :is(input, select) {
+  max-width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  color: var(--semi-color-text-0);
+  font: inherit;
+  background: var(--tf-surface-subtle);
+  border: 1px solid var(--tf-border);
+  border-radius: var(--semi-border-radius-small);
+}
+.section :is(input, select, summary):focus-visible {
+  outline: 2px solid var(--semi-color-primary);
+  outline-offset: 2px;
+}
+.section label,
+.controls,
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.heading {
+  justify-content: space-between;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 10px;
+}
+.tile {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 14px;
+  background: var(--tf-surface-subtle);
+  border: 1px solid var(--tf-border);
+  border-radius: var(--semi-border-radius-medium);
+}
+.details {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--semi-color-text-1);
+}
+.details summary,
+.tile summary {
+  cursor: pointer;
+  color: var(--semi-color-primary);
+}
+.details[open] > * {
+  margin-block: 8px;
+}

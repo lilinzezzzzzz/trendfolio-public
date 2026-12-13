@@ -612,3 +612,100 @@ test('标的详情以键盘切换趋势和行情资料时保持标的且不采�
   );
   expect(writes).toEqual([]);
 });
+
+test('手动盘中回看按日期与截止隔离，缺口可重试，真实时点须单独选择', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const symbol = '515880';
+  const day = '2026-08-10';
+  const stamp = day + 'T10:15:09+08:00';
+  let attempts = 0;
+  await page.route('**/market/515880/intraday?*', (route) => {
+    const date = new URL(route.request().url()).searchParams.get('trade_date');
+    return route.fulfill({
+      json: {
+        symbol,
+        trade_date: date,
+        gaps: [],
+        reports: [],
+        quotes:
+          date === day
+            ? [
+                {
+                  symbol,
+                  source: '模拟报价',
+                  quote_time: stamp,
+                  fetched_at: stamp,
+                  price: 1.234,
+                  iopv: 1.23,
+                  premium_pct: 0.3252,
+                  bids: [],
+                  asks: [],
+                  bid_total_lots: null,
+                  ask_total_lots: null,
+                  order_book_imbalance_pct: null,
+                },
+              ]
+            : [],
+      },
+    });
+  });
+  await page.route('**/market/515880/intraday/collect', (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      trade_date: day,
+      cutoff: '10:15',
+      refresh: false,
+    });
+    attempts++;
+    if (attempts === 1)
+      return route.fulfill({
+        status: 504,
+        json: { code: 'INTRADAY_TIMEOUT', message: '本次超时' },
+      });
+    const report: components['schemas']['IntradayReport'] = {
+      symbol,
+      trade_date: day,
+      cutoff: '10:15',
+      generated_at: stamp,
+      context_version: 'test',
+      request_id: 'example',
+      source: '模拟分钟',
+      status: 'partial',
+      gaps: ['分笔样本不足'],
+      evidence_mode: '事后重建',
+      windows: {
+        '5m': {
+          status: 'partial',
+          current: { volume_shares: 345000000, missing: [] },
+          start_minute: '10:11',
+          end_minute: '10:15',
+          samples: {},
+          periods: {},
+        },
+      },
+      motion: [],
+      phases: [],
+      profiles: [{ days: 5, sessions: [], valid_count: 0, gaps: {} }],
+      flows: [],
+    };
+    return route.fulfill({ json: report });
+  });
+  await page.goto('/targets/' + symbol);
+  await page.getByText('盘中量价与历史回看', { exact: true }).click();
+  await page.getByLabel('交易日', { exact: true }).fill(day);
+  await page.getByLabel('截止分钟').fill('10:15');
+  await expect(page.getByText(/10:15:00 无快照/)).toBeVisible();
+  await expect(page.getByText('市价 1.234 元')).toHaveCount(0);
+  await page.getByLabel(/实际报价时点/).selectOption(stamp);
+  await expect(page.getByText('市价 1.234 元')).toBeVisible();
+  expect(attempts).toBe(0);
+  await page.getByRole('button', { name: '获取同窗指标' }).click();
+  await page.getByRole('button', { name: '重试采集' }).click();
+  await expect(page.getByText(/部分数据待核实 · 分笔样本不足/)).toBeVisible();
+  await expect(page.getByRole('region', { name: '历史同窗成交量' })).toContainText('3.45');
+  expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByLabel('截止分钟').fill('10:20');
+  await expect(page.getByRole('region', { name: '历史同窗成交量' })).toHaveCount(0);
+  await page.getByLabel('交易日', { exact: true }).fill('2026-08-11');
+  await expect(page.getByText(/当日没有可核实/)).toBeVisible();
+  expect(attempts).toBe(2);
+});

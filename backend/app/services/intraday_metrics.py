@@ -1,0 +1,174 @@
+"""手动入口与标的详情共用的盘中证据附件。"""
+
+import asyncio
+import hashlib
+import json
+from collections import Counter
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from time import perf_counter
+from uuid import UUID, uuid4
+
+import httpx
+
+from app.config import SHANGHAI, Settings
+from app.domain.intraday import price_motion, volume_phases
+from app.domain.volume_windows import historical_windows
+from app.infrastructure.files import FileStorage
+from app.infrastructure.minute_cache import content_hash
+from app.providers.volume_price import MinuteSources
+from app.providers.volume_price_supplemental import SupplementalSources
+from app.schemas.intraday import IntradayReport
+from app.services.historical_volume import expand_minutes, history_days
+from app.services.intraday_archive import archive_day, capture_quote
+from app.services.intraday_ticks import tick_metrics
+from app.services.volume_price import RULES, collection_profile
+
+
+async def collect_metrics(
+    settings: Settings,
+    context: dict,
+    receipt: dict,
+    *,
+    extended: bool,
+    refresh: bool,
+    live: bool,
+) -> dict:
+    """主文件保持不变，完整附件可复用，缺失的样本下次仍允许补取。"""
+    started = perf_counter()
+    storage = FileStorage(settings.research.storage_path(), settings.research.storage)
+    path = Path(receipt["evidence_file"])
+    raw = path.read_bytes()
+    evidence = json.loads(raw)
+    binding = evidence["binding"]
+    symbol, day = binding["symbol"], binding["trade_date"]
+    if (
+        hashlib.sha256(raw).hexdigest() != receipt["evidence_sha256"]
+        or context["context_version"] != binding["context_version"]
+    ):
+        raise ValueError("主证据或上下文校验失败")
+    root = archive_day(storage, symbol, day) / "metrics"
+    if not root.resolve().is_relative_to(root.parent.resolve()):
+        raise ValueError("指标附件路径无效")
+    days = history_days(context, day)
+    profile, rule = collection_profile(RULES / "instruments" / f"{symbol}.md")
+    if rule != evidence["rules"].get(f"instruments/{symbol}.md", ""):
+        raise ValueError("标的规则已更新，请重新采集")
+    changes = profile.get("share_basis_changes")
+    if changes is not None:
+        changes = [date.fromisoformat(d).isoformat() for d in changes]
+    identity = {
+        "format": "intraday-metrics-v1",
+        "extended": extended,
+        "sessions": days,
+        "evidence_sha256": receipt["evidence_sha256"],
+        "binding": binding,
+    }
+    key = content_hash(identity)
+    collected = datetime.now(SHANGHAI)
+    cutoff = datetime.fromisoformat(binding["cutoff"])
+    cache = storage.directory / "volume-price-cache"
+    index = cache / f"{key}.json"
+    requests: Counter[str] = Counter()
+    times = evidence["continuous_minutes"]
+    quote_gap = None
+    async with storage.lock(cache / f"{key}.lock"):
+        timeout = settings.research.data.sources.eastmoney.timeout_seconds
+        async with httpx.AsyncClient(
+            timeout=timeout,
+            headers={"Referer": "https://quote.eastmoney.com/", "User-Agent": "Mozilla/5.0"},
+        ) as client:
+            minutes = MinuteSources(settings.research.data, client, storage, refresh=refresh)
+            ticks = SupplementalSources(settings.research.data, client)
+            if extended and live and day == datetime.now(SHANGHAI).date().isoformat():
+                requests["quote_http"] += 1
+                quote_gap = await capture_quote(storage, ticks, symbol, day)
+            cached = not refresh and index.is_file()
+            if cached:
+                pointer = storage.read_json(index)
+                out = root / str(UUID(pointer["id"])) / "evidence.json"
+                payload = storage.read_json(out)
+                if content_hash(payload) != pointer["sha256"] or payload["identity"] != identity:
+                    raise ValueError("盘中附件校验失败")
+                report = payload["report"]
+            else:
+                metrics = {}
+                if extended:
+                    async with asyncio.TaskGroup() as tasks:
+                        history = tasks.create_task(
+                            expand_minutes(minutes, evidence, days, changes)
+                        )
+                        detail = tasks.create_task(
+                            tick_metrics(storage, ticks, evidence, days, changes, refresh)
+                        )
+                    data = history.result()
+                    metrics = detail.result()
+                else:
+                    data = await expand_minutes(minutes, evidence, days, changes)
+                requests.update(minutes.requests)
+                requests.update(ticks.requests)
+                windows = historical_windows(data, day, days, times)
+                gaps = []
+                if any(w["status"] != "ready" for w in windows.values()):
+                    gaps.append("部分历史同窗待核实")
+                if extended:
+                    if len(metrics["flows"]) < 3 or any(f.get("reason") for f in metrics["flows"]):
+                        gaps.append("最近三段主动成交未全部覆盖")
+                    if any("poc_price" not in p for p in metrics["profiles"]):
+                        gaps.append("历史分价样本不足或不可比")
+                    metrics["motion"] = price_motion(data, day, times)
+                    metrics["phases"] = volume_phases(data, day, days[-1] if days else None, times)
+                    if any(p.get("reason") for p in metrics["phases"]):
+                        gaps.append("连续量能存在窗口缺口")
+                    if any(m.get("reason") or m.get("acceleration_gap") for m in metrics["motion"]):
+                        gaps.append("部分价格变化指标暂不可用")
+                identifier = str(uuid4())
+                report = {
+                    "symbol": symbol,
+                    "trade_date": day,
+                    "cutoff": times[-1],
+                    "generated_at": datetime.now(SHANGHAI).isoformat(),
+                    "evidence_mode": "事后重建"
+                    if collected > cutoff + timedelta(minutes=1)
+                    else evidence["evidence_mode"],
+                    "request_id": evidence["request_id"],
+                    "context_version": binding["context_version"],
+                    "source": data["source"] or "标的分钟不可用",
+                    "status": "partial" if gaps else "ready",
+                    "gaps": gaps,
+                    "windows": windows,
+                    **{k: v for k, v in metrics.items() if k != "tick_evidence"},
+                }
+                payload = {
+                    "identity": identity,
+                    "report": report,
+                    "continuous_minutes": times,
+                    "minutes": data,
+                    "tick_evidence": metrics.get("tick_evidence"),
+                    "source_attempts": dict(requests),
+                }
+                out = root / identifier / "evidence.json"
+                out.parent.mkdir(parents=True)
+                storage.write_json(out, payload)
+                if extended:
+                    public = IntradayReport.model_validate(report).model_dump(mode="json")
+                    storage.write_json(
+                        out.with_name("report.json"),
+                        {"report": public, "sha256": content_hash(public)},
+                    )
+                if not gaps:
+                    storage.write_json(index, {"id": identifier, "sha256": content_hash(payload)})
+    receipt["request_counts"] = dict(Counter(receipt["request_counts"]) + requests)
+    receipt["external_requests"] += sum(v for k, v in requests.items() if k != "tdx_connect")
+    receipt["collection_seconds"] += round(perf_counter() - started, 4)
+    receipt["results"]["historical_volume"] = report["windows"]
+    receipt["metrics"] = {
+        "evidence_file": str(out),
+        "evidence_sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+        "status": report["status"],
+        "cache_hit": cached,
+        "request_counts": dict(requests),
+        "quote_gap": quote_gap,
+        **{k: v for k, v in report.items() if k != "windows"},
+    }
+    return report

@@ -1,22 +1,33 @@
+import asyncio
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import ValidationError
 
+from app.config import SHANGHAI
 from app.domain.forecast import METHOD_NAME, METHOD_VERSION
 from app.errors import AppError
+from app.infra.database import SessionDep
+from app.infrastructure.files import FileStorage
 from app.resources import SettingsDep
 from app.schemas.agent_task import AgentTaskSnapshot
+from app.schemas.intraday import IntradayArchive, IntradayReport, IntradayRequest
 from app.schemas.target_research import (
     TargetResearchArchiveReceipt,
     TargetResearchEvidence,
     TargetResearchResult,
     TargetResearchSubmission,
 )
+from app.services.intraday_archive import read_archive
+from app.services.intraday_metrics import collect_metrics
 from app.services.market import MarketServiceDep
 from app.services.target_research import TargetResearchServiceDep
 from app.services.trend import TrendServiceDep
+from app.services.volume_price import collect_window, etf_secid, select_context, window_minutes
+from app.services.workflow import WorkflowServiceDep
+from app.utils.database import release_read_transaction
 
 from ..imports import parse_market_csv
 from ..schemas import CalendarInput, MarketImport
@@ -54,6 +65,75 @@ async def market_research(
         "forecast_method": {"name": METHOD_NAME, "version": METHOD_VERSION},
         "agent_target_research_enabled": settings.target_research_submission_enabled,
     }
+
+
+@router.get("/market/{symbol}/intraday", response_model=IntradayArchive)
+async def intraday_archive(
+    symbol: Symbol,
+    trade_date: date,
+    market_service: MarketServiceDep,
+    settings: SettingsDep,
+    response: Response,
+) -> IntradayArchive:
+    await market_service.known_symbol(symbol)
+    response.headers["Cache-Control"] = "no-store"
+    storage = FileStorage(settings.research.storage_path(), settings.research.storage)
+    try:
+        return await asyncio.to_thread(read_archive, storage, symbol, trade_date)
+    except ValueError as exc:
+        raise AppError("INVALID_INTRADAY_ARCHIVE", "盘中归档标的或路径无效", 422) from exc
+
+
+@router.post("/market/{symbol}/intraday/collect", response_model=IntradayReport)
+async def collect_intraday(
+    symbol: Symbol,
+    payload: IntradayRequest,
+    market_service: MarketServiceDep,
+    workflow: WorkflowServiceDep,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> IntradayReport:
+    await market_service.known_symbol(symbol)
+    now = datetime.now(SHANGHAI)
+    try:
+        etf_secid(symbol)
+        stamp, _ = window_minutes(payload.trade_date, "intraday", payload.cutoff, now, symbol)
+    except ValueError as exc:
+        raise AppError("INVALID_INTRADAY_WINDOW", str(exc), 422) from exc
+    try:
+        context = await select_context(workflow, symbol, stamp, None)
+        await release_read_transaction(session)
+        sessions = (context.get("calendar") or {}).get("sessions", [])
+        if payload.trade_date.isoformat() not in sessions:
+            raise AppError("INTRADAY_CALENDAR_GAP", "目标日不在冻结交易日历中", 422)
+        async with asyncio.timeout(150):
+            receipt = await collect_window(
+                settings,
+                context,
+                symbol,
+                payload.trade_date,
+                "intraday",
+                payload.cutoff,
+                payload.refresh,
+                now=now,
+                for_metrics=True,
+            )
+            report = await collect_metrics(
+                settings,
+                context,
+                receipt,
+                extended=True,
+                refresh=payload.refresh,
+                live=payload.cutoff is None,
+            )
+            if receipt["metrics"]["quote_gap"]:
+                report["gaps"].append(receipt["metrics"]["quote_gap"])
+                report["status"] = "partial"
+            return IntradayReport.model_validate(report)
+    except TimeoutError as exc:
+        raise AppError("INTRADAY_TIMEOUT", "盘中采集超时，已保留完成的缓存，请重试", 504) from exc
+    except (ValueError, KeyError, OSError) as exc:
+        raise AppError("INTRADAY_EVIDENCE", "盘中证据校验失败，请核对资料或重新采集", 422) from exc
 
 
 @router.post("/market/{symbol}/agent-research/prepare", response_model=TargetResearchEvidence)

@@ -19,12 +19,15 @@ from .config import (
     use_settings,
 )
 from .errors import AppError, DomainError
+from .infrastructure.files import FileStorage
 from .research_runtime import research_session
 from .research_settings import config_path
 from .schemas import EntryInput
 from .schemas.portfolio import HoldingsSnapshotInput
 from .schemas.research_targets import ResearchTargetInput
 from .schemas.workflow import AnalysisInput, NoteInput
+from .services.intraday_archive import read_archive
+from .services.intraday_metrics import collect_metrics
 from .services.strategy import StrategyService
 from .services.volume_price import (
     collect_supplemental,
@@ -51,15 +54,42 @@ async def run_command(args: argparse.Namespace, settings: Settings) -> int:
         async with research_session(settings) as session:
             workflow = create_services(session, settings).workflow
             context = await select_context(workflow, args.symbol, cutoff, args.context_version)
+        extended = getattr(args, "intraday_metrics", False)
+        history = extended or getattr(args, "historical_volume", False)
         output = await collect_window(
-            settings, context, args.symbol, args.date, args.slot, args.cutoff, args.refresh, now=now
+            settings,
+            context,
+            args.symbol,
+            args.date,
+            args.slot,
+            args.cutoff,
+            args.refresh,
+            now=now,
+            for_metrics=history,
         )
+        if history:
+            await collect_metrics(
+                settings,
+                context,
+                output,
+                extended=extended,
+                refresh=args.refresh,
+                live=args.slot == "intraday" and args.cutoff is None,
+            )
         if getattr(args, "supplemental", False):
             evidence_path = Path(output["evidence_file"])
             evidence = json.loads(evidence_path.read_text())
             output["supplemental"] = await collect_supplemental(
                 settings, evidence, evidence_path, refresh=args.refresh
             )
+        if extended:
+            storage = FileStorage(settings.research.storage_path(), settings.research.storage)
+            archive = read_archive(storage, args.symbol, args.date)
+            output["quote_replay"] = {
+                "scope": "当日独立报价时点，不代替指标截止时点",
+                "quotes": [q.model_dump(mode="json") for q in archive.quotes],
+                "gaps": archive.gaps if archive.quotes else [*archive.gaps, "当日无可核实快照"],
+            }
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return 0 if output["status"] == "ready" else 2
     async with research_session(settings) as session:
@@ -196,6 +226,16 @@ def main() -> int:
     volume.add_argument("--cutoff", help="盘中窗口截止 HH:MM（北京时间）")
     volume.add_argument("--context-version", help="绑定指定冻结上下文，历史复盘优先用目标时点版本")
     volume.add_argument("--refresh", action="store_true", help="重新取证并新建归档")
+    volume.add_argument(
+        "--historical-volume",
+        action="store_true",
+        help="补取前 5 / 20 个交易日同窗成交量并冻结独立附件",
+    )
+    volume.add_argument(
+        "--intraday-metrics",
+        action="store_true",
+        help="含历史同窗、价格动量、连续量能、分段主动成交、跨日密集区及实时快照",
+    )
     volume.add_argument(
         "--supplemental",
         action="store_true",

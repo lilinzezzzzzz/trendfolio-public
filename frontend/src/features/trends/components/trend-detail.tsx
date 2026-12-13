@@ -6,6 +6,7 @@ import { Feedback } from '@/components/feedback-message';
 import { Failure, Loading, EmptyState } from '@/components/query-state';
 import { RefreshButton } from '@/components/refresh-button';
 import { hasTargetResearchReceipt } from '@/features/chat/use-project-agent-task';
+import { Intraday } from '@/features/trends/components/intraday';
 import { MarketEvidence } from '@/features/trends/components/market-evidence';
 import { TargetResearch } from '@/features/trends/components/target-research';
 import { TrendForecast } from '@/features/trends/components/trend-forecast';
@@ -174,6 +175,7 @@ export default function TrendDetail({
         </>
       )}
       <MarketEvidence snapshot={snapshot} />
+      <Intraday key={symbol} symbol={symbol} latest={latestBar?.trade_date} />
       <details className="disclosure">
         <summary>趋势依据与数据质量</summary>
         <div className="content-stack">
