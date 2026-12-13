@@ -1246,7 +1246,7 @@ async def collect_supplemental(
         timeout=timeout,
         headers={"Referer": "https://quote.eastmoney.com/", "User-Agent": "Mozilla/5.0"},
     ) as client:
-        sources = SupplementalSources(settings.research.data, client)
+        sources = SupplementalSources(settings.research.data, client, storage)
 
         async def run_part(name: str, coro):
             try:

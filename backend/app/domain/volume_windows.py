@@ -1,6 +1,7 @@
 """连续竞价窗口的成交量、量比与历史分布。"""
 
 from statistics import median
+from typing import Literal
 
 RECENT_WINDOW_MINUTES = (5, 15, 30, 60)
 VOLUME_RATIO_THRESHOLDS = {
@@ -69,12 +70,17 @@ def volume_sample(data: dict, day: str, minutes: list[str]) -> dict:
     return stats
 
 
-def _distribution(current: dict, samples: dict[str, dict], size: int) -> dict:
+def distribution(
+    current: dict,
+    samples: dict[str, dict],
+    size: int,
+    field: Literal["volume_shares", "turnover_pct"],
+) -> dict:
     # 先固定交易日，再剔除无效样本，避免更早的交易日补位。
     days = list(samples)[-size:]
     gaps = {day: samples[day]["reason"] for day in days if "reason" in samples[day]}
-    volumes = [samples[day]["volume_shares"] for day in days if day not in gaps]
-    baseline = median(volumes) if len(volumes) == size else None
+    values = [samples[day][field] for day in days if day not in gaps]
+    baseline = median(values) if len(values) == size else None
     reason = None
     ratio = percentile = None
     if baseline is None:
@@ -82,23 +88,22 @@ def _distribution(current: dict, samples: dict[str, dict], size: int) -> dict:
     elif "reason" in current:
         reason = current["reason"]
     else:
-        volume = current["volume_shares"]
-        below = sum(v < volume for v in volumes)
-        percentile = 100 * (below + 0.5 * volumes.count(volume)) / size
+        value = current[field]
+        below = sum(v < value for v in values)
+        percentile = 100 * (below + 0.5 * values.count(value)) / size
         if baseline > 0:
-            ratio = volume / baseline
+            ratio = value / baseline
         else:
             reason = "同窗中位数为零"
     return {
         "status": "partial" if reason else "ready",
         "reason": reason,
         "sessions": days,
-        "valid_count": len(volumes),
+        "valid_count": len(values),
         "calendar_shortfall": size - len(days),
         "gaps": gaps,
-        "median_volume_shares": baseline,
-        "relative_volume": ratio,
-        "relative_volume_label": classify_volume_ratio(ratio),
+        f"median_{field}": baseline,
+        "relative_turnover" if field == "turnover_pct" else "relative_volume": ratio,
         "percentile_pct": percentile,
     }
 
@@ -126,7 +131,11 @@ def historical_windows(
     for key, minutes in ranges.items():
         current = volume_sample(data, target_day, minutes)
         samples = {day: volume_sample(data, day, minutes) for day in days}
-        periods = {f"{n}d": _distribution(current, samples, n) for n in HISTORY_PERIODS}
+        periods = {}
+        for n in HISTORY_PERIODS:
+            period = distribution(current, samples, n, "volume_shares")
+            period["relative_volume_label"] = classify_volume_ratio(period["relative_volume"])
+            periods[f"{n}d"] = period
         ready = all(period["status"] == "ready" for period in periods.values())
         windows[key] = {
             "status": "ready" if ready else "partial",

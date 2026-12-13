@@ -29,6 +29,7 @@ from .schemas.workflow import AnalysisInput, NoteInput
 from .services.intraday_archive import read_archive
 from .services.intraday_metrics import collect_metrics
 from .services.strategy import StrategyService
+from .services.swing import swing_window
 from .services.volume_price import (
     collect_supplemental,
     collect_window,
@@ -50,11 +51,19 @@ async def run_command(args: argparse.Namespace, settings: Settings) -> int:
     if args.command == "volume-price":
         etf_secid(args.symbol)
         now = datetime.now(SHANGHAI)
-        cutoff, _ = window_minutes(args.date, args.slot, args.cutoff, now, args.symbol)
+        cutoff, times = window_minutes(args.date, args.slot, args.cutoff, now, args.symbol)
         async with research_session(settings) as session:
             workflow = create_services(session, settings).workflow
             context = await select_context(workflow, args.symbol, cutoff, args.context_version)
-        extended = getattr(args, "intraday_metrics", False)
+        swing = swing_window(
+            context["calendar"]["sessions"],
+            args.symbol,
+            cutoff,
+            times,
+            getattr(args, "swing_start", None),
+            getattr(args, "swing_confirmed_at", None),
+        )
+        extended = getattr(args, "intraday_metrics", False) or swing is not None
         supplemental = getattr(args, "supplemental", False)
         history = extended or getattr(args, "historical_volume", False)
         output = await collect_window(
@@ -76,6 +85,7 @@ async def run_command(args: argparse.Namespace, settings: Settings) -> int:
                 extended=extended,
                 refresh=args.refresh,
                 live=args.slot == "intraday" and args.cutoff is None and not supplemental,
+                swing=swing,
             )
         if supplemental:
             evidence_path = Path(output["evidence_file"])
@@ -248,7 +258,15 @@ def main() -> int:
     volume.add_argument(
         "--intraday-metrics",
         action="store_true",
-        help="含历史同窗、价格动量、连续量能、分段主动成交、跨日密集区及实时快照",
+        help="含历史同窗、份额与换手率、价格动量、连续量能、主动成交、密集区及快照",
+    )
+    volume.add_argument(
+        "--swing-start",
+        help="波段首个计入的连续竞价分钟 YYYY-MM-DDTHH:MM，自动启用完整指标",
+    )
+    volume.add_argument(
+        "--swing-confirmed-at",
+        help="波段确认时点 YYYY-MM-DDTHH:MM，与 --swing-start 配对使用（北京时间）",
     )
     volume.add_argument(
         "--supplemental",

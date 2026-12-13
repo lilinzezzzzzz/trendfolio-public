@@ -12,6 +12,7 @@ from app.domain.intraday import flow_ranges, price_motion, volume_phases
 from app.domain.volume_windows import historical_windows
 from app.infrastructure.files import FileStorage
 from app.infrastructure.minute_cache import MinuteCache
+from app.providers.fund_shares import parse_shares
 from app.providers.volume_price import MinuteSources
 from app.providers.volume_price_supplemental import SupplementalSources, summarize_tdx_ticks
 from app.services.historical_volume import expand_minutes, history_days
@@ -373,18 +374,39 @@ def test_web_collect_and_replay_without_leaking_private_evidence(ready, monkeypa
     async def failed_ticks(*args, **kwargs):
         raise ConnectionError("internal provider details")
 
+    async def shares(client, symbol, dates):
+        day = dates[0]
+        row = {"STAT_DATE": day, "SEC_CODE": symbol, "TOT_VOL": "1"}
+        return parse_shares({"result": [row]}, symbol, dates, NOW)
+
+    monkeypatch.setattr("app.providers.fund_shares.fetch_shares", shares)
     monkeypatch.setattr("app.routers.market.select_context", select)
     monkeypatch.setattr(MinuteSources, "tdx", tdx)
     monkeypatch.setattr(MinuteSources, "eastmoney", benchmark)
     monkeypatch.setattr(SupplementalSources, "fetch_tdx_ticks", failed_ticks)
     path = f"/api/v1/market/{SYMBOL}/intraday"
-    result = ready.post(path + "/collect", json={"trade_date": TODAY, "cutoff": "10:45"})
+    request = {
+        "trade_date": TODAY,
+        "cutoff": "10:45",
+        "swing_start": DAYS[-1] + "T14:53",
+        "swing_confirmed_at": TODAY + "T09:45",
+    }
+    invalid = {**request, "swing_confirmed_at": TODAY + "T10:46"}
+    rejected = ready.post(path + "/collect", json=invalid)
+    assert rejected.status_code == 422
+    assert rejected.json()["code"] == "INVALID_INTRADAY_WINDOW"
+    result = ready.post(path + "/collect", json=request)
     assert result.status_code == 200
     data = result.json()
     assert data["status"] == "partial"
     assert data["windows"]["30m"]["periods"]["20d"]["valid_count"] == 20
     assert len(data["flows"]) == 3 and all(row["reason"] for row in data["flows"])
     assert data["motion"][0]["speed"] == 0
+    turnover = data["turnover"]
+    assert len(turnover["fund_shares"]["observations"]) == 21
+    assert turnover["as_of"]["swing"]["turnover_pct"] is None
+    assert turnover["retrospective"]["swing"]["turnover_pct"] == 80
+    assert turnover["retrospective"]["windows"]["60m"]["current"]["turnover_pct"] == 60
     assert "internal provider" not in result.text and "evidence_file" not in result.text
     loaded = ready.get(path, params={"trade_date": TODAY}).json()
     assert loaded["reports"] == [data]

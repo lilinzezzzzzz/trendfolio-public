@@ -23,6 +23,7 @@ from app.schemas.target_research import (
 from app.services.intraday_archive import read_archive
 from app.services.intraday_metrics import collect_metrics
 from app.services.market import MarketServiceDep
+from app.services.swing import swing_window
 from app.services.target_research import TargetResearchServiceDep
 from app.services.trend import TrendServiceDep
 from app.services.volume_price import collect_window, etf_secid, select_context, window_minutes
@@ -97,7 +98,7 @@ async def collect_intraday(
     now = datetime.now(SHANGHAI)
     try:
         etf_secid(symbol)
-        stamp, _ = window_minutes(payload.trade_date, "intraday", payload.cutoff, now, symbol)
+        stamp, times = window_minutes(payload.trade_date, "intraday", payload.cutoff, now, symbol)
     except ValueError as exc:
         raise AppError("INVALID_INTRADAY_WINDOW", str(exc), 422) from exc
     try:
@@ -106,6 +107,17 @@ async def collect_intraday(
         sessions = (context.get("calendar") or {}).get("sessions", [])
         if payload.trade_date.isoformat() not in sessions:
             raise AppError("INTRADAY_CALENDAR_GAP", "目标日不在冻结交易日历中", 422)
+        try:
+            swing = swing_window(
+                sessions,
+                symbol,
+                stamp,
+                times,
+                payload.swing_start,
+                payload.swing_confirmed_at,
+            )
+        except ValueError as exc:
+            raise AppError("INVALID_INTRADAY_WINDOW", str(exc), 422) from exc
         async with asyncio.timeout(150):
             receipt = await collect_window(
                 settings,
@@ -125,6 +137,7 @@ async def collect_intraday(
                 extended=True,
                 refresh=payload.refresh,
                 live=payload.cutoff is None,
+                swing=swing,
             )
             if receipt["metrics"]["quote_gap"]:
                 report["gaps"].append(receipt["metrics"]["quote_gap"])

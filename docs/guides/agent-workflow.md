@@ -117,8 +117,10 @@ sh backend/entrypoints/research.sh analyze --slot close --offline --request-id r
 sh backend/entrypoints/research.sh volume-price --symbol <ETF代码> --date <YYYY-MM-DD> --slot intraday --cutoff 14:47 --intraday-metrics
 ```
 
-- 只需历史同窗时把开关改为 `--historical-volume`。两个开关都不传时沿用原两日采集。读取 `results.historical_volume` 的 `5m`、`15m`、`30m`、`since_open`。每窗按份逐日求和，`periods.5d` 和 `periods.20d` 分别给出有效数、缺口、中位数、倍数与分位（并列样本计一半）。短窗不跨午休，累计量扣除竞价。缺日或份额变更不可比时不补位。
+- 只需历史同窗成交量时把开关改为 `--historical-volume`。两个开关都不传时沿用原两日采集。读取 `results.historical_volume` 的 `5m`、`15m`、`30m`、`60m`、`since_open`。每窗按份逐日求和，`periods.5d` 和 `periods.20d` 分别给出有效数、缺口、中位数、倍数与分位（并列样本计一半）。短窗不跨午休，累计量扣除竞价。缺日或份额变更不可比时不补位。
 - `--intraday-metrics` 另给出 `metrics.motion`、`phases`、`flows` 和 `profiles`。用前一分钟收价或半场首分钟开价计算涨跌基点，分别除以分钟数和成交额（亿元）得到速度与每亿元涨跌。相邻等长窗速度差除以窗长得到加速度。最近三段主动买卖额按通达信聚合分笔标签估算，从截止向前切分互不重叠的 5 分钟窗。买占比为买额占买卖额之和的百分比。
+- `--intraday-metrics` 还提供 [ETF 份额与换手率](../../strategies/analysis/volume-price/market-data.md#换手率的份额基准)。读取 `metrics.turnover.as_of.windows.since_open.current.turnover_pct` 和同窗 `periods.5d`、`periods.20d`。仅有 `retrospective` 读数时，须标明事后估算。
+- 已有波段记录时同时传入 `--swing-start` 和 `--swing-confirmed-at`，自动启用完整指标。两者均用北京时间 `YYYY-MM-DDTHH:MM`。起点包含该标签对应的整根分钟线，确认时点不能早于起点或晚于截止。最多 60 个交易日。缺少已确认起点时省略两项，不推断波段。API 对应可选字段为 `swing_start` 和 `swing_confirmed_at`。
 - 连续量能从半场开盘分段。以前三窗成交量中位数为基准，相对量达到 1.30 倍或降至 0.70 倍时固定基准，同向连续三窗才标持续。高量回落仍用原基准，回到常量连续三窗后重建基准。缺失或成交不足中断计数。阈值用于描述，不构成交易信号。
 - 历史分价按前 5 / 20 个交易日的全天连续竞价成交份数合并，给出成交峰值价和 70% 密集区。要求同一通达信节点、份额可比、同批未复权和前复权日线价格一致，且含竞价的常规时段总量与冻结日线相符。沪市 2026-07-06 之前的旧分笔时段暂不纳入。历史分钟补采限 32 页，分笔每天限 8 页、最多 21 天，分笔采集限 60 秒并受配置超时约束。首次可能较慢，完整历史日可复用。
 - `quote_replay` 单列当天已存的腾讯快照，含实际报价时间、取得时间、五档、IOPV 和折溢价。未覆盖的时间点不可用，不插值。其他时点的回放独立于所选截止分钟。没有常驻采集。

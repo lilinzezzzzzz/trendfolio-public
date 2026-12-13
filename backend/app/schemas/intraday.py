@@ -4,12 +4,16 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.turnover import TurnoverReport
+
 
 class IntradayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     trade_date: date
     cutoff: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     refresh: bool = Field(default=False, strict=True)
+    swing_start: str | None = Field(default=None, max_length=16)
+    swing_confirmed_at: str | None = Field(default=None, max_length=16)
 
 
 class VolumeSample(BaseModel):
@@ -179,6 +183,7 @@ class IntradayReport(BaseModel):
     profiles: list[PriceProfile]
     gaps: list[str]
     trend: IntradayTrend | None = None
+    turnover: TurnoverReport | None = None
 
 
 class BookLevel(BaseModel):

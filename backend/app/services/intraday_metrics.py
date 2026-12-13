@@ -14,15 +14,18 @@ import httpx
 from app.config import SHANGHAI, Settings
 from app.domain.intraday import price_motion, volume_phases
 from app.domain.intraday_trend import intraday_trend
+from app.domain.turnover import turnover_report
 from app.domain.volume_windows import historical_windows
 from app.infrastructure.files import FileStorage
 from app.infrastructure.minute_cache import content_hash
+from app.providers.fund_shares import share_history
 from app.providers.volume_price import MinuteSources
 from app.providers.volume_price_supplemental import SupplementalSources
 from app.schemas.intraday import IntradayReport
 from app.services.historical_volume import expand_minutes, history_days
 from app.services.intraday_archive import archive_day, capture_quote
 from app.services.intraday_ticks import tick_metrics
+from app.services.swing import SwingWindow
 from app.services.volume_price import RULES, collection_profile
 
 
@@ -34,6 +37,7 @@ async def collect_metrics(
     extended: bool,
     refresh: bool,
     live: bool,
+    swing: SwingWindow | None = None,
 ) -> dict:
     """主文件保持不变，完整附件可复用，缺失的样本下次仍允许补取。"""
     started = perf_counter()
@@ -58,20 +62,30 @@ async def collect_metrics(
     changes = profile.get("share_basis_changes")
     if changes is not None:
         changes = [date.fromisoformat(d).isoformat() for d in changes]
+    times = evidence["continuous_minutes"]
+    cutoff = datetime.fromisoformat(binding["cutoff"])
+    sessions = context["calendar"]["sessions"]
+    ranges = swing.ranges if swing else {}
+    if swing and (not extended or day not in ranges or ranges[day][-1] != times[-1]):
+        raise ValueError("波段与当前指标采集窗口不符")
+    first = min([*days, *ranges, day])
+    calendar = sessions[max(0, sessions.index(first) - 1) : sessions.index(day) + 1]
     identity = {
-        "format": "intraday-metrics-v2",
+        "format": "intraday-metrics-v3" if extended else "intraday-metrics-v2",
         "extended": extended,
         "sessions": days,
         "evidence_sha256": receipt["evidence_sha256"],
         "binding": binding,
     }
+    if extended:
+        identity["calendar"] = calendar
+        if swing:
+            identity.update(swing_start=swing.start, confirmed_at=swing.confirmed_at)
     key = content_hash(identity)
     collected = datetime.now(SHANGHAI)
-    cutoff = datetime.fromisoformat(binding["cutoff"])
     cache = storage.directory / "volume-price-cache"
     index = cache / f"{key}.json"
     requests: Counter[str] = Counter()
-    times = evidence["continuous_minutes"]
     quote_gap = None
     async with storage.lock(cache / f"{key}.lock"):
         timeout = settings.research.data.sources.eastmoney.timeout_seconds
@@ -97,7 +111,10 @@ async def collect_metrics(
                 if extended:
                     async with asyncio.TaskGroup() as tasks:
                         history = tasks.create_task(
-                            expand_minutes(minutes, evidence, days, changes)
+                            expand_minutes(minutes, evidence, days, changes, swing=ranges)
+                        )
+                        shares = tasks.create_task(
+                            share_history(storage, client, symbol, calendar[:-1], requests, refresh)
                         )
                         detail = tasks.create_task(
                             tick_metrics(storage, ticks, evidence, days, changes, refresh)
@@ -117,6 +134,28 @@ async def collect_metrics(
                 if any(w["status"] == "insufficient_minutes" for w in windows.values()):
                     gaps.append("当前半场尚未形成全部滚动窗口")
                 if extended:
+                    series = shares.result()
+                    turnover = turnover_report(
+                        data,
+                        windows,
+                        series,
+                        calendar,
+                        changes,
+                        ranges,
+                        swing.confirmed_at if swing else None,
+                    )
+                    metrics["turnover"] = turnover
+                    if series.gaps:
+                        cacheable = False
+                        gaps.append("部分交易日基金份额未取得或未能刷新")
+                    as_of = turnover["as_of"]
+                    if as_of["windows"]["since_open"]["status"] != "ready":
+                        gaps.append("累计换手率或历史同窗缺少当时可核实的证据")
+                    if ranges:
+                        if as_of["swing"]["gaps"]:
+                            gaps.append("波段换手率存在逐日缺口")
+                        if turnover["retrospective"]["swing"]["gaps"]:
+                            cacheable = False
                     previous = days[-1] if days else None
                     trend = intraday_trend(data, day, previous, times, metrics["tick_evidence"])
                     metrics["trend"] = trend
