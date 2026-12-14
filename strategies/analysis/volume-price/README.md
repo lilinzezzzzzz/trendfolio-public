@@ -2,7 +2,7 @@
 
 按次研究观察列表里的沪深上市、跟踪境内股票的权益 ETF。盘中看盘以[三种信号](intraday-signals.md#三种信号)为主，午间和盘后默认只看已发生的量价事实。只使用连续竞价且目标窗口成交可核实的标的。跨境、债券、货币等 ETF 需另核交易时段和比较口径。
 
-**[低频波段](intraday-signals.md#整体策略架构)以[低吸](intraday-signals.md#低吸)和[高抛](intraday-signals.md#高抛)为主，[追涨](intraday-signals.md#追涨)为补充。** 允许卖飞，低吸关注下跌衰竭与有效承接，破位及时提示[风险](intraday-signals.md#风险与关键位)。
+**[低频波段](intraday-signals.md#整体策略架构)以[低吸](intraday-signals.md#低吸)和[高抛](intraday-signals.md#高抛)为主，[追涨](intraday-signals.md#追涨)为补充。** 允许卖飞。下跌衰竭、缩量复测有承接且买盘推高收价时，低吸可先于趋势修复。强跌风险仍在时等待修复，破位及时提示[风险](intraday-signals.md#风险与关键位)。
 
 ## 三时段拆分
 
