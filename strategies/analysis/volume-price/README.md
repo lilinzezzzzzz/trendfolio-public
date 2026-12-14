@@ -33,4 +33,7 @@
 
 ## 标的与板块资料
 
-先查[标的目录](instruments/README.md)的指数映射和份额变更，再查[板块目录](sectors/README.md)的指数来源与备选策略。[588170](instruments/588170.md)仅对照 [950125](sectors/950125.md)，指数不足时标明缺口，不换用同指数 ETF。
+先查[标的目录](instruments/README.md)的指数映射和份额变更，再查[板块目录](sectors/README.md)的指数来源与备选策略。以下标的仅对照各自的跟踪指数，指数资料不足时标明缺口，不换用同指数 ETF。
+
+- [515880 通信ETF国泰](instruments/515880.md) 对照 [931160 中证全指通信设备指数](sectors/931160.md)。
+- [588170 科创半导体ETF华夏](instruments/588170.md) 对照 [950125 上证科创板半导体材料设备主题指数](sectors/950125.md)。
