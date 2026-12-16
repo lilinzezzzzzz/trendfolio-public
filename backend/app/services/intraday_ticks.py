@@ -85,7 +85,7 @@ async def _current_ticks(
     ranges = {k: (v[0], v[-1]) for k, v in period_minutes(times).items()}
     include_close = binding.get("slot") == "close"
     identity = {
-        "format": "intraday-ticks-v1",
+        "format": "intraday-ticks-v2",
         "symbol": symbol,
         "day": day,
         "feed": feed,
@@ -94,7 +94,7 @@ async def _current_ticks(
         "ranges": content_hash(ranges),
     }
     key = content_hash(identity)
-    directory = storage.directory / "volume-price-cache" / "intraday-ticks-v1"
+    directory = storage.directory / "volume-price-cache" / identity["format"]
     path = directory / f"{key}.json"
     if not path.resolve().is_relative_to(storage.directory):
         raise ValueError("窗口分笔缓存路径无效")
@@ -117,6 +117,7 @@ async def _current_ticks(
             current.get("pages_verified")
             and not current.get("uncertain_minutes")
             and set(current.get("traded_minutes", [])) == set(times)
+            and set(current.get("by_minute", {})) == set(times)
         ):
             record = {"identity": identity, "ticks": current}
             storage.write_json(path, {"record": record, "sha256": content_hash(record)})

@@ -155,6 +155,7 @@ def summarize_tdx_ticks(
     excluded_indicative = 0
     traded_minutes: set[str] = set()
     uncertain_minutes: set[str] = set()
+    minute_amounts: dict[str, dict[str, float]] = {}
 
     for row in records:
         stamp = str(row.time)
@@ -215,6 +216,17 @@ def summarize_tdx_ticks(
                 minute_label = _tick_minute_end(stamp)
                 if shares > 0:
                     traded_minutes.add(minute_label)
+                    if include_levels:
+                        # 按分钟直接归集，避免为每根分钟线再扫描全部分笔和分价。
+                        if minute_label not in minute_amounts:
+                            minute_amounts[minute_label] = {
+                                "buy_cny": 0.0,
+                                "sell_cny": 0.0,
+                                "neutral_cny": 0.0,
+                            }
+                        amounts = minute_amounts[minute_label]
+                        side = ("buy_cny", "sell_cny", "neutral_cny")[flag]
+                        amounts[side] = round(amounts[side] + amount, 2)
                 for key, (start_m, end_m) in recent_windows.items():
                     if start_m <= minute_label <= end_m:
                         wb, ws, wn = window_buckets[key]
@@ -244,6 +256,8 @@ def summarize_tdx_ticks(
         "after_hours_fixed_price": after_hours,
     }
     if include_levels:
+        if recent_windows:
+            result["by_minute"] = minute_amounts
         result["levels"] = {str(price): shares for price, shares in cont_price_shares.items()}
         result["traded_minutes"] = sorted(traded_minutes)
         result["uncertain_minutes"] = sorted(uncertain_minutes)

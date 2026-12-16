@@ -3,6 +3,7 @@
 import math
 
 from app.domain.intraday import flow_ranges, half_minutes, volume_phases
+from app.domain.intraday_retests import MinutePoint, high_retests
 from app.domain.volume_windows import (
     RECENT_WINDOW_MINUTES,
     VOLUME_RATIO_THRESHOLDS,
@@ -47,7 +48,7 @@ def _continuous_values(data: dict, day: str, minute: str) -> tuple[float, float]
     return volume, amount
 
 
-def _price_path(data: dict, day: str, times: list[str]) -> list[dict]:
+def _price_path(data: dict, day: str, times: list[str]) -> list[MinutePoint]:
     """逐分钟更新累计均价。缺口后仍展示局部价格，不把缺量当作零。"""
     path = []
     rows = data["sessions"].get(day, {})
@@ -55,7 +56,7 @@ def _price_path(data: dict, day: str, times: list[str]) -> list[dict]:
     complete = True
     for minute in times:
         row = rows.get(minute, {})
-        point = {
+        point: MinutePoint = {
             "minute": minute,
             "close": row.get("close"),
             "high": row.get("high"),
@@ -73,6 +74,35 @@ def _price_path(data: dict, day: str, times: list[str]) -> list[dict]:
                 point["vwap"] = total_amount / total_volume
         path.append(point)
     return path
+
+
+def _minute_flows(
+    path: list[MinutePoint],
+    ticks: dict,
+    covered: set[str],
+    uncertain: set[str],
+) -> None:
+    """按原分钟绑定方向金额。缺方向不影响价格，已核实的单侧零额仍保留。"""
+    amounts = ticks.get("by_minute", {})
+    for point in path:
+        minute = point["minute"]
+        flow = amounts.get(minute)
+        if not ticks.get("pages_verified"):
+            point["flow_gap"] = "分笔分页未核实"
+        elif minute in uncertain:
+            point["flow_gap"] = "分钟存在未核实方向"
+        elif minute not in covered or not flow:
+            point["flow_gap"] = "缺少分钟分笔"
+        elif any(
+            not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0
+            for value in (flow.get("buy_cny"), flow.get("sell_cny"), flow.get("neutral_cny"))
+        ):
+            point["flow_gap"] = "分钟方向金额无效"
+        else:
+            point["buy_cny"] = flow["buy_cny"]
+            point["sell_cny"] = flow["sell_cny"]
+            point["neutral_cny"] = flow["neutral_cny"]
+            point["net_amount_cny"] = round(flow["buy_cny"] - flow["sell_cny"], 2)
 
 
 def _price_stats(rows: dict, minutes: list[str], prior: str | None) -> dict:
@@ -148,7 +178,7 @@ def _expansions(
     data: dict,
     day: str,
     times: list[str],
-    path: list[dict],
+    path: list[MinutePoint],
 ) -> list[dict]:
     """以当时可见的前窗为参照，上午和午后分别检查，不回填后续高低点。"""
     points = {p["minute"]: p for p in path}
@@ -192,6 +222,7 @@ def intraday_trend(
     covered = set(ticks.get("traded_minutes", []))
     uncertain = set(ticks.get("uncertain_minutes", []))
     path = _price_path(data, day, times)
+    _minute_flows(path, ticks, covered, uncertain)
     active = {p["minute"] for p in path if p.get("volume_shares", 0) > 0}
     for key, minutes in period_minutes(times).items():
         start = times.index(minutes[0])
@@ -243,5 +274,6 @@ def intraday_trend(
         "half_minutes": len(half),
         "periods": periods,
         "path": path,
+        "high_retests": high_retests(path),
         "expansions": _expansions(data, day, times, path),
     }
