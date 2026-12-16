@@ -20,10 +20,10 @@ Agent 按用户请求执行研究并留档。标的详情向 Codex 传递单标�
 
 ## 盘中量价指标与回看
 
-标的详情的「盘中量价与历史回看」和 [CLI 完整采集](../guides/agent-workflow.md#盘中量价与历史回看)共用 [collect_metrics](../../backend/app/services/intraday_metrics.py)。主证据 `minute-collection-v3` 的 `recent_windows` 支持 5、15、30、60 分钟。`--historical-volume` 增加各窗和开盘累计的前 5/20 日分布。`--intraday-metrics` 进一步生成 `intraday-metrics-v3` 附件，以下字段在 CLI 的 `metrics.trend`、附件的 `report.trend` 和采集 API 的 `trend` 中对应。
+标的详情的「盘中量价与历史回看」和 [CLI 完整采集](../guides/agent-workflow.md#盘中量价与历史回看)共用 [collect_metrics](../../backend/app/services/intraday_metrics.py)。主证据 `minute-collection-v3` 的 `recent_windows` 支持 5、15、30、60 分钟。`--historical-volume` 增加各窗和开盘累计的前 5/20 日分布。`--intraday-metrics` 进一步生成 `intraday-metrics-v4` 附件，以下字段在 CLI 的 `metrics.trend`、附件的 `report.trend` 和采集 API 的 `trend` 中对应。
 
 - `periods.since_open` 记录开盘至截止的连续竞价量价、分笔和推动能力。昨收只读冻结日线中上一实际交易日可比的原价。午后保留上午路径并单列 `morning`、`afternoon`。高低点取首次出现的分钟，同分钟内先后未知。
-- `path` 逐分钟保存高、低、收、当分钟量额和当时累计 VWAP。午休不补点，缺量后累计均价留空。`expansions` 按半场开盘起完整 5 分钟窗记录环比显著放量及其当时价格。
+- `path` 逐分钟保存高、低、收、当分钟量额、当时累计 VWAP 和通达信方向金额。`high_retests` 列出同半场内的[试高对照及最早可见时间](../../strategies/analysis/volume-price/signal-evidence.md#分钟方向与再攻对照)。分笔缓存 `intraday-ticks-v2` 在同一次分笔扫描中归集分钟金额，旧缓存不混用。午休不补点，缺量后累计均价留空。`expansions` 按半场开盘起完整 5 分钟窗记录环比显著放量及其当时价格。
 - `periods.60m` 只取本半场最近 60 分钟，最早在 10:30、14:00 形成。`quarter_1` 至 `quarter_4` 从该窗起点顺序拆分。起价取前一分钟收价，半场首窗取首分钟开价。缺少等长前窗只影响环比和加速度。原 `flows` 仍是截止前最近三个相邻 5 分钟段。
 - `change_bp` 为带符号涨跌基点。总额、买盘、卖盘各自的每亿元读数为 `bp_per_100m_cny`、`buy_bp_per_100m_cny`、`sell_bp_per_100m_cny`。买侧用涨跌基点，卖侧取反，再除以同窗相应主动成交额（亿元）。方向按通达信聚合分笔估算，校验分页和成交分钟覆盖。缺分笔或方向不明时保留独立量价，某一侧金额为零或不足窗内最低价一手时仅停算该侧。各项缺口见对应 `*_gap`。
 

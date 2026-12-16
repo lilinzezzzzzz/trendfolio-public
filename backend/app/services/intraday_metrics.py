@@ -71,7 +71,7 @@ async def collect_metrics(
     first = min([*days, *ranges, day])
     calendar = sessions[max(0, sessions.index(first) - 1) : sessions.index(day) + 1]
     identity = {
-        "format": "intraday-metrics-v3" if extended else "intraday-metrics-v2",
+        "format": "intraday-metrics-v4" if extended else "intraday-metrics-v2",
         "extended": extended,
         "sessions": days,
         "evidence_sha256": receipt["evidence_sha256"],
@@ -173,6 +173,9 @@ async def collect_metrics(
                         gaps.append(trend["previous_gap"])
                     if any(p.get("flow_gap") for p in periods.values()):
                         gaps.append("部分时段分笔覆盖不足")
+                        cacheable = False
+                    if any(p.get("flow_gap") for p in trend["path"]):
+                        gaps.append("部分分钟主动成交待核实")
                         cacheable = False
                     if any(p.get("buy_gap") or p.get("sell_gap") for p in periods.values()):
                         gaps.append("部分时段推动能力待核实")

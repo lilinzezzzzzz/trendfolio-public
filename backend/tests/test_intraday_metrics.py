@@ -163,6 +163,9 @@ def test_motion_and_tick_boundaries() -> None:
         include_levels=True,
     )
     assert stats["levels"] == {"1.0": 400}
+    assert list(stats["by_minute"]) == ["13:07", "13:08", "13:13", "13:17"]
+    assert stats["by_minute"]["13:07"]["buy_cny"] == 100
+    assert stats["by_minute"]["13:08"]["sell_cny"] == 100
     flows = list(stats["by_recent_window"].values())
     assert [r["net_amount_cny"] for r in flows] == [100, -100, 0]
     assert [r["buy_ratio_pct"] for r in flows] == [100, 0, 50]
@@ -401,6 +404,9 @@ def test_web_collect_and_replay_without_leaking_private_evidence(ready, monkeypa
     assert data["status"] == "partial"
     assert data["windows"]["30m"]["periods"]["20d"]["valid_count"] == 20
     assert len(data["flows"]) == 3 and all(row["reason"] for row in data["flows"])
+    assert data["trend"]["path"][0]["flow_gap"]
+    assert data["trend"]["path"][0]["buy_cny"] is None
+    assert data["trend"]["high_retests"] == []
     assert data["motion"][0]["speed"] == 0
     turnover = data["turnover"]
     assert len(turnover["fund_shares"]["observations"]) == 21

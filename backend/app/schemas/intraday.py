@@ -4,6 +4,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domain.intraday_retests import HighRetest
 from app.schemas.turnover import TurnoverReport
 
 
@@ -65,6 +66,11 @@ class IntradayPoint(BaseModel):
     volume_shares: float | None = None
     amount_cny: float | None = None
     vwap: float | None = None
+    buy_cny: float | None = None
+    sell_cny: float | None = None
+    neutral_cny: float | None = None
+    net_amount_cny: float | None = None
+    flow_gap: str | None = None
 
 
 class TrendPeriod(BaseModel):
@@ -127,6 +133,7 @@ class IntradayTrend(BaseModel):
     periods: dict[str, TrendPeriod]
     path: list[IntradayPoint]
     expansions: list[IntradayExpansion]
+    high_retests: list[HighRetest] | None = None
 
 
 class VolumePhase(VolumeSample):
