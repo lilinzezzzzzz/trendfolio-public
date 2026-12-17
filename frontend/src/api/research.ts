@@ -1,7 +1,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { api } from '@/api/client';
-import type { AgentTask } from '@/api/agent';
+import { requestAgentTask } from '@/api/agent';
 import type {
   MaterialInventory,
   MaterialUpdateResult,
@@ -33,7 +33,7 @@ export const submitTargetResearch = (
   input: TargetResearchSubmission,
   signal: AbortSignal,
 ) =>
-  api<AgentTask>(`${targetResearchPath(symbol)}/tasks`, {
+  requestAgentTask(`${targetResearchPath(symbol)}/tasks`, input, {
     method: 'POST',
     body: JSON.stringify(input),
     signal,

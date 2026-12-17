@@ -142,3 +142,148 @@ test('原提交回执丢失且重试被拒绝后仍可按原标识恢复', async
   }
   expect(submissions).toHaveLength(2);
 });
+
+const running: Task = { ...completed, status: 'running', last_seq: 1, conversation_id: null };
+const cancelled: Task = { ...completed, status: 'cancelled', conversation_id: null };
+const taskUrl = `${taskRoute}?task=${taskId}`;
+const snapshotPath = `**/api/v1/agent/tasks/${taskId}`;
+const eventsPath = `${snapshotPath}/events?*`;
+function stateLine(task: Task) {
+  return JSON.stringify({ type: 'state', seq: task.last_seq, task }) + '\n';
+}
+
+test('任务流格式错误后保留回执，手动重连核对快照后再恢复订阅', async ({ page }) => {
+  await mockConnection(page);
+  const receipt = { task_scope_id: scope, client_request_id: followUpTaskId };
+  await page.addInitScript(
+    ({ key, receipt }) => sessionStorage.setItem(key, JSON.stringify(receipt)),
+    {
+      key: receiptKey,
+      receipt,
+    },
+  );
+  let submissions = 0;
+  await page.route('**/api/v1/agent/tasks', (route) => {
+    submissions++;
+    return route.abort();
+  });
+  await page.route('**/api/v1/agent/tasks?*', (route) =>
+    route.fulfill({ json: { tasks: [running], next_cursor: null } }),
+  );
+  const cursors: string[] = [];
+  await page.route(snapshotPath, (route) => {
+    cursors.push('snapshot');
+    return route.fulfill({ json: { ...running, last_seq: 3 } });
+  });
+  await page.route(eventsPath, (route) => {
+    cursors.push(new URL(route.request().url()).search);
+    // 手动恢复时遇到网络中断，应自动沿用同一游标重连。
+    if (cursors.length === 3) return route.abort('failed');
+    const events =
+      cursors.length === 1
+        ? [
+            { type: 'state', seq: 2, task: { ...running, last_seq: 2 } },
+            { type: 'preview', version: 4, messages: [null] },
+          ]
+        : [
+            {
+              type: 'state',
+              seq: 4,
+              task: { ...cancelled, last_seq: 4 },
+            },
+          ];
+    return route.fulfill({
+      contentType: 'application/jsonl',
+      body: events.map((event) => JSON.stringify(event) + '\n').join(''),
+    });
+  });
+  await page.goto(`${taskRoute}?task=${taskId}`);
+  await expect(page.getByText('任务事件格式无效。', { exact: true })).toBeVisible();
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), receiptKey)).toBe(
+    JSON.stringify(receipt),
+  );
+  await page.getByRole('button', { name: '重新连接任务' }).click();
+  await expect(page.getByText('任务已取消', { exact: true })).toBeVisible();
+  expect(cursors).toEqual(['?after_seq=1', 'snapshot', '?after_seq=3', '?after_seq=3']);
+  expect(submissions).toBe(0);
+});
+
+test('末行中断仅重连已确认的状态游标，不需要手动操作', async ({ page }) => {
+  await mockConnection(page);
+  await page.route(snapshotPath, (route) => route.fulfill({ json: running }));
+  const cursors: string[] = [];
+  await page.route(eventsPath, (route) => {
+    cursors.push(new URL(route.request().url()).search);
+    const body =
+      cursors.length === 1
+        ? stateLine({ ...running, last_seq: 2 }) + '{"type":"sta'
+        : stateLine(cancelled);
+    return route.fulfill({ contentType: 'application/jsonl', body });
+  });
+  await page.goto(taskUrl);
+  await expect(page.getByText('任务已取消', { exact: true })).toBeVisible();
+  expect(cursors).toEqual(['?after_seq=1', '?after_seq=2']);
+});
+
+test('历史事件持续跳号时，手动回查已终止的任务，不再回放错误事件', async ({ page }) => {
+  await mockConnection(page);
+  let reads = 0;
+  let streams = 0;
+  await page.route(snapshotPath, (route) =>
+    route.fulfill({ json: ++reads === 1 ? running : cancelled }),
+  );
+  await page.route(eventsPath, (route) => {
+    streams++;
+    return route.fulfill({ contentType: 'application/jsonl', body: stateLine(cancelled) });
+  });
+  await page.goto(taskUrl);
+  await expect(page.getByText('任务事件序号不连续。')).toBeVisible();
+  await page.getByRole('button', { name: '重新连接任务' }).click();
+  await expect(page.getByText('任务已取消', { exact: true })).toBeVisible();
+  expect([reads, streams]).toEqual([2, 1]);
+});
+
+test('流结束后拒绝错误任务的快照，保留原地址，手动重试仍核对身份', async ({ page }) => {
+  await mockConnection(page);
+  let reads = 0;
+  const wrong = { ...running, task_id: followUpTaskId, last_seq: 2 };
+  await page.route(snapshotPath, (route) =>
+    route.fulfill({ json: [running, wrong, wrong, cancelled][reads++] }),
+  );
+  await page.route(eventsPath, (route) =>
+    route.fulfill({ contentType: 'application/jsonl', body: '' }),
+  );
+  const foreign: string[] = [];
+  await page.route(`**/api/v1/agent/tasks/${followUpTaskId}**`, (route) => {
+    foreign.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto(taskUrl);
+  const retry = page.getByRole('button', { name: '重新连接任务' });
+  await expect(page.getByText('任务快照无效或与当前任务不符。')).toBeVisible();
+  await retry.click();
+  await expect.poll(() => reads).toBe(3);
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(page.getByText('任务已取消', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp('task=' + taskId + '$'));
+  expect(foreign).toEqual([]);
+});
+
+test('连续半行中断没有状态进展时暂停，回查快照可恢复', async ({ page }) => {
+  await mockConnection(page);
+  let reads = 0;
+  let streams = 0;
+  await page.route(snapshotPath, (route) =>
+    route.fulfill({ json: ++reads === 1 ? running : cancelled }),
+  );
+  await page.route(eventsPath, (route) => {
+    streams++;
+    return route.fulfill({ contentType: 'application/jsonl', body: '{"type":' });
+  });
+  await page.goto(taskUrl);
+  await expect(page.getByText(/任务流多次提前结束/)).toBeVisible();
+  expect(streams).toBe(3);
+  await page.getByRole('button', { name: '重新连接任务' }).click();
+  await expect(page.getByText('任务已取消', { exact: true })).toBeVisible();
+});

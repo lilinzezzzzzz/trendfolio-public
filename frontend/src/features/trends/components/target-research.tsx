@@ -458,8 +458,13 @@ function TargetResearchFlow({
         </>
       )}
       <div role="status" className="meta">
-        {status}
+        {!flow.streamProblem && status}
       </div>
+      {flow.streamProblem && (
+        <Feedback tone="error" title={flow.streamProblem}>
+          <Button onClick={flow.resumeStream}>重新连接任务</Button>
+        </Feedback>
+      )}
       {flow.error && <Feedback tone="error" title={flow.error} />}
       {task?.error_message && <Feedback tone="error" title={task.error_message} />}
       {taskIsActive(task) && (

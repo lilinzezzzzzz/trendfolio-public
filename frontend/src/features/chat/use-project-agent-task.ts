@@ -20,6 +20,8 @@ import { ApiError } from '@/api/client';
 import { submitTargetResearch, type TargetResearchSubmission } from '@/api/research';
 
 const RETRY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_STALLED_STREAMS = 3;
+type StreamState = { status: 'following' | 'refreshing' } | { status: 'paused'; problem: string };
 
 type SubmissionReceipt = Pick<AgentTaskRequest, 'task_scope_id' | 'client_request_id'>;
 type ReceiptLookupStatus = 'checking' | 'complete' | 'missing';
@@ -101,6 +103,7 @@ function useAgentTask({
   const [lookupStatus, setLookupStatus] = useState<ReceiptLookupStatus>('checking');
   const [error, setError] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
+  const [stream, setStream] = useState<StreamState>({ status: 'following' });
   const [cancelling, setCancelling] = useState(false);
   const [pendingInput, setPendingInput] = useState<TaskRequest | null>(null);
   const pendingSince = useRef(0);
@@ -149,12 +152,14 @@ function useAgentTask({
       let outcome: ReceiptLookupStatus = 'complete';
       try {
         if (!scope || (previous && previous.task_scope_id !== scope)) return;
+        // 提交成功后写入 URL 会再次触发此 effect，已绑定的任务无需按回执重新选择。
+        if (previous && latestTask.current) return;
         const next = previous
           ? await lookupAgentTask(previous, controller.signal)
           : routeTaskId
-            ? await readAgentTask(routeTaskId, controller.signal)
+            ? await readAgentTask({ task_id: routeTaskId, task_scope_id: scope }, controller.signal)
             : conversationId
-              ? await findActiveConversationTask(conversationId, controller.signal)
+              ? await findActiveConversationTask(conversationId, scope, controller.signal)
               : undefined;
         if (canRestore()) {
           if (next) adopt(next);
@@ -172,14 +177,34 @@ function useAgentTask({
 
   const activeTaskId = taskIsActive(task) ? task?.task_id : undefined;
   useEffect(() => {
-    if (!activeTaskId) return;
+    if (!activeTaskId || stream.status === 'paused') return;
     const controller = new AbortController();
+    function pause(problem: string) {
+      setReconnecting(false);
+      setStream({ status: 'paused', problem });
+    }
+    async function refresh(current: AgentTask) {
+      const next = await readAgentTask(current, controller.signal);
+      if (controller.signal.aborted || latestTask.current?.task_id !== current.task_id) return;
+      adopt(next);
+    }
     async function follow(id: string) {
+      let stalled = 0;
       while (!controller.signal.aborted && taskIsActive(latestTask.current)) {
+        const current = latestTask.current;
+        if (!current || current.task_id !== id) return;
         try {
-          const afterSeq = latestTask.current?.last_seq ?? 0;
-          await subscribeAgentTask(id, afterSeq, controller.signal, (event) => {
-            if (controller.signal.aborted) return;
+          // 手动恢复先取权威快照，避免从同一游标反复回放坏事件。
+          if (stream.status === 'refreshing') {
+            await refresh(current);
+            if (!controller.signal.aborted) {
+              setStream({ status: 'following' });
+              setReconnecting(false);
+            }
+            return;
+          }
+          await subscribeAgentTask(current, controller.signal, (event) => {
+            if (controller.signal.aborted || latestTask.current?.task_id !== id) return;
             setReconnecting(false);
             if (event.type === 'state') adopt(event.task);
             else if (event.version > previewVersion.current) {
@@ -187,8 +212,13 @@ function useAgentTask({
               setPreview(event.messages);
             }
           });
-          if (!controller.signal.aborted && taskIsActive(latestTask.current)) {
-            adopt(await readAgentTask(id, controller.signal));
+          if (
+            !controller.signal.aborted &&
+            taskIsActive(latestTask.current) &&
+            latestTask.current?.task_id === id
+          ) {
+            await refresh(latestTask.current);
+            stalled = latestTask.current.last_seq > current.last_seq ? 0 : stalled + 1;
           }
         } catch (problem) {
           if (controller.signal.aborted) return;
@@ -200,8 +230,23 @@ function useAgentTask({
             void cache.invalidateQueries({ queryKey: agentConnection.queryKey });
             return;
           }
+          if (
+            stream.status === 'refreshing' ||
+            (problem instanceof ApiError &&
+              ['INVALID_STREAM', 'INVALID_TASK_SNAPSHOT', 'INVALID_JSON'].includes(problem.code))
+          ) {
+            pause(problemText(problem));
+            return;
+          }
+          if (problem instanceof ApiError && problem.code === 'STREAM_INTERRUPTED') {
+            stalled = latestTask.current?.last_seq === current.last_seq ? stalled + 1 : 0;
+          }
         }
         if (controller.signal.aborted || !taskIsActive(latestTask.current)) return;
+        if (stalled >= MAX_STALLED_STREAMS) {
+          pause('任务流多次提前结束，请重新连接任务。');
+          return;
+        }
         setReconnecting(true);
         // Yield before reconnecting, including after an empty or prematurely closed stream.
         await new Promise<void>((resolve) => window.setTimeout(resolve, 1000));
@@ -209,7 +254,7 @@ function useAgentTask({
     }
     void follow(activeTaskId);
     return () => controller.abort();
-  }, [activeTaskId, adopt, cache]);
+  }, [activeTaskId, adopt, cache, stream.status]);
 
   const terminal = task && !taskIsActive(task) ? task : null;
   useEffect(() => {
@@ -233,6 +278,7 @@ function useAgentTask({
     setPendingInput(input);
     setSubmitting(true);
     setError('');
+    setStream({ status: 'following' });
     setReconnecting(false);
     let accepted = false;
     let outcome: ReceiptLookupStatus = 'complete';
@@ -314,8 +360,9 @@ function useAgentTask({
     cancelCommand.current = controller;
     setCancelling(true);
     try {
-      const next = await cancelAgentTask(current.task_id, controller.signal);
-      if (!controller.signal.aborted) adopt(next);
+      const next = await cancelAgentTask(current, controller.signal);
+      if (!controller.signal.aborted && latestTask.current?.task_id === current.task_id)
+        adopt(next);
     } catch (problem) {
       if (!controller.signal.aborted) setError(problemText(problem));
     } finally {
@@ -335,6 +382,11 @@ function useAgentTask({
     error,
     cancelling,
     reconnecting,
+    streamProblem: taskIsActive(task) && stream.status === 'paused' ? stream.problem : '',
+    resumeStream: () => {
+      setReconnecting(true);
+      setStream({ status: 'refreshing' });
+    },
     scopeChanged,
     submitting,
     unresolved,

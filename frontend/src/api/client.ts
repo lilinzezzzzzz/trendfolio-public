@@ -98,7 +98,7 @@ function assertValidTimeout(timeoutSeconds: number | undefined): number {
   return (timeoutSeconds ?? clientConfig.request_timeout_seconds) * 1000;
 }
 
-function parseJsonResponse(response: Response, rawText: string): unknown {
+export function parseJsonResponse(response: Response, rawText: string): unknown {
   const traceId = extractTraceIdFromHeaders(response.headers);
   const requestId = response.headers.get('x-request-id')?.trim() || traceId;
   if (!rawText.trim()) {
