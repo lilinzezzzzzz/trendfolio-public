@@ -24,7 +24,7 @@ FastAPI (127.0.0.1:8000)
   └── SQLAlchemy → SQLite / Alembic 迁移
 ```
 
-量价采集由用户通过网页或 CLI 手动触发。[采集服务](../../backend/app/services/volume_price.py)从 `strategies/analysis/volume-price/` 读取映射和规则原文，按标的、交易日、时段与上下文版本冻结分钟证据。Agent 据此填写报告模板并保存笔记。趋势预测使用同一套冻结行情与笔记机制，预测和验证各有自己的依据版本。[研究策略](../../strategies/README.md) · [存储与边界](research-context.md#存储与边界)
+量价采集由用户通过网页或 CLI 手动触发。[采集服务](../../backend/app/services/volume_price.py)从 `strategies/volume-price/` 读取映射和规则原文，按标的、交易日、时段与上下文版本冻结分钟证据。Agent 据此填写报告模板并保存笔记。趋势预测使用同一套冻结行情与笔记机制，预测和验证各有自己的依据版本。[研究策略](../../strategies/README.md) · [存储与边界](research-context.md#存储与边界)
 
 ## 后端目录与职责
 

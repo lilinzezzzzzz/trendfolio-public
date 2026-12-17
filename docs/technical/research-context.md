@@ -48,7 +48,7 @@ CLI 的 `context` 和 `prepare` 返回本次的 `frozen_path` 与 `context_versi
 
 研究备注可通过 `context_version` 关联原资料包，无需先创建报告。手动研究报告与笔记保留当时版本及证据；历史笔记可明确引用旧资料，不能把旧结论当作当前有效。旧报告未绑定版本时继续按原文查看，不自动关联今天的资料。
 
-Agent 使用资料包判断未来走势或验证既有预测时遵循 [ETF 趋势预测策略](../../strategies/analysis/trend-forecast/README.md)。十维正文和情景记录在研究笔记及其引用文件中；框架版本写入 `body`，不是资料包新增字段，也不替代 `strategy` 或参与现有 `context_version` 运算。外部消息、财报、资金与海外行情的适用日期和获取时间须单独留档，本地版本未变不保证外部证据仍然有效。
+Agent 使用资料包判断未来走势或验证既有预测时遵循 [ETF 趋势预测策略](../../strategies/trend-forecast/README.md)。十维正文和情景记录在研究笔记及其引用文件中；框架版本写入 `body`，不是资料包新增字段，也不替代 `strategy` 或参与现有 `context_version` 运算。外部消息、财报、资金与海外行情的适用日期和获取时间须单独留档，本地版本未变不保证外部证据仍然有效。
 
 A 股政策与两融属于按需人工核实的外部证据，当前资料包不自动补齐。政策文件的发布、生效、适用主体和后续修订，以及两融数据的资格、适用日、披露时间、单位和调整口径，随笔记证据留档；不要将其视为已有自动采集字段。
 
@@ -102,6 +102,6 @@ sh backend/entrypoints/research.sh sync --force
 
 ### 盘中研究的实现边界
 
-应用午间快照提供报价时点的价格。用户请求量价复盘后，Agent 调用[量价采集 CLI](../../strategies/analysis/volume-price/market-data.md#手动采集一个时段)取得连续分钟线、上一交易日同一时段量比和同窗对照行情。回执中的 `evidence_file` 指向冻结的分钟证据，其中的 `market_evidence_file` 指向所绑定上下文的日线与交易日历。分钟数据来源和有效性检查见[盘中数据与读取来源](../../strategies/analysis/volume-price/market-data.md#盘中数据与读取来源)。
+应用午间快照提供报价时点的价格。用户请求量价复盘后，Agent 调用[量价采集 CLI](../../strategies/volume-price/market-data.md#手动采集一个时段)取得连续分钟线、上一交易日同一时段量比和同窗对照行情。回执中的 `evidence_file` 指向冻结的分钟证据，其中的 `market_evidence_file` 指向所绑定上下文的日线与交易日历。分钟数据来源和有效性检查见[盘中数据与读取来源](../../strategies/volume-price/market-data.md#盘中数据与读取来源)。
 
 新闻、公告等补充证据由 Agent 按研究问题核实，并记录实际来源与披露时间。上下文中的笔记及上游文字只作为研究输入。

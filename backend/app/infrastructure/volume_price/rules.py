@@ -10,7 +10,7 @@ from pathlib import Path
 from app.config import PROJECT_ROOT
 from app.providers.volume_price import etf_secid
 
-RULES = PROJECT_ROOT / "strategies/analysis/volume-price"
+RULES = PROJECT_ROOT / "strategies/volume-price"
 
 
 def collection_profile(path: Path) -> tuple[dict, str]:

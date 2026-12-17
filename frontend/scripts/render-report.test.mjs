@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cp, mkdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-import { renderReportFile } from '../../strategies/analysis/volume-price/templates/render-report.mjs';
+import { renderReportFile } from '../../strategies/volume-price/templates/render-report.mjs';
 
 const CONTEXT_VERSION = 'a'.repeat(64);
 
@@ -79,12 +82,66 @@ function extractEmbeddedJson(html) {
 }
 
 async function prepareDirs(fixture) {
-  const { mkdir } = await import('node:fs/promises');
   await mkdir(fixture.distDir, { recursive: true });
   await mkdir(fixture.workDir, { recursive: true });
   writeFileSync(join(fixture.distDir, 'volume-price-report.css'), fixture.css, 'utf8');
   writeFileSync(join(fixture.distDir, 'volume-price-report.iife.js'), fixture.script, 'utf8');
 }
+
+test('量价报告命令从策略目录定位默认的前端构建产物', async (context) => {
+  const fixture = createFixtureDir(context);
+  const project = join(fixture.dir, 'nested', 'repo');
+  fixture.distDir = join(project, 'frontend', 'dist-report');
+  fixture.workDir = join(project, 'work');
+  await prepareDirs(fixture);
+  const renderer = 'strategies/volume-price/templates/render-report.mjs';
+  await cp(new URL(`../../${renderer}`, import.meta.url), join(project, renderer));
+  // 用不同深度的目录别名启动，报告从实际归档位置打开时也必须能加载资源。
+  const alias = join(fixture.dir, 'project');
+  await symlink(project, alias, 'dir');
+  writeJson(join(fixture.workDir, 'input.json'), {
+    symbol: '588170',
+    name: '合成测试ETF',
+    session: 'midday',
+    tradeDate: '2026-11-27',
+    cutoff: '11:30',
+  });
+  const output = join(alias, 'work', 'report.html');
+  execFileSync(process.execPath, [join(alias, renderer), 'input.json', output], {
+    cwd: fixture.workDir,
+  });
+  const html = readFileSync(join(fixture.workDir, 'report.html'), 'utf8');
+  assert.ok(html.includes('href="../frontend/dist-report/volume-price-report.css"'));
+  assert.ok(html.includes('src="../frontend/dist-report/volume-price-report.iife.js"'));
+});
+
+test('趋势报告命令从策略目录加载共享渲染器并内联模板资源', async (context) => {
+  const { dir } = createFixtureDir(context);
+  const script = fileURLToPath(
+    new URL('../../strategies/trend-forecast/templates/render-report.mjs', import.meta.url),
+  );
+  const data = {
+    kind: 'review',
+    symbol: '588170',
+    name: '合成测试ETF',
+    summary: '合成复核',
+    framework: 'synthetic',
+    contextVersion: CONTEXT_VERSION,
+    cutoff: '2026-11-27T15:00:00+08:00',
+    generatedAt: '2026-11-27T16:00:00+08:00',
+    review: {
+      stage: 'expiry',
+      observedWindow: '合成时段',
+      checks: [{ item: '合成指标', original: '持平', actual: '持平', verdict: '符合' }],
+    },
+  };
+  writeJson(join(dir, 'input.json'), data);
+  execFileSync(process.execPath, [script, 'input.json', 'report.html'], { cwd: dir });
+  const html = readFileSync(join(dir, 'report.html'), 'utf8');
+  assert.deepEqual(extractEmbeddedJson(html), data);
+  assert.ok(html.includes('<style>') && html.includes('<script>'));
+  assert.ok(!html.includes('./report.css') && !html.includes('./report.js'));
+});
 
 test('auto-fills recentWindows and chart for intraday and midday with supplemental merge', async (context) => {
   for (const [slot, cutoff, minutes] of [

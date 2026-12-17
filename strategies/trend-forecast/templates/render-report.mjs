@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { writeHtmlReport } from '../../../_shared/write-html-report.mjs';
+import { writeHtmlReport } from '../../_shared/write-html-report.mjs';
 
 const [inputPath, outputPath, ...extraArgs] = process.argv.slice(2);
 const hasText = (value) => typeof value === 'string' && value.trim().length > 0;

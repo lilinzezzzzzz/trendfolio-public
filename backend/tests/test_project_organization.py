@@ -68,7 +68,8 @@ def test_startup_failure_disposes_engine_and_releases_database_lock(settings, mo
         "backend/app/infrastructure",
         "backend/app/infrastructure/http",
         "frontend/scripts",
-        "strategies/analysis/volume-price",
+        "strategies/trend-forecast",
+        "strategies/volume-price",
     ],
 )
 def test_source_entrypoints_cannot_be_used_as_public_output(tmp_path, directory):
