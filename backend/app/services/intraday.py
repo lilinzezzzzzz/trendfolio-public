@@ -87,6 +87,7 @@ class PreparedCollection:
                 settings,
                 evidence,
                 path,
+                evidence_sha256=receipt["evidence_sha256"],
                 refresh=options.refresh,
                 metric_ticks=ticks,
             )

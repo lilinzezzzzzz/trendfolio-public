@@ -22,21 +22,40 @@ Agent 按用户请求执行研究并留档。标的详情向 Codex 传递单标�
 
 CLI 和网页共用[量价用例](../../backend/app/services/intraday.py)。`VolumeRequest` 在请求开始时确定截止时间和连续竞价分钟，选取冻结上下文、计算[波段窗口](../../backend/app/domain/trading_windows.py)和采集行情均使用这组分钟。释放自动读事务后，[WindowCollector](../../backend/app/services/volume_price.py) 按请求绑定标的、上下文与采集规则。日终在连续竞价窗口之外单独核对收盘集合竞价。
 
-- [采集规则](../../backend/app/infrastructure/volume_price/rules.py)读取标的与指数映射、份额变更和时段规则，同一份原文用于归档和计算指纹。
-- [证据归档](../../backend/app/infrastructure/volume_price/archive.py)按绑定指纹加锁。命中时校验索引和文件，未命中时在锁内采集并保存。仅完整证据写入复用索引，普通日终按日更新，扩展日终按请求独立保存。
+- [采集规则](../../backend/app/infrastructure/volume_price/rules.py)从同一批文件中提取生效配置与规则原文。[标的](../../strategies/volume-price/instruments/README.md)和[指数](../../strategies/volume-price/indices/README.md)的说明文字不参与采集版本计算。
+- [证据归档](../../backend/app/infrastructure/volume_price/archive.py)按绑定指纹加锁，常规日终因共用 `close/evidence.json` 改按标的和交易日加锁。命中时校验索引和文件，未命中时在锁内采集并保存。仅完整证据写入复用索引，普通日终按日更新，扩展日终按请求独立保存。
 - [分钟选源](../../backend/app/services/volume_price_sources.py)分别处理标的行情与对照行情的降级。[量价计算](../../backend/app/domain/volume_price.py)共用价格和同窗比较口径，滚动窗口不跨午休，午后整段以午收为基准。
 - CLI 通过 [collect_supplemental](../../backend/app/services/volume_price_supplemental.py) 关联主请求，独立采集分笔、资金流、快照和披露。历史盘中回放跳过实时快照。
 
+### 量价证据的版本与复用
+
+- **采集版本。** `minute-collection-v4` 的 `binding.collection_version` 对 `format`、`provider_settings_digest` 和 `collection_rules` 组成的对象计算 `json_sha256`。采集参数含指数代码和行情标识、备选开关、按选源顺序生效的备选行情标识，以及去重排序的份额变更日期。未知日期列表与已核实无变更分开处理。改变计算口径时应更新格式版本。
+- **判断与模板版本。** 对归档原文逐文件计算 SHA-256，再按相对路径分组，对各组的路径和哈希映射计算 `json_sha256`。模板版本覆盖 `templates/` 下的共用规范和当期模板，以及[量价报告](architecture.md#离线研究报告)的入口、证据匹配、图表、共用写入和日终发布脚本。快照中前端脚本路径相对项目根，策略文件路径相对 `strategies/volume-price/`。趋势报告代码与前端构建产物不参与量价模板指纹。其余文件组成判断版本，含标的和指数原文、量价入口、三份数据说明，以及仅盘中使用的信号、生命周期、量化证据和回放规则。`examples/` 不参与版本计算。
+- **冻结与校验。** 每次采集都将两组规则及版本与主请求 ID、主文件 SHA-256、采集版本一起冻结到主文件旁的 `rules/<内容摘要>.json`。文件名取整份快照的 `json_sha256`，回执的 `rule_snapshot.sha256` 校验实际文件字节。已有快照内容不符时拒绝覆盖。主证据命中时沿用原请求和主文件，按本次规则选择快照。指标使用主文件中的份额配置，附件仍按各自的身份和完整性条件复用。
+- **历史资料。** `minute-collection-v3` 的内嵌 `rules` 和 `binding.rule_revisions` 仅供核对原记录。新请求使用独立缓存键，首次按新版本采集。常规日终仍按日更新，其他历史请求不回写。留档示例见[量价策略本地留档](../guides/agent-workflow.md#量价策略本地留档)。
+
+### 日终报告发布
+
+常规日终的主证据、补充附件和报告共用 `close/.archive.lock` 文件上的 `flock` 排他锁。补充流程在锁内校验主文件 SHA-256 和请求 ID，再查缓存。网络请求在锁外执行，返回后重新加锁并复核主文件与缓存。若重采已替换主文件，旧请求不再写入。
+
+[发布脚本](../../frontend/scripts/reports/volume-price/publish_close.py)在 HTML 渲染完成后尝试同一把锁，锁忙直接失败。锁内核对主文件及附件的字节指纹，包括附件从缺失变为存在的情形。将主文件哈希、冒号与匹配附件的哈希拼接后计算 SHA-256，无匹配附件时冒号后留空。按该摘要在 `evidence/` 下发布原始字节副本。同一份内容复用已校验的副本，副本冲突时保留原件并报错。副本就绪后才替换 HTML。扩展日终在独立请求目录内使用相同流程。
+
+### 分钟行情来源
+
+- **标的。** 优先读取通达信 MAC 未复权分钟行情，按份计量，核对首分钟分笔并剔除开盘集合竞价。窗口或首分钟开价不足时尝试东方财富 `trends2`。仍缺当日完整窗口时补查分钟 K 线。K 线首分钟可能合并竞价，只保留可核实的价格，量比待核实。优先选取使用同一来源、覆盖完整且有开盘价的比较窗口。
+- **跟踪指数。** 先取东方财富 `push2` 一分钟 K 线（`secid` 取指数页行情标识，`klt=1`、`fqt=0`），失败或覆盖不足时尝试 `push2his` 的 `trends2`。按分钟结束时点对齐，保留原始点位和 `data_gate.comparison_gaps`。实际备选范围由标的配置决定。
+- **手工补取。** 可用 [AKShare ETF 分时接口](https://akshare.akfamily.xyz/data/fund/fund_public.html) `fund_etf_hist_min_em` 指定 `symbol`、`start_date`、`end_date`，使用 `period="1"` 和 `adjust=""` 读取未复权分钟行情。补查时按[备用来源要求](../../strategies/volume-price/data/evidence.md#连续分钟行情的备用来源)核对可比性和缺口。
+
 ## 盘中量价指标与回看
 
-标的详情的「盘中量价与历史回看」和 [CLI 完整采集](../guides/agent-workflow.md#盘中量价与历史回看)共用 [collect_metrics](../../backend/app/services/intraday_metrics.py)。主证据 `minute-collection-v3` 的 `recent_windows` 支持 5、15、30、60 分钟。`--historical-volume` 增加各窗和开盘累计的前 5/20 日分布。`--intraday-metrics` 进一步生成 `intraday-metrics-v4` 附件，以下字段在 CLI 的 `metrics.trend`、附件的 `report.trend` 和采集 API 的 `trend` 中对应。
+标的详情的「盘中量价与历史回看」和 [CLI 完整采集](../guides/agent-workflow.md#盘中量价与历史回看)共用 [collect_metrics](../../backend/app/services/intraday_metrics.py)。主证据的 `recent_windows` 支持 5、15、30、60 分钟。`--historical-volume` 增加各窗和开盘累计的前 5/20 日分布。`--intraday-metrics` 进一步生成 `intraday-metrics-v4` 附件，以下字段在 CLI 的 `metrics.trend`、附件的 `report.trend` 和采集 API 的 `trend` 中对应。
 
 - `periods.since_open` 记录开盘至截止的连续竞价量价、分笔和推动能力。昨收只读冻结日线中上一实际交易日可比的原价。午后保留上午路径并单列 `morning`、`afternoon`。高低点取首次出现的分钟，同分钟内先后未知。
 - `path` 逐分钟保存高、低、收、当分钟量额、当时累计 VWAP 和通达信方向金额。`high_retests` 列出同半场内的[试高对照及最早可见时间](../../strategies/volume-price/signal-evidence.md#分钟方向与再攻对照)。分笔缓存 `intraday-ticks-v2` 在同一次分笔扫描中归集分钟金额，旧缓存不混用。午休不补点，缺量后累计均价留空。`expansions` 按半场开盘起完整 5 分钟窗记录环比显著放量及其当时价格。
 - `periods.60m` 只取本半场最近 60 分钟，最早在 10:30、14:00 形成。`quarter_1` 至 `quarter_4` 从该窗起点顺序拆分。起价取前一分钟收价，半场首窗取首分钟开价。缺少等长前窗只影响环比和加速度。原 `flows` 仍是截止前最近三个相邻 5 分钟段。
 - `change_bp` 为带符号涨跌基点。总额、买盘、卖盘各自的每亿元读数为 `bp_per_100m_cny`、`buy_bp_per_100m_cny`、`sell_bp_per_100m_cny`。买侧用涨跌基点，卖侧取反，再除以同窗相应主动成交额（亿元）。方向按通达信聚合分笔估算，校验分页和成交分钟覆盖。缺分笔或方向不明时保留独立量价，某一侧金额为零或不足窗内最低价一手时仅停算该侧。各项缺口见对应 `*_gap`。
 
-[换手率](../../strategies/volume-price/market-data.md#换手率的份额基准)在 CLI、附件、API 中分别对应 `metrics.turnover`、`report.turnover`、`turnover`。前 20 日同窗加上当日，需要从此前第 21 个交易日起取得份额。沪市按统计日查询，深市按标的每批最多 20 个交易日，最多并发 3 个请求，补取限时 25 秒。日终披露和完整指标按代码与统计日复用份额版本。波段起点、确认时间和覆盖日历参与附件缓存键，历史波段只扩展此前交易日的连续竞价分钟。
+[换手率](../../strategies/volume-price/data/indicators.md#换手率的份额基准)在 CLI、附件、API 中分别对应 `metrics.turnover`、`report.turnover`、`turnover`。前 20 日同窗加上当日，需要从此前第 21 个交易日起取得份额。沪市按统计日查询，深市按标的每批最多 20 个交易日，最多并发 3 个请求，补取限时 25 秒。日终披露和完整指标按代码与统计日复用份额版本。波段起点、确认时间和覆盖日历参与附件缓存键，历史波段只扩展此前交易日的连续竞价分钟。
 
 网页的 150 秒超时覆盖主证据和指标采集。即时 `quote_gap` 只追加到本次响应的缺口，历史回看沿用[冻结报告](../../backend/app/infrastructure/volume_price/intraday_archive.py)的状态。CLI 的完整指标回执单列报价回放，启用补充采集时由补充流程负责快照。
 

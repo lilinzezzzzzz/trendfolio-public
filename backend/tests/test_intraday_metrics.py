@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import shutil
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from app.domain.intraday import flow_ranges, price_motion, volume_phases
 from app.domain.trading_windows import history_days, window_minutes
 from app.domain.volume_windows import historical_windows
 from app.infrastructure.files import FileStorage
+from app.infrastructure.volume_price import rules as collection_rules
 from app.infrastructure.volume_price.intraday_archive import read_archive
 from app.infrastructure.volume_price.minute_cache import MinuteCache
 from app.providers.fund_shares import parse_shares
@@ -204,7 +206,9 @@ async def test_preserve_cache_on_disconnect(configured_settings, monkeypatch):
     assert sources.requests == {"tdx_connect": 1}
 
 
-async def test_opt_in_frozen_cache_and_defaults(configured_settings, monkeypatch):
+async def test_opt_in_frozen_cache_and_defaults(configured_settings, monkeypatch, tmp_path):
+    root = shutil.copytree(collection_rules.RULES, tmp_path / "rules")
+    monkeypatch.setattr(collection_rules, "RULES", root)
     context = {
         "context_version": "a" * 64,
         "calendar": {"sessions": [*SESSIONS, TODAY]},
@@ -233,8 +237,18 @@ async def test_opt_in_frozen_cache_and_defaults(configured_settings, monkeypatch
     old = Path(first["evidence_file"]).read_bytes()
     assert calls == [([DAYS[-1], TODAY], None)]
     assert "historical_volume" not in first["results"]
+    instrument = root / f"instruments/{SYMBOL}.md"
+    original = instrument.read_text()
     for hit in (False, True):
+        if hit:
+            (root / "signals.md").write_text("新判断")
+            (root / "templates/intraday.md").write_text("新模板")
         result = await base()
+        assert result["cache_hit"]
+        assert result["evidence_sha256"] == first["evidence_sha256"]
+        assert (result["rule_snapshot"] != first["rule_snapshot"]) is hit
+        # 主证据冻结后才发生份额配置变动。本次指标仍使用原口径。
+        instrument.write_text(original.replace("2026-07-06", TODAY))
         await collect_metrics(
             configured_settings,
             context,
@@ -243,6 +257,7 @@ async def test_opt_in_frozen_cache_and_defaults(configured_settings, monkeypatch
             refresh=False,
             live=False,
         )
+        instrument.write_text(original)
         assert result["metrics"]["cache_hit"] is hit
         assert result["external_requests"] == int(not hit)
         assert result["results"]["historical_volume"]["30m"]["status"] == "ready"
@@ -400,6 +415,7 @@ def test_web_collect_and_replay_without_leaking_private_evidence(ready, monkeypa
     result = ready.post(path + "/collect", json=request)
     assert result.status_code == 200
     data = result.json()
+    assert "rule_snapshot" not in data
     assert data["status"] == "partial"
     assert data["windows"]["30m"]["periods"]["20d"]["valid_count"] == 20
     assert len(data["flows"]) == 3 and all(row["reason"] for row in data["flows"])
@@ -533,6 +549,8 @@ async def test_cli_swing_reuses_metric_ticks_and_never_fetches_live_quotes(
         assert await workflow_cli.run_command(args, settings) == 0
     receipt = json.loads(capsys.readouterr().out)
     assert list(receipt)[-3:] == ["metrics", "supplemental", "quote_replay"]
+    snapshot = json.loads(Path(receipt["rule_snapshot"]["file"]).read_text())
+    assert snapshot["evidence_sha256"] == receipt["evidence_sha256"]
     assert receipt["metrics"]["status"] == "partial"
     assert receipt["metrics"]["quote_gap"] is None
     assert receipt["quote_replay"]["quotes"] == []

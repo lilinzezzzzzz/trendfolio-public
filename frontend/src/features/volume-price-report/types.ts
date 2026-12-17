@@ -144,6 +144,10 @@ export interface VolumePriceReportData {
   generatedAt?: string;
   strategy?: string;
   contextVersion?: string;
+  evidenceRequestId?: string;
+  evidenceMatched?: boolean;
+  evidenceSnapshot?: string;
+  hasSupplementalSnapshot?: boolean;
   evidenceMode?: string;
   status?: string;
   summary?: string;

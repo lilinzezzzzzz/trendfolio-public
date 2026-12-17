@@ -58,7 +58,7 @@ fallback_source = "sina"  # none 表示失败后不尝试其他来源
 
 [通达信 MAC 路由及复权说明](https://openbot-coder.github.io/pytdxdata/internals/routing/)与 [AKShare 接口文档](https://github.com/akfamily/akshare/blob/main/docs/data/fund/fund_public.md)说明相应协议与字段口径。公开节点可能延时或失效，取数仍须经过已收盘日期与日历完整性校验。
 
-量价 CLI 的连续分钟采集直接读取东方财富分时 HTTP 接口，可用配置中的通达信节点补取 ETF 分钟行情及竞价分笔。标的映射和指数备用名单随仓库策略维护。应用午间单点快照的主备选择只控制快照。[量价采集口径](../../strategies/volume-price/market-data.md#手动采集一个时段)
+量价 CLI 优先用通达信节点取 ETF 连续分钟行情与竞价分笔，按[分钟选源规则](service-layer.md#分钟行情来源)降级至东方财富。标的映射和指数备用名单随仓库策略维护。应用午间单点快照的主备选择只控制快照。[量价采集口径](../../strategies/volume-price/data/collection.md#手动采集一个时段)
 
 ### 缓存与手动触发
 

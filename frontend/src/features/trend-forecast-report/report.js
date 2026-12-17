@@ -1,3 +1,4 @@
+/* global document, window, getComputedStyle */
 const byId = (id) => document.getElementById(id);
 const reviewNames = { interim: '预测阶段复核', expiry: '预测到期验证', unknown: '预测复核' };
 const formatPrice = new Intl.NumberFormat('zh-CN', {

@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { renderReportFile } from '../../strategies/volume-price/templates/render-report.mjs';
+import { renderReportFile as renderTrend } from './reports/trend-forecast/render-report.mjs';
+import { applyEvidence } from './reports/volume-price/evidence.mjs';
+import { publishClose, renderReportFile } from './reports/volume-price/render-report.mjs';
 
 const CONTEXT_VERSION = 'a'.repeat(64);
 
@@ -88,14 +90,16 @@ async function prepareDirs(fixture) {
   writeFileSync(join(fixture.distDir, 'volume-price-report.iife.js'), fixture.script, 'utf8');
 }
 
-test('量价报告命令从策略目录定位默认的前端构建产物', async (context) => {
+test('量价报告命令从前端脚本目录定位默认构建产物', async (context) => {
   const fixture = createFixtureDir(context);
   const project = join(fixture.dir, 'nested', 'repo');
   fixture.distDir = join(project, 'frontend', 'dist-report');
   fixture.workDir = join(project, 'work');
   await prepareDirs(fixture);
-  const renderer = 'strategies/volume-price/templates/render-report.mjs';
-  await cp(new URL(`../../${renderer}`, import.meta.url), join(project, renderer));
+  const renderer = 'frontend/scripts/reports/volume-price/render-report.mjs';
+  await cp(new URL('./reports/', import.meta.url), join(project, 'frontend/scripts/reports'), {
+    recursive: true,
+  });
   // 用不同深度的目录别名启动，报告从实际归档位置打开时也必须能加载资源。
   const alias = join(fixture.dir, 'project');
   await symlink(project, alias, 'dir');
@@ -115,10 +119,10 @@ test('量价报告命令从策略目录定位默认的前端构建产物', async
   assert.ok(html.includes('src="../frontend/dist-report/volume-price-report.iife.js"'));
 });
 
-test('趋势报告命令从策略目录加载共享渲染器并内联模板资源', async (context) => {
+test('趋势报告命令从前端源码目录内联模板资源', async (context) => {
   const { dir } = createFixtureDir(context);
   const script = fileURLToPath(
-    new URL('../../strategies/trend-forecast/templates/render-report.mjs', import.meta.url),
+    new URL('./reports/trend-forecast/render-report.mjs', import.meta.url),
   );
   const data = {
     kind: 'review',
@@ -160,16 +164,24 @@ test('auto-fills recentWindows and chart for intraday and midday with supplement
           half_session: 'morning',
           available_half_minutes: 45,
           windows: {
-            '5m': { status: 'ready', start_minute: '10:11', end_minute: cutoff, trend: '上涨' },
+            '5m': {
+              status: 'ready',
+              start_minute: slot === 'intraday' ? '10:11' : '11:26',
+              end_minute: cutoff,
+              trend: '上涨',
+            },
           },
         },
       },
     });
     writeJson(join(fixture.workDir, 'evidence.json'), evidence);
     writeJson(join(fixture.workDir, 'supplemental-evidence.json'), {
+      ...evidence.binding,
       evidence_request_id: evidence.request_id,
       recent_windows: {
         '5m': {
+          start_minute: slot === 'intraday' ? '10:11' : '11:26',
+          end_minute: cutoff,
           order_flow: { status: 'ready', main_cny: 120000 },
           tdx_ticks: { buy_ratio_pct: 64.5, net_amount_cny: 80000 },
         },
@@ -222,13 +234,16 @@ test('auto-fills sessionBreakdown and chart for close reports', async (context) 
   });
   writeJson(join(fixture.workDir, 'evidence.json'), evidence);
   writeJson(join(fixture.workDir, 'supplemental-evidence.json'), {
+    ...evidence.binding,
     evidence_request_id: evidence.request_id,
     quote_snapshot: {
       status: 'ready',
-      parsed: { quote_time: '20261127161500', prev_close: 1.0, price: 1.03 },
+      parsed: { symbol: '588710', quote_time: '20261127161500', prev_close: 1.0, price: 1.03 },
     },
     session_breakdown: {
       full_day: {
+        start_minute: '09:31',
+        end_minute: '14:57',
         order_flow: { status: 'ready', main_cny: -500000 },
         tdx_ticks: { buy_ratio_pct: 48.2, net_amount_cny: -220000 },
       },
@@ -278,10 +293,11 @@ test('close reports overwrite in place and ignore quote snapshots from another d
   });
   writeJson(join(fixture.workDir, 'evidence.json'), evidence);
   writeJson(join(fixture.workDir, 'supplemental-evidence.json'), {
+    ...evidence.binding,
     evidence_request_id: evidence.request_id,
     quote_snapshot: {
       status: 'ready',
-      parsed: { quote_time: '20261130100000', prev_close: 1.2, price: 1.1 },
+      parsed: { symbol: '588710', quote_time: '20261130100000', prev_close: 1.2, price: 1.1 },
     },
   });
 
@@ -374,4 +390,375 @@ test('inline mode embeds assets and escapes closing tags case-insensitively', as
   assert.ok(!html.includes('"</SCRIPT>'), 'uppercase </SCRIPT> inside JS must be escaped');
   assert.ok(html.includes('<\\/style>'), 'escaped style marker should be present');
   assert.ok(html.includes('<\\/script><\\/script>'), 'escaped script markers should be present');
+});
+
+async function renderWithEvidence(context, evidence, { input, supplemental } = {}) {
+  const fixture = createFixtureDir(context);
+  await prepareDirs(fixture);
+  const { workDir, distDir } = fixture;
+  writeJson(join(workDir, 'evidence.json'), evidence);
+  if (supplemental) writeJson(join(workDir, 'supplemental-evidence.json'), supplemental);
+  const inputPath = join(workDir, 'input.json');
+  const outputPath = join(workDir, 'report.html');
+  writeJson(inputPath, {
+    symbol: '588710',
+    name: '合成测试ETF',
+    tradeDate: '2026-11-27',
+    session: 'intraday',
+    cutoff: '10:00',
+    contextVersion: CONTEXT_VERSION,
+    ...input,
+  });
+  await renderReportFile(inputPath, outputPath, { distDir });
+  return extractEmbeddedJson(readFileSync(outputPath, 'utf8'));
+}
+
+function intradayEvidence() {
+  return buildEvidence({
+    slot: 'intraday',
+    cutoff: '10:00',
+    minutes: ['09:31', '09:55', '10:00'],
+    extra: {
+      recent_windows: {
+        windows: {
+          '5m': { status: 'ready', start_minute: '09:56', end_minute: '10:00' },
+          '15m': { status: 'ready', start_minute: '09:46', end_minute: '10:00' },
+        },
+      },
+    },
+  });
+}
+
+test('10:00 盘中报告不从 11:30 午间证据补入已有图表的价格', async (context) => {
+  const evidence = buildEvidence({
+    slot: 'midday',
+    cutoff: '11:30',
+    minutes: ['09:31', '09:55', '11:30'],
+    extra: { recent_windows: { windows: {} } },
+  });
+  const chart = { series: ['588710 示例'], points: [{ time: '09:55', returns: [0] }] };
+  const result = await renderWithEvidence(context, evidence, { input: { chart } });
+  assert.deepEqual(result.chart, chart);
+  assert.equal(result.recentWindows, undefined);
+  assert.equal(result.evidenceMatched, false);
+  assert.match(result.gaps[0], /主证据/);
+});
+
+test('同一上下文和截止的不同主请求不能复用已指定的证据链接', async (context) => {
+  const evidence = intradayEvidence();
+  const first = await renderWithEvidence(context, evidence);
+  assert.equal(first.evidenceMatched, true);
+  assert.equal(first.evidenceRequestId, evidence.request_id);
+  await assert.rejects(
+    renderWithEvidence(
+      context,
+      { ...evidence, request_id: 'new' },
+      {
+        input: { evidenceRequestId: first.evidenceRequestId, evidenceMatched: true },
+      },
+    ),
+    /主证据/,
+  );
+});
+
+test('主证据任何绑定项不匹配都跳过自动补齐，保留手填字段', async (context) => {
+  for (const patch of [
+    { symbol: '588170' },
+    { trade_date: '2026-11-26' },
+    { context_version: 'b'.repeat(64) },
+    { slot: 'midday' },
+    { cutoff: '2026-11-27T10:01:00+08:00' },
+    { cutoff: '2026-11-26T10:00:00+08:00' },
+    { cutoff: '2026-11-27T10:00:00+00:00' },
+  ]) {
+    const evidence = intradayEvidence();
+    Object.assign(evidence.binding, patch);
+    const result = await renderWithEvidence(context, evidence, { input: { summary: '原摘要' } });
+    assert.equal(result.summary, '原摘要');
+    assert.equal(result.chart, undefined);
+    assert.equal(result.recentWindows, undefined);
+    assert.match(result.gaps[0], /主证据/);
+  }
+  const evidence = intradayEvidence();
+  evidence.expected_minutes.push('10:01');
+  assert.equal((await renderWithEvidence(context, evidence)).recentWindows, undefined);
+});
+
+test('有效证据只给本次预期分钟补价格，保留手填读数和窗口', async (context) => {
+  const evidence = intradayEvidence();
+  evidence.target.sessions['2026-11-27']['10:01'] = { close: 9 };
+  const chart = {
+    series: ['588710 示例'],
+    points: [{ time: '09:55' }, { time: '10:00', prices: [8] }, { time: '10:01' }],
+  };
+  const recentWindows = { windows: {} };
+  const result = await renderWithEvidence(context, evidence, { input: { chart, recentWindows } });
+  assert.deepEqual(result.recentWindows, recentWindows);
+  assert.deepEqual(
+    result.chart.points.map((point) => point.prices),
+    [[1.02], [8], undefined],
+  );
+});
+
+test('补充附件核对主请求与时点，分段起止不符时仅跳过对应窗口', async (context) => {
+  const evidence = intradayEvidence();
+  const supplemental = {
+    ...evidence.binding,
+    evidence_request_id: evidence.request_id,
+    recent_windows: {
+      '5m': { start_minute: '09:56', end_minute: '10:00', tdx_ticks: { net_amount_cny: 50 } },
+      '15m': { start_minute: '09:45', end_minute: '09:59', tdx_ticks: { net_amount_cny: 90 } },
+    },
+  };
+  const valid = await renderWithEvidence(context, evidence, { supplemental });
+  assert.equal(valid.recentWindows.windows['5m'].tdx_ticks.net_amount_cny, 50);
+  assert.equal(valid.recentWindows.windows['15m'].tdx_ticks, undefined);
+  assert.match(valid.gaps[0], /15m/);
+
+  for (const patch of [
+    { evidence_request_id: 'other' },
+    { slot: 'close' },
+    { cutoff: '2026-11-27T10:05:00+08:00' },
+    { context_version: undefined },
+    { symbol: '588170' },
+    { trade_date: '2026-11-26' },
+  ]) {
+    const result = await renderWithEvidence(context, evidence, {
+      supplemental: { ...supplemental, ...patch },
+    });
+    assert.deepEqual(result.recentWindows, evidence.recent_windows);
+    assert.equal(result.chart.points.length, 3);
+    assert.match(result.gaps[0], /补充附件/);
+  }
+});
+
+test('日终分段不复用错误截止的主证据，异标的报价不能提供昨收', async (context) => {
+  const evidence = buildEvidence({
+    slot: 'close',
+    cutoff: '15:00',
+    minutes: ['09:31', '14:57', '15:00'],
+    extra: { session_breakdown: { segments: {} } },
+  });
+  const input = { session: 'close', cutoff: '15:00' };
+  const supplemental = {
+    ...evidence.binding,
+    evidence_request_id: evidence.request_id,
+    quote_snapshot: {
+      status: 'ready',
+      parsed: { symbol: '588170', quote_time: '20261127160000', prev_close: 8 },
+    },
+  };
+  const result = await renderWithEvidence(context, evidence, { input, supplemental });
+  assert.equal(result.sessionBreakdown.daily_close.close, 1.03);
+  assert.equal(result.sessionBreakdown.daily_close.previous_close, null);
+  evidence.binding.cutoff = '2026-11-27T14:57:00+08:00';
+  const mismatched = await renderWithEvidence(context, evidence, { input, supplemental });
+  assert.equal(mismatched.sessionBreakdown, undefined);
+  assert.equal(mismatched.chart, undefined);
+});
+
+test('禁止备选时，缺少对齐的跟踪指数只保留标的单线', async (context) => {
+  const evidence = intradayEvidence();
+  evidence.comparison_policy = { allow_peer_fallback: false, index_secid: '1.000688' };
+  const matched = await renderWithEvidence(context, evidence);
+  assert.equal(matched.chart.series.length, 2);
+  evidence.comparison = null;
+  const result = await renderWithEvidence(context, evidence, { input: { chart: matched.chart } });
+  assert.deepEqual(result.chart.series, ['588710 合成测试ETF']);
+  assert.match(result.gaps[0], /000688/);
+});
+
+test('趋势预测报告内联日线图表与情景，转义脚本结束符并拒绝覆盖归档', async (context) => {
+  const { dir } = createFixtureDir(context);
+  const scenario = {
+    observation: '走势',
+    conditions: '条件',
+    invalidation: '失效',
+    checkAt: '收盘',
+  };
+  const data = {
+    kind: 'forecast',
+    symbol: '588170',
+    name: '合成测试ETF',
+    summary: '输入含 </script><script>alert(1)</script>',
+    framework: 'synthetic',
+    contextVersion: CONTEXT_VERSION,
+    cutoff: '2026-11-27T15:00:00+08:00',
+    generatedAt: '2026-11-27T16:00:00+08:00',
+    forecast: {
+      window: '合成期限',
+      checkAt: '到期收盘',
+      criterion: '相对基准',
+      scenarios: { base: scenario, improved: scenario, worse: scenario },
+      dailyChart: {
+        caption: '合成样本',
+        points: [
+          { date: '2026-11-26', close: 1 },
+          { date: '2026-11-27', close: 1.05 },
+        ],
+      },
+    },
+  };
+  const input = join(dir, 'forecast.json');
+  const output = join(dir, 'forecast.html');
+  writeJson(input, data);
+  await renderTrend(input, output);
+  const html = readFileSync(output, 'utf8');
+  assert.deepEqual(extractEmbeddedJson(html), data);
+  assert.ok(!html.includes('<script>alert(1)'));
+  assert.ok(!html.includes('./report.css') && !html.includes('./report.js'));
+  writeJson(input, { ...data, summary: '另一个版本' });
+  await assert.rejects(renderTrend(input, output), { code: 'EEXIST' });
+  assert.equal(readFileSync(output, 'utf8'), html);
+  assert.equal(
+    readdirSync(dir).some((file) => file.startsWith('.report-')),
+    false,
+  );
+});
+
+async function closeArchive(context) {
+  const fixture = createFixtureDir(context);
+  await prepareDirs(fixture);
+  const { workDir, distDir } = fixture;
+  const input = join(workDir, 'input.json');
+  const output = join(workDir, 'report.html');
+  const main = join(workDir, 'evidence.json');
+  const supplement = join(workDir, 'supplemental-evidence.json');
+  const data = {
+    symbol: '588710',
+    name: '合成ETF',
+    tradeDate: '2026-11-27',
+    session: 'close',
+    cutoff: '15:00',
+    contextVersion: CONTEXT_VERSION,
+  };
+  function refresh(id) {
+    const evidence = buildEvidence({
+      slot: 'close',
+      cutoff: '15:00',
+      minutes: ['09:31', '14:57', '15:00'],
+      extra: { request_id: id, session_breakdown: { segments: {} } },
+    });
+    writeJson(main, evidence);
+    writeJson(supplement, {
+      ...evidence.binding,
+      evidence_request_id: id,
+      quote_snapshot: {
+        status: 'ready',
+        parsed: { symbol: data.symbol, quote_time: '20261127160000', prev_close: 1 },
+      },
+    });
+    writeJson(input, { ...data, evidenceRequestId: id, summary: id });
+  }
+  refresh('first');
+  return {
+    workDir,
+    distDir,
+    input,
+    output,
+    main,
+    supplement,
+    data,
+    refresh,
+    render: () => renderReportFile(input, output, { distDir }),
+  };
+}
+
+test('日终重采后，旧报告引用的主证据与补充附件仍为原始字节', async (context) => {
+  const fixture = await closeArchive(context);
+  const { workDir, main, supplement, output } = fixture;
+  const originals = [main, supplement].map((path) => readFileSync(path));
+  await fixture.render();
+  const first = extractEmbeddedJson(readFileSync(output, 'utf8'));
+  fixture.refresh('second');
+  assert.match(first.evidenceSnapshot, /^[a-f0-9]{64}$/);
+  const snapshots = join(workDir, 'evidence', first.evidenceSnapshot);
+  assert.deepEqual(readFileSync(join(snapshots, 'evidence.json')), originals[0]);
+  assert.deepEqual(readFileSync(join(snapshots, 'supplemental-evidence.json')), originals[1]);
+  await fixture.render();
+  const second = extractEmbeddedJson(readFileSync(output, 'utf8'));
+  assert.notEqual(second.evidenceSnapshot, first.evidenceSnapshot);
+  assert.deepEqual(readFileSync(join(snapshots, 'evidence.json')), originals[0]);
+});
+
+test('过期或缺失的指定请求不能替换新日终报告，CLI 返回失败', async (context) => {
+  const fixture = await closeArchive(context);
+  const stale = readFileSync(fixture.input);
+  fixture.refresh('second');
+  await fixture.render();
+  const current = readFileSync(fixture.output);
+  writeFileSync(fixture.input, stale);
+  await assert.rejects(fixture.render(), /主证据/);
+  assert.deepEqual(readFileSync(fixture.output), current);
+  rmSync(fixture.main);
+  const cli = fileURLToPath(new URL('./reports/volume-price/render-report.mjs', import.meta.url));
+  assert.throws(
+    () => execFileSync(process.execPath, [cli, fixture.input, fixture.output], { stdio: 'pipe' }),
+    (error) => error.status === 1 && error.stderr.toString().includes('未找到指定请求的主证据'),
+  );
+  assert.deepEqual(readFileSync(fixture.output), current);
+});
+
+test('日终渲染后至发布前主证据变化、附件变化或晚到均拒绝替换', async (context) => {
+  const fixture = await closeArchive(context);
+  await fixture.render();
+  const current = readFileSync(fixture.output);
+  const temporary = join(fixture.workDir, 'staging.html');
+  writeFileSync(temporary, 'outdated');
+  for (const change of ['main', 'extra', 'late']) {
+    fixture.refresh('first');
+    if (change === 'late') rmSync(fixture.supplement);
+    const publication = await applyEvidence({ ...fixture.data }, fixture.workDir);
+    if (change === 'main') fixture.refresh('second');
+    else writeJson(fixture.supplement, { evidence_request_id: 'first', changed: true });
+    await assert.rejects(publishClose(temporary, fixture.output, publication), /渲染期间/);
+    assert.deepEqual(readFileSync(fixture.output), current);
+  }
+});
+
+test('同请求补采后保留两份证据快照，已有副本损坏时不覆盖报告', async (context) => {
+  const fixture = await closeArchive(context);
+  const initial = await fixture.render();
+  const oldDir = join(fixture.workDir, 'evidence', initial.evidenceSnapshot);
+  const original = readFileSync(join(oldDir, 'supplemental-evidence.json'));
+  const supplement = JSON.parse(original);
+  supplement.quote_snapshot.parsed.prev_close = 2;
+  writeJson(fixture.supplement, supplement);
+  const updated = await fixture.render();
+  assert.notEqual(updated.evidenceSnapshot, initial.evidenceSnapshot);
+  assert.deepEqual(readFileSync(join(oldDir, 'supplemental-evidence.json')), original);
+  const current = readFileSync(fixture.output);
+  const copy = join(fixture.workDir, 'evidence', updated.evidenceSnapshot, 'evidence.json');
+  writeFileSync(copy, 'corrupt');
+  await assert.rejects(fixture.render(), /副本校验失败/);
+  assert.equal(readFileSync(copy, 'utf8'), 'corrupt');
+  assert.deepEqual(readFileSync(fixture.output), current);
+  assert.equal(
+    readdirSync(fixture.workDir).some((name) => name.startsWith('.report-')),
+    false,
+  );
+});
+
+test('错绑的日终附件不进入报告副本，无绑定的手填报告不能覆盖归档', async (context) => {
+  const fixture = await closeArchive(context);
+  writeJson(fixture.supplement, { evidence_request_id: 'other' });
+  const data = await fixture.render();
+  assert.equal(data.hasSupplementalSnapshot, false);
+  assert.deepEqual(readdirSync(join(fixture.workDir, 'evidence', data.evidenceSnapshot)), [
+    'evidence.json',
+  ]);
+  const current = readFileSync(fixture.output);
+  writeJson(fixture.input, {
+    ...fixture.data,
+    contextVersion: undefined,
+    evidenceMatched: true,
+    evidenceSnapshot: 'fake',
+  });
+  await assert.rejects(fixture.render(), { code: 'EEXIST' });
+  assert.deepEqual(readFileSync(fixture.output), current);
+  const manual = await renderReportFile(fixture.input, join(fixture.workDir, 'manual.html'), {
+    distDir: fixture.distDir,
+  });
+  assert.equal(manual.evidenceMatched, false);
+  assert.equal(manual.evidenceSnapshot, undefined);
 });

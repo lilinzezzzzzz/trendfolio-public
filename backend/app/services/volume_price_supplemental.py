@@ -225,6 +225,7 @@ async def collect_supplemental(
     evidence: dict,
     evidence_path: Path,
     *,
+    evidence_sha256: str,
     include_disclosures: bool | None = None,
     refresh: bool = False,
     metric_ticks: dict | None = None,
@@ -232,10 +233,16 @@ async def collect_supplemental(
     """采集标准补充交叉验证资料并写入同目录 supplemental-evidence.json。"""
     storage = FileStorage(settings.research.storage_path(), settings.research.storage)
     archive = SupplementalArchive(storage, evidence_path)
-    if not refresh:
-        existing = archive.lookup(evidence["request_id"])
-        if existing is not None:
-            return _supplemental_receipt(existing, archive.path, cache_hit=True)
+    request_id = evidence["request_id"]
+
+    def verified_cache() -> dict | None:
+        archive.verify_main(request_id, evidence_sha256)
+        return None if refresh else archive.lookup(request_id)
+
+    async with archive.lock():
+        cached = verified_cache()
+        if cached is not None:
+            return _supplemental_receipt(cached, archive.path, cache_hit=True)
 
     collector = SupplementalCollector(evidence)
     async with market_client(settings.research.data) as client:
@@ -245,5 +252,10 @@ async def collect_supplemental(
             include_disclosures=include_disclosures,
             metric_ticks=metric_ticks,
         )
-    archive.save(payload)
-    return _supplemental_receipt(payload, archive.path, cache_hit=False)
+    # 网络采集期间主证据可能被刷新，或另一个调用已完成同一请求。
+    async with archive.lock():
+        cached = verified_cache()
+        if cached is not None:
+            return _supplemental_receipt(cached, archive.path, cache_hit=True)
+        archive.save(payload)
+        return _supplemental_receipt(payload, archive.path, cache_hit=False)

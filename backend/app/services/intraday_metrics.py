@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from time import perf_counter
 
 import httpx
@@ -19,7 +19,6 @@ from app.infrastructure.volume_price.intraday_archive import (
     load_main_evidence,
     save_quote,
 )
-from app.infrastructure.volume_price.rules import RULES, collection_profile
 from app.providers.fund_shares import share_history
 from app.providers.volume_price import MinuteSources, market_client
 from app.providers.volume_price_supplemental import SupplementalSources
@@ -59,12 +58,8 @@ async def collect_metrics(
     binding = evidence["binding"]
     symbol, day = binding["symbol"], binding["trade_date"]
     days = history_days(context, day)
-    profile, rule = collection_profile(RULES / "instruments" / f"{symbol}.md")
-    if rule != evidence["rules"].get(f"instruments/{symbol}.md", ""):
-        raise ValueError("标的规则已更新，请重新采集")
-    changes = profile.get("share_basis_changes")
-    if changes is not None:
-        changes = [date.fromisoformat(d).isoformat() for d in changes]
+    # 附件沿用主证据采集时的份额口径，避免采集途中配置变化导致同一请求混用版本。
+    changes = evidence["collection_rules"]["share_basis_changes"]
     times = evidence["continuous_minutes"]
     cutoff = datetime.fromisoformat(binding["cutoff"])
     sessions = context["calendar"]["sessions"]

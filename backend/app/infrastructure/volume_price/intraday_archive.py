@@ -111,7 +111,7 @@ def read_archive(storage: FileStorage, symbol: str, day: date) -> IntradayArchiv
 
 def supplemental_inputs(receipt: dict, extended: bool, slot: str) -> tuple[dict, Path, dict | None]:
     evidence_path = Path(receipt["evidence_file"])
-    evidence = json.loads(evidence_path.read_text())
+    evidence = load_main_evidence(receipt, receipt["context_version"])
     ticks = None
     if extended:
         attachment = receipt["metrics"]
@@ -132,6 +132,7 @@ def load_main_evidence(receipt: dict, context_version: str) -> dict:
     if (
         hashlib.sha256(raw).hexdigest() != receipt["evidence_sha256"]
         or context_version != binding["context_version"]
+        or receipt["request_id"] != evidence["request_id"]
     ):
         raise ValueError("主证据或上下文校验失败")
     return evidence
