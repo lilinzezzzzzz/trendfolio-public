@@ -164,6 +164,9 @@ async def test_concurrent_collection_freezes_once_and_validates_reuse(
     assert saved["data_gate"]["comparison_gaps"] == []
     assert saved["binding"]["context_version"] == "f" * 64
     assert saved["binding"]["history_days"] == [DAYS[-2]]
+    for name in ("market-data.md", "templates/midday.md"):
+        assert saved["rules"][name] == (volume_price.RULES / name).read_text()
+    assert "templates/intraday-signals.md" not in saved["rules"]
     saved["request_id"] = "synthetic-corruption"
     path.write_text(json.dumps(saved))
     with pytest.raises(ValueError, match="校验失败"):
@@ -201,7 +204,14 @@ async def test_intraday_replay_binds_signal_rules_and_reuses_only_matching_versi
     first = await collect()
     original = first.read_bytes()
     saved = json.loads(original)
-    for name in ("intraday-signals.md", "signal-evidence.md", "templates/signals.md", "replay.md"):
+    for name in (
+        "market-data.md",
+        "templates/output.md",
+        "intraday-signals.md",
+        "templates/intraday-signals.md",
+        "signal-evidence.md",
+        "replay.md",
+    ):
         source = (rules / name).read_text()
         assert saved["rules"][name] == source
         assert (
@@ -209,6 +219,7 @@ async def test_intraday_replay_binds_signal_rules_and_reuses_only_matching_versi
         )
 
     (rules / "examples.md").write_text("更新示例不改变判断规则")
+    (rules / "templates/intraday-signals-example.md").write_text("更新排版示例")
     assert await collect() == first
     (rules / "intraday-signals.md").write_text("更新判断规则")
     second = await collect()
@@ -1274,6 +1285,9 @@ async def test_close_slot_keeps_single_directory_and_updates_in_place(
     second_path = Path(second["evidence_file"])
     assert first_path == second_path
     assert first_path.parent.name == "close"
+    rules = json.loads(second_path.read_text())["rules"]
+    assert {"market-data.md", "post-close.md", "templates/close.md"} <= rules.keys()
+    assert "templates/midday.md" not in rules
     assert first["request_id"] != second["request_id"]
     day_dirs = [p.name for p in first_path.parent.parent.iterdir() if p.is_dir()]
     assert day_dirs == ["close"]

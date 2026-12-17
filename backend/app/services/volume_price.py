@@ -835,24 +835,23 @@ async def collect_window(
     changes = profile.get("share_basis_changes")
     if changes is not None:
         changes = [date.fromisoformat(s).isoformat() for s in changes]
-    slot_spec = "post-close.md" if slot == "close" else "intraday.md"
-    rule_names = [
-        "README.md",
-        "market-data.md",
-        slot_spec,
-        "templates/output.md",
-        f"templates/{slot}.md",
-    ]
+    rule_names = ["README.md", "market-data.md", "templates/output.md"]
     if slot == "intraday":
         # 盘中判断和历史回放共用同一套规则。教学样例不参与证据版本计算。
         rule_names.extend(
             [
                 "intraday-signals.md",
                 "signal-evidence.md",
-                "templates/signals.md",
+                "templates/intraday-signals.md",
                 "replay.md",
             ]
         )
+    elif slot == "midday":
+        rule_names.append("templates/midday.md")
+    elif slot == "close":
+        rule_names.extend(["post-close.md", "templates/close.md"])
+    else:
+        raise ValueError("未知的量价采集时段")
     for name in rule_names:
         rules[name] = (RULES / name).read_text()
     hashes = {n: hashlib.sha256(t.encode()).hexdigest() for n, t in rules.items()}
