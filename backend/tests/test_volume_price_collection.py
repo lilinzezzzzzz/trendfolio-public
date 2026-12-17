@@ -69,12 +69,10 @@ def test_frozen_rules_match_instrument_and_slot(symbol, index_code, changes, slo
         expected.update({"signals.md", "signal-evidence.md", "signal-lifecycle.md", "replay.md"})
     texts = {name: (root / name).read_text() for name in expected}
     scripts = collection_rules.REPORT_SCRIPTS
-    for path in [
-        scripts / "write-report.mjs",
-        *(scripts / "volume-price").glob("*.mjs"),
-        scripts / "volume-price/publish_close.py",
-    ]:
-        texts[f"frontend/scripts/reports/{path.relative_to(scripts)}"] = path.read_text()
+    for name in ("render-report.mjs", "evidence.mjs", "chart.mjs"):
+        texts[f"frontend/scripts/reports/volume-price/{name}"] = (
+            scripts / "volume-price" / name
+        ).read_text()
     assert rules.texts == texts
 
 
@@ -86,9 +84,18 @@ def test_report_source_changes_only_template_version(tmp_path, monkeypatch):
         return collection_rules.load_rules(collection_rules.RULES, "588170", "intraday")
 
     original = load()
-    (scripts / "trend-forecast/render-report.mjs").write_text("// unrelated")
-    assert load().snapshot() == original.snapshot()
-    for name in ("volume-price/evidence.mjs", "write-report.mjs", "volume-price/publish_close.py"):
+    for name in (
+        "trend-forecast/render-report.mjs",
+        "write-report.mjs",
+        "volume-price/publish-close.mjs",
+    ):
+        (scripts / name).write_text("// unrelated")
+        assert load().snapshot() == original.snapshot()
+    for name in (
+        "volume-price/evidence.mjs",
+        "volume-price/chart.mjs",
+        "volume-price/render-report.mjs",
+    ):
         before = load()
         (scripts / name).write_text("// updated")
         after = load()

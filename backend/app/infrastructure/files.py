@@ -6,11 +6,37 @@ import json
 import os
 import tempfile
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from app.research_settings import StorageSettings
+if TYPE_CHECKING:
+    from app.research_settings import StorageSettings
+
+
+@asynccontextmanager
+async def file_lock(
+    path: Path, *, wait_settings: StorageSettings | None = None
+) -> AsyncGenerator[None]:
+    """默认只尝试一次，提供等待配置时按超时和轮询间隔重试。"""
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if wait_settings is None:
+                    raise
+                if loop.time() - started >= wait_settings.lock_timeout_seconds:
+                    raise TimeoutError("研究文件正由另一个任务使用，等待已超过配置时限") from None
+                await asyncio.sleep(wait_settings.lock_poll_seconds)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 class FileStorage:
@@ -18,27 +44,8 @@ class FileStorage:
         self.directory = directory
         self._settings = settings
 
-    @asynccontextmanager
-    async def lock(self, path: Path, *, wait: bool = True) -> AsyncGenerator[None]:
-        deadline = asyncio.get_running_loop().time() + self._settings.lock_timeout_seconds
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as handle:
-            while True:
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if not wait:
-                        raise
-                    if asyncio.get_running_loop().time() >= deadline:
-                        raise TimeoutError(
-                            "研究文件正由另一个任务使用，等待已超过配置时限"
-                        ) from None
-                    await asyncio.sleep(self._settings.lock_poll_seconds)
-            try:
-                yield
-            finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+    def lock(self, path: Path, *, wait: bool = True) -> AbstractAsyncContextManager[None]:
+        return file_lock(path, wait_settings=self._settings if wait else None)
 
     def exists(self, path: Path) -> bool:
         return path.exists()

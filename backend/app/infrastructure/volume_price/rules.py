@@ -13,12 +13,10 @@ from app.utils.hashing import json_sha256
 
 RULES = PROJECT_ROOT / "strategies/volume-price"
 REPORT_SCRIPTS = PROJECT_ROOT / "frontend/scripts/reports"
-VOLUME_REPORT_FILES = (
-    "write-report.mjs",
+TEMPLATE_SCRIPTS = (
     "volume-price/render-report.mjs",
     "volume-price/chart.mjs",
     "volume-price/evidence.mjs",
-    "volume-price/publish_close.py",
 )
 
 
@@ -147,8 +145,8 @@ def load_rules(root: Path, symbol: str, slot: str) -> CollectionRules:
         raise ValueError("未知的量价采集时段")
     for name in rule_names:
         rules[name] = (root / name).read_text()
-    # 只冻结量价入口实际使用的源码，不读取趋势报告、构建产物或本地报告数据。
-    for name in VOLUME_REPORT_FILES:
+    # 仅冻结决定报告内容的脚本。进程调用、文件写入和归档锁不参与模板版本。
+    for name in TEMPLATE_SCRIPTS:
         rules[f"frontend/scripts/reports/{name}"] = (REPORT_SCRIPTS / name).read_text()
 
     return CollectionRules(

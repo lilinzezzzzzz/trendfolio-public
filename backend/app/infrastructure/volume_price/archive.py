@@ -5,11 +5,16 @@ import json
 from collections.abc import Iterator
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from app.infrastructure.files import FileStorage
-from app.infrastructure.volume_price.rules import CollectionRules
 from app.utils.hashing import file_sha256, json_sha256
+
+if TYPE_CHECKING:
+    from app.infrastructure.volume_price.rules import CollectionRules
+
+ARCHIVE_LOCK_NAME = ".archive.lock"
 
 
 class WindowArchive:
@@ -31,7 +36,7 @@ class WindowArchive:
     def lock(self) -> AbstractAsyncContextManager[None]:
         # 常规日终与补充附件、报告发布共用目录锁，不按版本拆锁。
         if self.daily:
-            return self.storage.lock(self.records / "close" / ".archive.lock")
+            return self.storage.lock(self.records / "close" / ARCHIVE_LOCK_NAME)
         return self.storage.lock(self.index_path.with_suffix(".lock"))
 
     def _path(self, identifier: str) -> Path:
@@ -131,7 +136,7 @@ class SupplementalArchive:
         self.path = evidence_path.parent / "supplemental-evidence.json"
 
     def lock(self) -> AbstractAsyncContextManager[None]:
-        return self.storage.lock(self.path.parent / ".archive.lock")
+        return self.storage.lock(self.path.parent / ARCHIVE_LOCK_NAME)
 
     def verify_main(self, request_id: str, expected_sha256: str) -> None:
         try:

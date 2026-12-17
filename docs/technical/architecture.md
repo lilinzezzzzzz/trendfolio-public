@@ -41,7 +41,7 @@ FastAPI (127.0.0.1:8000)
 | 业务专用基础设施 | `infrastructure/volume_price/` 管理量价规则、冻结证据和缓存，`infrastructure/agents/` 适配本机 Agent，`infrastructure/research_archive.py` 管理研究上下文与笔记 |
 | 纯计算与协议     | `backend/app/domain/` 负责规则与指标，`providers/` 负责外部行情协议                                                                                             |
 | 维护与迁移       | `backend/maintenance/` 执行备份、环境诊断与本地开发配置准备等维护，`backend/migrations/operations.py` 管理显式迁移操作，`development.py` 管理隔离重放与生成     |
-| 可执行入口       | `entrypoints/service.sh` 为唯一服务 Shell；API 入口、维护 CLI、研究 Shell 和共享启动器保留在 `backend/entrypoints/`；应用模块不反向导入入口                     |
+| 可执行入口       | `entrypoints/service.sh` 为唯一服务 Shell；API 入口、维护 CLI、研究 Shell、日终发布入口和共享启动器位于 `backend/entrypoints/`；应用模块不反向导入入口          |
 | 前端工程工具     | `frontend/scripts/` 提供公开配置桥接、类型生成、构建和隔离 E2E                                                                                                  |
 
 日常由单 worker FastAPI 托管构建后的 SPA。Shell 管理服务并执行原生 Uvicorn，应用 lifespan 管理数据库引擎、请求会话工厂和维护锁。请求使用应用配置，研究 CLI 使用独立会话与显式配置。依赖装配、配置快照与事务所有权见 [Service 层](service-layer.md)。
@@ -72,7 +72,9 @@ Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/globa
 
 - [量价入口](../../frontend/scripts/reports/volume-price/render-report.mjs)先[核对主证据及附件](../../frontend/scripts/reports/volume-price/evidence.mjs)，再按[指数对照策略](../../frontend/scripts/reports/volume-price/chart.mjs)准备图表。页面由 [React 报告](../../frontend/src/features/volume-price-report/main.tsx)渲染，使用 `frontend/dist-report/` 的样式和脚本，支持相对路径外链及 `--inline` 单文件模式。[量价命令和输入](../../strategies/volume-price/templates/output.md#生成-html-报告)
 - [趋势入口](../../frontend/scripts/reports/trend-forecast/render-report.mjs)校验预测或复核数据，将[静态页面](../../frontend/src/features/trend-forecast-report/report.html)、样式和浏览器脚本合并为离线 HTML。[趋势命令和输入](../../strategies/trend-forecast/templates/output.md#生成与留档)
-- [写入逻辑](../../frontend/scripts/reports/write-report.mjs)在目标目录生成临时文件。仅匹配到主证据的量价日终允许替换已有报告。[日终发布脚本](../../frontend/scripts/reports/volume-price/publish_close.py)通过 `uv run --offline --no-sync` 使用后端项目 Python，在[归档锁](service-layer.md#日终报告发布)内复核文件、保存副本并原子替换。其余报告只创建新文件。
+- [共用写入模块](../../frontend/scripts/reports/write-report.mjs)在目标目录生成临时 HTML。盘中、午间、趋势报告和未绑定主证据的手填报告只创建新文件。
+- 量价入口在读取证据前用 `realpath` 解析输出文件的父目录，保留末尾文件名。即使路径中有符号链接和 `..`，证据读取、资源外链、临时文件和最终发布也使用同一真实目录。
+- 匹配主证据的量价日终报告由 [Node 调用模块](../../frontend/scripts/reports/volume-price/publish-close.mjs)将临时文件和目标文件的绝对路径、证据摘要交给[后端 CLI](../../backend/entrypoints/publish_close.py)。[共享启动器](../../backend/entrypoints/backend.sh)离线运行 `entrypoints.publish_close`。该入口只处理参数与退出状态，不加载应用配置或访问数据库。[后端归档模块](../../backend/app/infrastructure/volume_price/report_archive.py)在[归档锁](service-layer.md#日终报告发布)内复核证据、保存副本并原子替换 HTML。
 
 ## 本地验证
 
