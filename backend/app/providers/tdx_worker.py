@@ -16,7 +16,7 @@ from pytdxdata.pool.connection import TdxConnection
 from app.providers.tdx_kline import PAGE_SIZE
 from app.providers.tdx_kline import VerifiedKlineCommand as DailyKlineCommand
 from app.research_settings import TdxSettings
-from app.schemas import MarketImport
+from app.schemas.market import MarketImport
 
 
 async def read_series(

@@ -14,7 +14,7 @@ from sqlalchemy import Column, Integer, MetaData, Table, Text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config import BACKEND_ROOT, Settings, load_settings
-from app.infra import database as database_module
+from app.infrastructure import database as database_module
 from app.models import Base
 from entrypoints import cli
 from migrations import operations

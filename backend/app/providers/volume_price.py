@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import math
+import re
 import struct
 from collections import Counter
 from datetime import date, datetime, time
@@ -15,11 +16,28 @@ from pytdxdata.protocol.commands.transaction import MacTransactionCmd
 
 from app.config import SHANGHAI
 from app.infrastructure.files import FileStorage
-from app.infrastructure.minute_cache import MinuteCache
+from app.infrastructure.volume_price.minute_cache import MinuteCache
 from app.providers.tdx_kline import PAGE_SIZE, VerifiedKlineCommand
 from app.research_settings import DataSettings
 
 HISTORY_PAGE_LIMIT = 32
+
+
+def tdx_feed(host: str, port: int) -> str:
+    return hashlib.sha256(f"{host}:{port}".encode()).hexdigest()[:16]
+
+
+def market_client(settings: DataSettings) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=settings.sources.eastmoney.timeout_seconds,
+        headers={"Referer": "https://quote.eastmoney.com/", "User-Agent": "Mozilla/5.0"},
+    )
+
+
+def etf_secid(symbol: str) -> str:
+    if not re.fullmatch(r"[15][0-9]{5}", symbol):
+        raise ValueError("仅支持沪深上市 ETF 的六位代码")
+    return f"{int(symbol.startswith('5'))}.{symbol}"
 
 
 class AuctionTicks(MacTransactionCmd):
@@ -205,7 +223,7 @@ class MinuteSources:
         market = int(symbol.startswith("5"))
         failures = []
         for server in self.settings.sources.tdx.servers:
-            feed = hashlib.sha256(f"{server.host}:{server.port}".encode()).hexdigest()[:16]
+            feed = tdx_feed(server.host, server.port)
             if history_feed is not None and feed != history_feed:
                 continue
             cache = MinuteCache(self.storage, feed, symbol)

@@ -7,7 +7,9 @@ from anyio import CancelScope
 from fastapi import APIRouter, Depends, Query, Request, Response
 from loguru import logger
 
+from app.dependencies import AgentServiceDep, AgentTaskServiceDep
 from app.errors import AppError
+from app.infrastructure.http.errors import status_for_error
 from app.schemas.agent import (
     AgentConnection,
     AgentConversationHistory,
@@ -26,8 +28,6 @@ from app.schemas.agent_task import (
     TaskScopeId,
 )
 from app.schemas.chat import ChatMessage, ChatReply
-from app.services.agent import AgentServiceDep
-from app.services.agent_tasks import AgentTaskServiceDep
 
 from .chat import wait_for_chat_reply
 
@@ -35,29 +35,13 @@ router = APIRouter(tags=["agent"])
 
 
 @router.get("/agent/connection", response_model=AgentConnection)
-async def get_agent_connection(
-    service: AgentServiceDep, tasks: AgentTaskServiceDep
-) -> AgentConnection:
-    connection = await service.connection()
-    if connection.harness is not None:
-        connection.task_scope_id = await tasks.connection_scope()
-        connection.task_submission_enabled = bool(
-            connection.task_scope_id and tasks.submissions_enabled
-        )
-    return connection
+async def get_agent_connection(tasks: AgentTaskServiceDep) -> AgentConnection:
+    return await tasks.connection()
 
 
 @router.put("/agent/connection", response_model=AgentConnection)
-async def configure_agent(
-    payload: AgentSelection, service: AgentServiceDep, tasks: AgentTaskServiceDep
-) -> AgentConnection:
-    connection = await service.configure(payload)
-    if connection.harness is not None:
-        connection.task_scope_id = await tasks.connection_scope()
-        connection.task_submission_enabled = bool(
-            connection.task_scope_id and tasks.submissions_enabled
-        )
-    return connection
+async def configure_agent(payload: AgentSelection, tasks: AgentTaskServiceDep) -> AgentConnection:
+    return await tasks.connection(payload)
 
 
 @router.get("/agent/conversations", response_model=AgentConversationPage)
@@ -79,28 +63,23 @@ async def get_agent_conversation(
 
 @router.post("/agent/messages", response_model=ChatReply)
 async def send_agent_message(
-    request: Request, payload: ChatMessage, service: AgentServiceDep, tasks: AgentTaskServiceDep
+    request: Request, payload: ChatMessage, tasks: AgentTaskServiceDep
 ) -> ChatReply | Response:
-    async def send() -> ChatReply:
-        async with tasks.legacy_slot() as progress:
-            return await service.send(payload, progress=progress)
-
-    return await wait_for_chat_reply(request, asyncio.create_task(send()))
+    return await wait_for_chat_reply(request, asyncio.create_task(tasks.send_message(payload)))
 
 
 async def agent_stream_events(
-    payload: ChatMessage, service: AgentServiceDep, tasks: AgentTaskServiceDep
+    payload: ChatMessage, tasks: AgentTaskServiceDep
 ) -> AsyncIterator[asyncio.Queue[AgentStreamEvent]]:
     queue: asyncio.Queue[AgentStreamEvent] = asyncio.Queue(maxsize=8)
 
     async def produce_events() -> None:
         terminal_event: AgentStreamCompleted | AgentStreamError
         try:
-            async with tasks.legacy_slot() as progress:
-                reply = await service.send(payload, publish=queue.put, progress=progress)
+            reply = await tasks.send_message(payload, publish=queue.put)
         except AppError as exc:
             terminal_event = AgentStreamError(
-                code=exc.code, message=exc.message, status_code=exc.status_code
+                code=exc.code, message=exc.message, status_code=status_for_error(exc)
             )
         except Exception as exc:
             logger.error("Agent stream failed ({})", type(exc).__name__)
@@ -157,11 +136,6 @@ async def list_agent_tasks(
     active: bool | None = None,
     cursor: UUID | None = None,
 ) -> AgentTaskPage:
-    if (task_scope_id is None and client_request_id is not None) or (
-        client_request_id is not None
-        and any(option is not None for option in (conversation_id, active, cursor))
-    ):
-        raise AppError("AGENT_TASK_QUERY_INVALID", "精确回查需要原范围和请求 ID。", 400)
     return await tasks.list(task_scope_id, client_request_id, conversation_id, active, cursor)
 
 

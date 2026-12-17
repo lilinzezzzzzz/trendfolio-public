@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from app.config import SHANGHAI, Settings
+from app.domain.trading_windows import swing_window
 from app.domain.turnover import turnover_report
 from app.domain.volume_windows import historical_windows
 from app.infrastructure.files import FileStorage
@@ -15,7 +16,6 @@ from app.providers.volume_price import MinuteSources
 from app.providers.volume_price_supplemental import SupplementalSources
 from app.schemas.turnover import ShareHistory, ShareObservation
 from app.services.historical_volume import expand_minutes
-from app.services.swing import swing_window
 from tests.test_intraday_metrics import DAYS, NOW, SESSIONS, SYMBOL, TODAY, frozen, grid
 
 CALENDAR = [*SESSIONS[-21:], TODAY]

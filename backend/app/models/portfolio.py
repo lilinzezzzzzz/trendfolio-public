@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.utils.database import JSONType
@@ -39,40 +39,7 @@ class HoldingsSnapshot(AppendOnlyModel):
     confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=False))
 
 
-class DailyBar(ModelMixin):
-    __tablename__ = "daily_bars"
-    __table_args__ = (UniqueConstraint("symbol", "trade_date", "adjustment"),)
-    symbol: Mapped[str] = mapped_column(String(6), index=True)
-    trade_date: Mapped[str] = mapped_column(String(10), index=True)
-    adjustment: Mapped[str] = mapped_column(String(8))
-    open: Mapped[str] = mapped_column(String(40))
-    high: Mapped[str] = mapped_column(String(40))
-    low: Mapped[str] = mapped_column(String(40))
-    close: Mapped[str] = mapped_column(String(40))
-    volume: Mapped[str] = mapped_column(String(40))
-    source: Mapped[str] = mapped_column(String(160))
-    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=False))
-
-
-class SyncRun(ModelMixin):
-    __tablename__ = "sync_runs"
-    symbol: Mapped[str] = mapped_column(String(6))
-    status: Mapped[str] = mapped_column(String(20))
-    detail: Mapped[str] = mapped_column(Text)
-
-
 class Preference(ModelMixin):
     __tablename__ = "preferences"
     key: Mapped[str] = mapped_column(String(20), unique=True)
-    payload: Mapped[dict[str, Any]] = mapped_column(JSONType())
-
-
-class CalendarRecord(ModelMixin):
-    __tablename__ = "trading_calendar"
-    key: Mapped[str] = mapped_column(String(20), unique=True)
-    payload: Mapped[dict[str, Any]] = mapped_column(JSONType())
-
-
-class ResearchReport(AppendOnlyModel):
-    __tablename__ = "research_reports"
     payload: Mapped[dict[str, Any]] = mapped_column(JSONType())

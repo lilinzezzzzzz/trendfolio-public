@@ -1,20 +1,27 @@
-import asyncio
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Path
 
-from app.resources import SettingsDep
-from app.services.materials import MaterialServiceDep
-from app.services.reports import ReportServiceDep
-from app.services.workflow import WorkflowServiceDep
-from app.services.workflow_data import WorkflowDataServiceDep
+from app.dependencies import (
+    MaterialServiceDep,
+    ReportServiceDep,
+    WorkflowDataServiceDep,
+    WorkflowServiceDep,
+)
 
-from ..errors import AppError
-from ..schemas.materials import MaterialInventory, PrepareMaterialInput
+from ..schemas.materials import MaterialInventory, MaterialPreparation, PrepareMaterialInput
+from ..schemas.reports import ReportSummary, ResearchExport, SnapshotReceipt
 from ..schemas.research import TrendAnalysis
-from ..schemas.responses import ReportSummary
-from ..schemas.workflow import AnalysisInput, ContextSelection, NoteInput
+from ..schemas.workflow import (
+    AnalysisInput,
+    AnalysisReceipt,
+    ContextSelection,
+    NoteInput,
+    NoteReceipt,
+    PortableContext,
+    PreparedContext,
+)
 
 router = APIRouter(tags=["research"])
 
@@ -24,12 +31,12 @@ async def get_trends(report_service: ReportServiceDep):
     return await report_service.trends()
 
 
-@router.get("/export")
+@router.get("/export", response_model=ResearchExport)
 async def export_context(report_service: ReportServiceDep) -> dict[str, Any]:
     return await report_service.export_context()
 
 
-@router.post("/reports", status_code=201)
+@router.post("/reports", status_code=201, response_model=SnapshotReceipt)
 async def snapshot_report(report_service: ReportServiceDep) -> dict[str, Any]:
     return await report_service.snapshot_report()
 
@@ -62,7 +69,7 @@ async def research_materials(materials: MaterialServiceDep):
     return await materials.inventory()
 
 
-@router.get("/workflow/context/versions/{version}/export")
+@router.get("/workflow/context/versions/{version}/export", response_model=PortableContext)
 async def export_context_version(
     version: Annotated[str, Path(pattern=r"^[0-9a-f]{64}$")],
     workflow: WorkflowServiceDep,
@@ -70,7 +77,7 @@ async def export_context_version(
     return workflow.portable_context(version)
 
 
-@router.post("/workflow/context/prepare")
+@router.post("/workflow/context/prepare", response_model=PreparedContext)
 async def prepare_research_context(
     workflow: WorkflowServiceDep,
     payload: ContextSelection | None = None,
@@ -79,23 +86,12 @@ async def prepare_research_context(
     return {"context": context}
 
 
-@router.post("/workflow/materials/prepare")
+@router.post("/workflow/materials/prepare", response_model=MaterialPreparation)
 async def prepare_research_material(
     payload: PrepareMaterialInput,
     data: WorkflowDataServiceDep,
-    materials: MaterialServiceDep,
-    settings: SettingsDep,
 ) -> dict[str, Any]:
-    try:
-        # 网页按标的一次补取，CLI 批量任务仍使用配置中的完整重试策略。
-        async with asyncio.timeout(settings.material_prepare_timeout_seconds):
-            collection = await data.sync(symbols=[payload.symbol], single_attempt=True)
-            inventory = await materials.fresh_inventory()
-            return {"collection": collection, "inventory": inventory}
-    except TimeoutError as exc:
-        raise AppError(
-            "COLLECTION_TIMEOUT", "本次补取超时；已有资料保留，请重新检查缺口后重试", 503
-        ) from exc
+    return await data.prepare_material(payload.symbol)
 
 
 @router.get("/workflow/reports")
@@ -108,14 +104,14 @@ async def workflow_report(report_id: UUID, workflow_service: WorkflowServiceDep)
     return await workflow_service.report(report_id)
 
 
-@router.post("/workflow/reports", status_code=201)
+@router.post("/workflow/reports", status_code=201, response_model=AnalysisReceipt)
 async def create_workflow_report(
     payload: AnalysisInput, workflow_service: WorkflowServiceDep
 ) -> dict[str, Any]:
     return await workflow_service.analyze_session(payload)
 
 
-@router.post("/workflow/notes", status_code=201)
+@router.post("/workflow/notes", status_code=201, response_model=NoteReceipt)
 async def create_workflow_note(
     payload: NoteInput, workflow_service: WorkflowServiceDep
 ) -> dict[str, Any]:

@@ -8,16 +8,17 @@ import pytest
 from sqlalchemy import event, select
 
 from app.composition import create_services
-from app.config import SHANGHAI, get_settings
+from app.config import SHANGHAI, get_settings, load_settings
 from app.dao.research import ResearchDao
 from app.errors import DomainError
 from app.infrastructure.files import FileStorage
 from app.models import LedgerEntry
 from app.providers.calendar import verified_calendar
 from app.providers.market import parse_sina_quote
-from app.schemas import MarketImport
+from app.schemas.market import MarketImport
 from app.schemas.workflow import AnalysisInput, NoteInput
 from app.utils.database import write_transaction
+from tests.helpers import read_config, save_config
 
 NOW = datetime(2026, 10, 23, 16, 0, tzinfo=SHANGHAI)
 
@@ -127,6 +128,66 @@ async def test_analysis_retry_and_conflicting_id(study):
     with pytest.raises(DomainError, match="同一研究请求ID"):
         (await run(study, "premarket", NOW))
     assert len(await create_services(study, get_settings()).workflow.reports()) == 1
+
+
+@pytest.mark.parametrize("change", ["scope", "market", "strategy", "calculation"])
+def test_report_retry_after_inputs_change(client, settings, monkeypatch, change: str) -> None:
+    path = "/api/v1/workflow/reports"
+    request = {"slot": "close", "request_id": "synthetic-report-retry"}
+    target = {"symbol": "515880", "name": "合成标的"}
+    if change == "market":
+        assert client.post("/api/v1/research-targets", json=target).status_code == 200
+    first = client.post(path, json=request)
+    assert first.status_code == 201
+    assert first.json()["created"] is True
+    original = first.json()["report"]
+
+    if change == "scope":
+        assert client.post("/api/v1/research-targets", json=target).status_code == 200
+    elif change == "market":
+        day = (datetime.now(SHANGHAI).date() - timedelta(days=1)).isoformat()
+        bar = {
+            "trade_date": day,
+            "open": "1",
+            "high": "1",
+            "low": "1",
+            "close": "1",
+            "volume": "100",
+        }
+        data = {
+            "source": "synthetic-retry",
+            "bars": [{**bar, "adjustment": adjustment} for adjustment in ("raw", "qfq")],
+        }
+        assert client.post("/api/v1/market/515880/import", json=data).status_code == 200
+    elif change == "strategy":
+        url = "/api/v1/strategies/default"
+        strategy = client.get(url).json()
+        update = {
+            "expected_generation": strategy["generation"],
+            "name": strategy["name"],
+            "description": strategy["description"],
+            "symbols": strategy["symbols"],
+            "markdown": "合成策略正文修订",
+        }
+        assert client.put(url, json=update).status_code == 200
+    else:
+        # 同步更新隔离配置文件与应用快照，确保进入幂等检查而非配置锁的变化检查。
+        config = read_config(settings.source_file)
+        params = config["research"]["strategy"]
+        params["confirmation_closes"] = 2 if params["confirmation_closes"] != 2 else 3
+        save_config(settings.source_file, config)
+        monkeypatch.setattr(client.app.state, "settings", load_settings(settings.source_file))
+
+    retry = client.post(path, json=request)
+    if change in {"scope", "market"}:
+        assert retry.status_code == 201
+        assert retry.json()["created"] is False
+        assert retry.json()["report"] == original
+    else:
+        assert retry.status_code == 409
+        assert "同一研究请求ID" in retry.json()["message"]
+    assert [row["id"] for row in client.get(path).json()] == [original["id"]]
+    assert client.get(f"{path}/{original['id']}").json() == original
 
 
 async def test_notes_plans_and_reviews_never_execute_trades(study):

@@ -13,9 +13,10 @@ from typing import Any, Literal
 import httpx
 
 from app.config import SHANGHAI
+from app.domain.market_time import daily_cutoff
 from app.errors import CollectionError, DomainError
 from app.research_settings import DataSettings
-from app.schemas import MarketImport
+from app.schemas.market import MarketImport
 from app.schemas.workflow import IntradayInput
 
 
@@ -59,11 +60,7 @@ class MarketDataProvider:
 
     async def daily(self, symbol: str, now: datetime) -> MarketImport:
         settings = self._settings.daily
-        end = (
-            now.date()
-            if now.time().replace(tzinfo=None) >= time(15, 15)
-            else now.date() - timedelta(days=1)
-        )
+        end = daily_cutoff(now)
         start = end - timedelta(days=settings.history_lookback_days)
         tdx = self._settings.sources.tdx
         eastmoney = self._settings.sources.eastmoney

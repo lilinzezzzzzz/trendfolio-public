@@ -45,7 +45,7 @@ class AgentTurnResult:
     reply: str = ""
 
 
-class LegacyAgentProgress(Protocol):
+class DirectSendProgress(Protocol):
     scope_id: str
 
     async def before_send(self, session_id: str) -> str: ...
@@ -93,7 +93,7 @@ class AgentHarness(Protocol):
         session_id: str | None,
         message: str,
         publish: PublishAgentEvent | None = None,
-        progress: LegacyAgentProgress | None = None,
+        progress: DirectSendProgress | None = None,
     ) -> AgentReply:
         """新建或核对并恢复会话，调用取消时中断当前回合。"""
         ...

@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.utils.database import new_async_session_maker
 
 from .config import Settings
-from .infra.database import check_database_revision, create_database_engine
+from .infrastructure.database import check_database_revision, create_database_engine
 
 
 @asynccontextmanager

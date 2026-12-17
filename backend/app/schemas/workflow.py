@@ -1,11 +1,11 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
-from .portfolio import StrictModel
+from .common import StrictModel
 
 
 class AnalysisInput(StrictModel):
@@ -56,3 +56,25 @@ class IntradayInput(StrictModel):
         ):
             raise ValueError("快照和采集时间必须带时区，且报价不能晚于采集时间")
         return self
+
+
+class PortableContext(BaseModel):
+    export_format: str
+    context: dict[str, Any]
+    market_evidence: dict[str, Any]
+
+
+class PreparedContext(BaseModel):
+    context: dict[str, Any]
+
+
+class AnalysisReceipt(BaseModel):
+    created: bool
+    report: dict[str, Any]
+    context_warning: str | None
+
+
+class NoteReceipt(BaseModel):
+    created: bool
+    note: dict[str, Any]
+    context_warning: str | None

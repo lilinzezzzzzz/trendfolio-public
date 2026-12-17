@@ -5,7 +5,7 @@ import json
 from datetime import time
 from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Literal, Self
+from typing import Any, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -19,7 +19,9 @@ MinuteInterface = Literal["fund_etf_hist_min_em"]
 
 
 class ConfigModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    model_config = ConfigDict(
+        extra="forbid", strict=True, allow_inf_nan=False, hide_input_in_errors=True
+    )
 
 
 class StrategySettings(ConfigModel):
@@ -144,10 +146,30 @@ class SinaSettings(ConfigModel):
         return self
 
 
+class HithinkSettings(ConfigModel):
+    enabled: bool
+    base_url: Literal["https://fuyao.aicubes.cn"]
+    credentials_file: str = Field(
+        pattern=r"^(configs/app\.credentials\.toml|(?:~/|/)[^\x00\r\n]+)$"
+    )
+    timeout_seconds: int = Field(ge=1, le=120)
+    max_attempts: int = Field(ge=1, le=3)
+    retry_backoff_seconds: int = Field(ge=0, le=30)
+
+    def credentials_path(self) -> Path:
+        """相对路径以项目根为基准，配置校验阶段不读取凭据。"""
+        return PROJECT_ROOT / Path(self.credentials_file).expanduser()
+
+
 class SourcesSettings(ConfigModel):
     eastmoney: EastmoneySettings
     sina: SinaSettings
     tdx: TdxSourceSettings
+    hithink: HithinkSettings
+
+    def fingerprint_payload(self) -> dict[str, Any]:
+        """同花顺尚未参与采集，保留既有行情来源的指纹。"""
+        return self.model_dump(mode="json", exclude={"hithink"})
 
 
 class DataSettings(ConfigModel):
@@ -205,6 +227,9 @@ class SlotSettings(ConfigModel):
     window_start: str = Field(pattern=r"^\d{2}:\d{2}$")
     deadline: str = Field(pattern=r"^\d{2}:\d{2}$")
 
+    def contains(self, local_time: time) -> bool:
+        return self.clock("window_start") <= local_time < self.clock("deadline")
+
     def clock(self, name: str) -> time:
         return time.fromisoformat(getattr(self, name))
 
@@ -249,18 +274,13 @@ class ResearchSettings(ConfigModel):
     def storage_path(self) -> Path:
         return (PROJECT_ROOT / self.storage.workflow_dir).resolve()
 
+    def fingerprint_payload(self, *, include_strategy: bool = True) -> dict[str, Any]:
+        """供研究版本及采集指纹共用，数据库策略不依赖内置策略参数。"""
+        payload = self.model_dump(exclude=set() if include_strategy else {"strategy"})
+        payload["data"]["sources"] = self.data.sources.fingerprint_payload()
+        return payload
+
     def fingerprint(self) -> str:
-        return hashlib.sha256(json.dumps(self.model_dump(), sort_keys=True).encode()).hexdigest()
-
-
-def config_path() -> Path:
-    # 延迟导入避免应用配置与研究配置模型的定义环。
-    from .config import settings
-
-    return settings._source_file
-
-
-def load_settings() -> ResearchSettings:
-    from .config import settings
-
-    return settings.research
+        return hashlib.sha256(
+            json.dumps(self.fingerprint_payload(), sort_keys=True).encode()
+        ).hexdigest()

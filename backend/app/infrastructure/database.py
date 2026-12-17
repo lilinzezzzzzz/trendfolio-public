@@ -1,19 +1,13 @@
 import sqlite3
-from collections.abc import AsyncIterator, Generator
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 
 from alembic.migration import MigrationContext
-from fastapi import Depends, FastAPI, Request
 from sqlalchemy import URL, Connection, event
-from sqlalchemy.ext.asyncio import (
-    AsyncEngine,
-    AsyncSession,
-)
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config import PROJECT_ROOT, Settings, validate_filename
-from app.utils.database import new_async_engine, new_async_session_maker
+from app.utils.database import new_async_engine
 from app.utils.path_safety import validate_runtime_paths
 from migrations.operations import migration_heads
 
@@ -109,26 +103,3 @@ async def check_database_revision(engine: AsyncEngine, settings: Settings) -> No
             "Database schema is not current. "
             "Run entrypoints.cli db-upgrade with the same --config file."
         )
-
-
-@contextmanager
-def session_factory_scope(application: FastAPI, engine: AsyncEngine) -> Generator[None]:
-    """为应用发布请求工厂，退出时清除；各应用保留独立的资源作用域。"""
-    if getattr(application.state, "session_factory", None) is not None:
-        raise RuntimeError("Session factory is already initialized")
-    try:
-        application.state.session_factory = new_async_session_maker(engine)
-        yield
-    finally:
-        del application.state.session_factory
-
-
-async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    factory = getattr(request.app.state, "session_factory", None)
-    if factory is None:
-        raise RuntimeError("Session factory is not initialized; enter lifespan first")
-    async with factory() as session:
-        yield session
-
-
-SessionDep = Annotated[AsyncSession, Depends(get_session)]

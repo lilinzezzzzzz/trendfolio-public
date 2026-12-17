@@ -24,24 +24,25 @@ FastAPI (127.0.0.1:8000)
   └── SQLAlchemy → SQLite / Alembic 迁移
 ```
 
-量价采集由 Agent 从 CLI 单独调用。[采集服务](../../backend/app/services/volume_price.py)从 `strategies/analysis/volume-price/` 读取映射和规则原文，按标的、交易日、时段与上下文版本冻结分钟证据。Agent 据此填写报告模板并保存笔记。趋势预测使用同一套冻结行情与笔记机制，预测和验证各有自己的依据版本。[研究策略](../../strategies/README.md) · [存储与边界](research-context.md#存储与边界)
+量价采集由用户通过网页或 CLI 手动触发。[采集服务](../../backend/app/services/volume_price.py)从 `strategies/analysis/volume-price/` 读取映射和规则原文，按标的、交易日、时段与上下文版本冻结分钟证据。Agent 据此填写报告模板并保存笔记。趋势预测使用同一套冻结行情与笔记机制，预测和验证各有自己的依据版本。[研究策略](../../strategies/README.md) · [存储与边界](research-context.md#存储与边界)
 
 ## 后端目录与职责
 
-| 职责             | 当前位置与边界                                                                                                                                              |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 应用装配         | `backend/app/application.py` 定义工厂、lifespan、API/OpenAPI 和 SPA 装配                                                                                    |
-| 通用适配         | `backend/app/infra/` 提供数据库、日志、中间件、HTTP 错误映射及静态托管，不反向导入业务服务或 Router                                                         |
-| 数据库基础工具   | `backend/app/utils/database/` 提供模型基类、通用 DAO、会话和事务工具，应用侧由 `app/infra/database.py` 装配数据库资源                                       |
-| HTTP 与持久化    | `backend/app/routers/` 定义请求和响应契约并发布运行配置，`backend/app/dao/` 负责查询与持久化                                                                |
-| 请求资源         | `backend/app/resources.py` 提供当前配置、DAO、行情适配器和研究归档依赖                                                                                      |
-| 业务工厂         | 各 `services/*.py` 的 `new_*_service` 与业务类同文件；Router 直接导入所属依赖                                                                               |
-| CLI 会话         | `backend/app/composition.py` 显式组装业务图，`research_runtime.py` 管理独立研究会话                                                                         |
-| 业务专用基础设施 | `backend/app/infrastructure/` 管理研究文件、来源证据、原子配置写入、采集子进程及本机 Agent 适配                                                             |
-| 纯计算与协议     | `backend/app/domain/` 负责规则与指标，`providers/` 负责外部行情协议                                                                                         |
-| 维护与迁移       | `backend/maintenance/` 执行备份、环境诊断与本地开发配置准备等维护，`backend/migrations/operations.py` 管理显式迁移操作，`development.py` 管理隔离重放与生成 |
-| 可执行入口       | `entrypoints/service.sh` 为唯一服务 Shell；API 入口、维护 CLI、研究 Shell 和共享启动器保留在 `backend/entrypoints/`；应用模块不反向导入入口                 |
-| 前端工程工具     | `frontend/scripts/` 提供公开配置桥接、类型生成、构建和隔离 E2E                                                                                              |
+| 职责             | 当前位置与边界                                                                                                                                                  |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 应用装配         | `backend/app/application.py` 定义工厂、lifespan、API/OpenAPI 和 SPA 装配                                                                                        |
+| 基础设施         | `backend/app/infrastructure/` 封装数据库引擎、日志、文件和子进程，不反向导入应用工厂、业务服务或 Router                                                         |
+| HTTP 适配        | `infrastructure/http/` 管理请求会话、中间件、错误映射和静态托管                                                                                                 |
+| 通用工具         | `backend/app/utils/` 提供哈希、路径等无业务含义的工具，`utils/database/` 提供模型基类、通用 DAO、会话和事务工具                                                 |
+| HTTP 与持久化    | `routers/` 绑定 HTTP 参数并调用用例，`schemas/` 定义请求和响应契约，`dao/` 负责查询与持久化                                                                     |
+| 请求资源         | `backend/app/resources.py` 提供当前配置、DAO、行情适配器和研究归档依赖                                                                                          |
+| 业务工厂         | `services/` 负责用例编排和事务，`dependencies.py` 装配 HTTP 用例，`composition.py` 组装独立会话与共用依赖                                                       |
+| CLI 会话         | `backend/app/composition.py` 显式组装业务图，`research_runtime.py` 管理独立研究会话                                                                             |
+| 业务专用基础设施 | `infrastructure/volume_price/` 管理量价规则、冻结证据和缓存，`infrastructure/agents/` 适配本机 Agent，`infrastructure/research_archive.py` 管理研究上下文与笔记 |
+| 纯计算与协议     | `backend/app/domain/` 负责规则与指标，`providers/` 负责外部行情协议                                                                                             |
+| 维护与迁移       | `backend/maintenance/` 执行备份、环境诊断与本地开发配置准备等维护，`backend/migrations/operations.py` 管理显式迁移操作，`development.py` 管理隔离重放与生成     |
+| 可执行入口       | `entrypoints/service.sh` 为唯一服务 Shell；API 入口、维护 CLI、研究 Shell 和共享启动器保留在 `backend/entrypoints/`；应用模块不反向导入入口                     |
+| 前端工程工具     | `frontend/scripts/` 提供公开配置桥接、类型生成、构建和隔离 E2E                                                                                                  |
 
 日常由单 worker FastAPI 托管构建后的 SPA。Shell 管理服务并执行原生 Uvicorn，应用 lifespan 管理数据库引擎、请求会话工厂和维护锁。请求使用应用配置，研究 CLI 使用独立会话与显式配置。依赖装配、配置快照与事务所有权见 [Service 层](service-layer.md)。
 
@@ -111,7 +112,9 @@ SQLite适用于首版单用户本地应用。未来要多人/远程服务时，�
 
 ## API边界
 
-以下业务路径具有 `/api/v1` 前缀，完整契约以[聚合路由](../../backend/app/api.py)和生成 OpenAPI 为准：
+服务脚本、网页连接状态和令牌探测共用 `GET /api/health`，返回服务与数据库状态。应用版本见 OpenAPI 的 `info.version`。
+
+以下业务路径具有 `/api/v1` 前缀，完整契约见[聚合路由](../../backend/app/api.py)和生成的 OpenAPI。
 
 `GET/POST /research-targets`、`DELETE /research-targets/{symbol}`；
 `GET /portfolio`、`POST /portfolio/initialize`、`GET/POST /ledger`；

@@ -9,10 +9,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.composition import create_services
 from app.config import SHANGHAI, get_settings
 from app.errors import DomainError
-from app.infra.database import create_database_engine
 from app.infrastructure import processes
+from app.infrastructure.database import create_database_engine
 from app.models import LedgerEntry
-from app.schemas import EntryInput
+from app.schemas.portfolio import EntryInput
 from app.services.market import MarketService
 
 

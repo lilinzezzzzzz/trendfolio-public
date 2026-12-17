@@ -65,7 +65,8 @@ def test_startup_failure_disposes_engine_and_releases_database_lock(settings, mo
     [
         "entrypoints",
         "backend/entrypoints",
-        "backend/app/infra",
+        "backend/app/infrastructure",
+        "backend/app/infrastructure/http",
         "frontend/scripts",
         "strategies/analysis/volume-price",
     ],

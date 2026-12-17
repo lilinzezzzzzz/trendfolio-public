@@ -2,8 +2,8 @@ import asyncio
 
 from fastapi import APIRouter, Request, Response
 
+from app.dependencies import ChatServiceDep
 from app.schemas.chat import ChatMessage, ChatReply
-from app.services.chat import ChatServiceDep
 
 router = APIRouter(tags=["chat"])
 

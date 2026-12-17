@@ -51,7 +51,9 @@ Filename = Annotated[str, AfterValidator(validate_filename)]
 
 
 class ConfigSection(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    model_config = ConfigDict(
+        extra="forbid", strict=True, allow_inf_nan=False, hide_input_in_errors=True
+    )
 
 
 class ApplicationSettings(ConfigSection):
@@ -193,6 +195,9 @@ class Settings(ConfigSection):
 
     @model_validator(mode="after")
     def check_configuration_relationships(self) -> Self:
+        credentials = self.research.data.sources.hithink.credentials_path()
+        if path_is_relative_to(credentials, self.frontend_dir):
+            raise ValueError("同花顺 credentials_file 不能位于前端公开目录内")
         if not self.application.openapi_enabled and (
             self.application.docs_enabled or self.application.redoc_enabled
         ):

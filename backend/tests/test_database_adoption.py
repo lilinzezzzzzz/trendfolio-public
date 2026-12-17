@@ -15,9 +15,9 @@ from app.clock import database_time
 from app.dao.portfolio import PortfolioDao
 from app.dao.research import ResearchDao
 from app.dao.research_targets import ResearchTargetDao
-from app.infra.database import create_database_engine
+from app.infrastructure.database import create_database_engine
 from app.models import Base, LedgerEntry, ResearchReport, ResearchTarget
-from app.schemas import EntryInput
+from app.schemas.portfolio import EntryInput
 from app.schemas.workflow import NoteInput
 from app.utils.database import ModelMixin, new_async_session_maker, write_transaction
 from migrations.operations import migration_config, migration_heads, upgrade_database

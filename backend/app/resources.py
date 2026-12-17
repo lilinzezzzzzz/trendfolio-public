@@ -1,26 +1,22 @@
 """请求作用域的配置、DAO 与基础设施依赖，不装配业务用例。"""
 
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.composition import create_archive, create_market_provider
 from app.config import Settings
 from app.dao.context import ContextDao
 from app.dao.market import MarketDao
 from app.dao.portfolio import PortfolioDao
 from app.dao.research import ResearchDao
 from app.dao.research_targets import ResearchTargetDao
-from app.infra.database import SessionDep
-from app.infrastructure import processes
-from app.infrastructure.files import FileStorage
+from app.domain.strategy import StrategyParameters
+from app.infrastructure.http.sessions import get_session
 from app.infrastructure.research_archive import ResearchArchive
 from app.providers.market import MarketDataProvider
-
-
-def create_archive(settings: Settings) -> ResearchArchive:
-    research = settings.research
-    storage = FileStorage(directory=research.storage_path(), settings=research.storage)
-    return ResearchArchive(storage=storage)
 
 
 async def get_settings(request: Request) -> Settings:
@@ -28,6 +24,15 @@ async def get_settings(request: Request) -> Settings:
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+def current_strategy(request: Request) -> Callable[[], StrategyParameters]:
+    # 预测可能跨越配置发布，返回时必须读取最新快照。
+    return lambda: request.app.state.settings.research.strategy.parameters()
+
+
+CurrentStrategyDep = Annotated[Callable[[], StrategyParameters], Depends(current_strategy)]
 
 
 async def get_archive(settings: SettingsDep) -> ResearchArchive:
@@ -73,7 +78,7 @@ ContextDaoDep = Annotated[ContextDao, Depends(get_context_dao)]
 
 
 async def get_market_provider(settings: SettingsDep) -> MarketDataProvider:
-    return MarketDataProvider(settings=settings.research.data, runner=processes.run_provider)
+    return create_market_provider(settings)
 
 
 MarketProviderDep = Annotated[MarketDataProvider, Depends(get_market_provider)]

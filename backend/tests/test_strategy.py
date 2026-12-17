@@ -7,7 +7,7 @@ import pytest
 from app.composition import create_services
 from app.config import load_settings
 from app.domain.strategy import describe_strategy
-from app.domain.trend import classify
+from app.domain.trend import classify, confirmed_trend
 from tests.research_helpers import MONDAY
 from tests.test_trend_and_market import synthetic_bars
 
@@ -62,7 +62,7 @@ def test_strategy_parameters_change_features_and_keep_quality_floor(configured_s
 async def test_two_and_three_close_confirmation_are_distinct(study, settings, monkeypatch):
     from unittest.mock import create_autospec
 
-    import app.services.trend as trend_module
+    import app.domain.trend as trend_module
     from app.dao.market import MarketDao
     from app.services.market import MarketService
     from app.services.trend import TrendService
@@ -119,3 +119,11 @@ def test_daily_engine_validates_its_own_configuration(configured_settings, chang
         StrategySettings.model_validate(
             {**configured_settings.research.strategy.model_dump(), **change}
         )
+
+
+def test_confirmation_requires_enough_complete_daily_samples(configured_settings):
+    params = configured_settings.research.strategy.parameters()
+    bars = synthetic_bars(count=params.minimum_bars + 1)
+    assert classify(bars, parameters=params)["state"] == "uptrend"
+    assert confirmed_trend(bars, "uptrend", replace(params, confirmation_closes=2))
+    assert not confirmed_trend(bars, "uptrend", replace(params, confirmation_closes=3))

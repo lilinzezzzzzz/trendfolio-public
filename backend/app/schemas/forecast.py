@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from .portfolio import StrictModel
+from .common import StrictModel
 
 
 class ForecastMethod(StrictModel):

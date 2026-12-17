@@ -7,7 +7,7 @@ from hashlib import sha256
 
 from pydantic import ValidationError
 
-from app.errors import AppError
+from app.errors import ForecastValidationError
 from app.schemas.target_research import TargetResearchEvidence, TargetResearchForecast
 
 FRAMEWORK_VERSION = "etf-research-10d-1.5.0"
@@ -42,12 +42,14 @@ def first_forecast_date(local_now: datetime) -> date:
 def research_prompt(evidence: TargetResearchEvidence) -> str:
     prompt = f"{PROMPT}{SCHEMA_TEXT}\n\n冻结证据 JSON\n{evidence.model_dump_json()}"
     if len(prompt.encode()) > MAX_INPUT_BYTES:
-        raise AppError("TARGET_RESEARCH_TOO_LARGE", "冻结资料超出本次发送上限。", 422)
+        raise ForecastValidationError("TARGET_RESEARCH_TOO_LARGE", "冻结资料超出本次发送上限。")
     return prompt
 
 
 def validate_forecast(raw: str, evidence: TargetResearchEvidence) -> TargetResearchForecast:
-    invalid = AppError("TARGET_RESEARCH_INVALID_RESULT", "回复未通过结构或证据引用校验。", 422)
+    invalid = ForecastValidationError(
+        "TARGET_RESEARCH_INVALID_RESULT", "回复未通过结构或证据引用校验。"
+    )
     if len(raw) > MAX_REPLY_CHARS:
         raise invalid
     fenced = re.fullmatch(r"```(?:json)?\s*\n([\s\S]*?)\n```", raw.strip())

@@ -11,7 +11,7 @@ import pytest
 
 from app.config import SHANGHAI
 from app.dao.research import ResearchDao
-from app.errors import AppError
+from app.errors import DependencyUnavailable
 from app.infrastructure.agents.protocol import AgentTurnResult
 from app.infrastructure.files import FileStorage
 from app.services import agent_tasks, target_research, workflow
@@ -248,7 +248,7 @@ async def test_confirm_reconnect_validate_archive_and_rollback(settings, baselin
             original_insert = ResearchDao.insert
 
             async def broken_archive(*_args, **_kwargs):
-                raise AppError("SYNTHETIC_ARCHIVE_FAILURE", "合成留档失败", 503)
+                raise DependencyUnavailable("SYNTHETIC_ARCHIVE_FAILURE", "合成留档失败")
 
             guarded.setattr(ResearchDao, "insert", broken_archive)
             archive_url = f"{ROOT}/tasks/{task_id}/archive"

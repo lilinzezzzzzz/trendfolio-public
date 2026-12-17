@@ -1,25 +1,30 @@
 """合成分钟、分笔、快照及手动证据与浏览器边界。"""
 
+import argparse
 import hashlib
+import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
+from app import workflow_cli
 from app.config import SHANGHAI
 from app.domain.intraday import flow_ranges, price_motion, volume_phases
+from app.domain.trading_windows import history_days, window_minutes
 from app.domain.volume_windows import historical_windows
 from app.infrastructure.files import FileStorage
-from app.infrastructure.minute_cache import MinuteCache
+from app.infrastructure.volume_price.intraday_archive import read_archive
+from app.infrastructure.volume_price.minute_cache import MinuteCache
 from app.providers.fund_shares import parse_shares
 from app.providers.volume_price import MinuteSources
 from app.providers.volume_price_supplemental import SupplementalSources, summarize_tdx_ticks
-from app.services.historical_volume import expand_minutes, history_days
-from app.services.intraday_archive import capture_quote, read_archive
-from app.services.intraday_metrics import collect_metrics
+from app.services.historical_volume import expand_minutes
+from app.services.intraday_metrics import capture_quote, collect_metrics
 from app.services.intraday_ticks import tick_metrics
-from app.services.volume_price import collect_window, window_minutes
+from app.services.volume_price import VolumeRequest, WindowCollector
 from tests.test_volume_price_collection import synthetic_data
 
 SYMBOL = "588170"
@@ -219,16 +224,10 @@ async def test_opt_in_frozen_cache_and_defaults(configured_settings, monkeypatch
     monkeypatch.setattr(MinuteSources, "tdx", tdx)
     monkeypatch.setattr(MinuteSources, "eastmoney", benchmark)
 
+    request = VolumeRequest(symbol=SYMBOL, day=DAY, slot="intraday", cutoff="10:00", now=NOW)
+
     async def base():
-        return await collect_window(
-            configured_settings,
-            context,
-            SYMBOL,
-            DAY,
-            "intraday",
-            "10:00",
-            now=NOW,
-        )
+        return await WindowCollector(configured_settings, context, request).collect()
 
     first = await base()
     old = Path(first["evidence_file"]).read_bytes()
@@ -383,7 +382,7 @@ def test_web_collect_and_replay_without_leaking_private_evidence(ready, monkeypa
         return parse_shares({"result": [row]}, symbol, dates, NOW)
 
     monkeypatch.setattr("app.providers.fund_shares.fetch_shares", shares)
-    monkeypatch.setattr("app.routers.market.select_context", select)
+    monkeypatch.setattr("app.services.intraday.select_context", select)
     monkeypatch.setattr(MinuteSources, "tdx", tdx)
     monkeypatch.setattr(MinuteSources, "eastmoney", benchmark)
     monkeypatch.setattr(SupplementalSources, "fetch_tdx_ticks", failed_ticks)
@@ -417,6 +416,22 @@ def test_web_collect_and_replay_without_leaking_private_evidence(ready, monkeypa
     loaded = ready.get(path, params={"trade_date": TODAY}).json()
     assert loaded["reports"] == [data]
     assert ready.get(path, params={"trade_date": DAYS[-1]}).json()["reports"] == []
+
+    # 同一窗口临时报价失败，网页提示本次缺口，独立报告仍可按原内容回看。
+    async def unavailable(*args, **kwargs):
+        raise ConnectionError("synthetic quote failure")
+
+    monkeypatch.setattr(SupplementalSources, "fetch_quote_snapshot", unavailable)
+    with (
+        patch("app.services.volume_price.datetime", wraps=datetime) as clock,
+        patch("app.services.intraday_metrics.datetime", wraps=datetime) as metrics_clock,
+    ):
+        clock.now.return_value = metrics_clock.now.return_value = NOW.replace(hour=10, minute=45)
+        live = ready.post(path + "/collect", json={**request, "cutoff": None})
+    assert live.status_code == 200
+    assert live.json()["gaps"][-1] == "本次报价快照不可用：ConnectionError"
+    replay = ready.get(path, params={"trade_date": TODAY}).json()["reports"]
+    assert replay[0]["gaps"] == data["gaps"]
 
 
 async def test_reject_truncated_tick_pages(configured_settings, monkeypatch):
@@ -457,3 +472,71 @@ async def test_minute_pages_are_bounded(configured_settings, monkeypatch):
     )
     assert sources.requests["tdx_minute_page"] == 1
     assert all("分页上限" in data["source_gaps"][d] for d in DAYS)
+
+
+async def test_cli_swing_reuses_metric_ticks_and_never_fetches_live_quotes(
+    settings,
+    monkeypatch,
+    capsys,
+):
+    context = {
+        "context_version": "b" * 64,
+        "calendar": {"sessions": [*SESSIONS, TODAY]},
+        "market_evidence_file": "synthetic",
+        "research_targets": [{"symbol": SYMBOL}],
+    }
+    calls = []
+
+    async def select(workflow, symbol, cutoff, version):
+        assert version == context["context_version"]
+        assert cutoff == NOW.replace(hour=10, minute=45)
+        return context
+
+    async def minutes(self, symbol, days, times, **kwargs):
+        return frozen(days, times)
+
+    async def ticks(self, symbol, day, **kwargs):
+        calls.append(day)
+        return {"status": "ready", "pages_verified": False, "synthetic": True}
+
+    async def flow(*args, **kwargs):
+        return {"klines": []}
+
+    async def shares(*args, **kwargs):
+        return {}
+
+    async def unexpected_quote(*args, **kwargs):
+        raise AssertionError("历史盘中回放不能采集当前报价")
+
+    monkeypatch.setattr("app.services.intraday.select_context", select)
+    monkeypatch.setattr("app.providers.fund_shares.fetch_shares", shares)
+    monkeypatch.setattr(MinuteSources, "tdx", minutes)
+    monkeypatch.setattr(MinuteSources, "eastmoney", minutes)
+    monkeypatch.setattr(SupplementalSources, "fetch_tdx_ticks", ticks)
+    monkeypatch.setattr(SupplementalSources, "fetch_order_flow_intraday", flow)
+    monkeypatch.setattr(SupplementalSources, "fetch_order_flow_daily", flow)
+    monkeypatch.setattr(SupplementalSources, "fetch_quote_snapshot", unexpected_quote)
+    args = argparse.Namespace(
+        command="volume-price",
+        symbol=SYMBOL,
+        date=DAY,
+        slot="intraday",
+        cutoff="10:45",
+        refresh=False,
+        context_version=context["context_version"],
+        swing_start=TODAY + "T09:31",
+        swing_confirmed_at=TODAY + "T09:45",
+        supplemental=True,
+    )
+    with patch("app.services.volume_price.datetime", wraps=datetime) as clock:
+        clock.now.return_value = NOW
+        assert await workflow_cli.run_command(args, settings) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    assert list(receipt)[-3:] == ["metrics", "supplemental", "quote_replay"]
+    assert receipt["metrics"]["status"] == "partial"
+    assert receipt["metrics"]["quote_gap"] is None
+    assert receipt["quote_replay"]["quotes"] == []
+    supplemental = json.loads(Path(receipt["supplemental"]["supplemental_file"]).read_text())
+    assert supplemental["quote_snapshot"]["status"] == "after_cutoff"
+    assert supplemental["tdx_ticks"]["synthetic"]
+    assert calls == [TODAY]

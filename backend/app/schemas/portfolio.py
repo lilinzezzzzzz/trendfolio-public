@@ -1,14 +1,11 @@
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
-
-class StrictModel(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", allow_inf_nan=False, json_schema_serialization_defaults_required=True
-    )
+from app.schemas.common import StrictModel
 
 
 class InitialPosition(StrictModel):
@@ -85,29 +82,6 @@ class EntryInput(StrictModel):
         return self
 
 
-class BarInput(StrictModel):
-    trade_date: date
-    adjustment: Literal["raw", "qfq"]
-    open: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
-    high: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
-    low: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
-    close: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
-    volume: Decimal = Field(ge=0, max_digits=24, decimal_places=4)
-
-    @model_validator(mode="after")
-    def check_ohlc(self):
-        if self.high < max(self.open, self.close, self.low) or self.low > min(
-            self.open, self.close
-        ):
-            raise ValueError("OHLC价格关系不合法")
-        return self
-
-
-class MarketImport(StrictModel):
-    source: str = Field(min_length=3, max_length=160)
-    bars: list[BarInput] = Field(min_length=1, max_length=12000)
-
-
 class PreferencesInput(StrictModel):
     horizon_months: int = Field(default=6, ge=6, le=240)
     monthly_min_fen: int = Field(default=0, ge=0)
@@ -127,18 +101,67 @@ class PreferencesInput(StrictModel):
         return self
 
 
-class CalendarInput(StrictModel):
-    source: str = Field(min_length=3, max_length=250)
-    coverage_start: date
-    coverage_end: date
-    sessions: list[date] = Field(min_length=1, max_length=20000)
+class PositionOutput(BaseModel):
+    symbol: str
+    name: str
+    quantity: int
+    total_cost_fen: int
+    average_cost: str
+    reference_price: str
+    market_value_fen: int
+    unrealized_pnl_fen: int
+    weight_of_assets_pct: float
+    price_source: str
+    price_date: str | None
+    price_kind: Literal["daily_close", "snapshot_reference"]
+    cost_is_inferred: bool
+    quantity_is_inferred: bool = False
 
-    @model_validator(mode="after")
-    def check_range(self):
-        if self.coverage_end < self.coverage_start:
-            raise ValueError("日历覆盖范围无效")
-        if len(set(self.sessions)) != len(self.sessions):
-            raise ValueError("日历交易日重复")
-        if any(d < self.coverage_start or d > self.coverage_end for d in self.sessions):
-            raise ValueError("交易日超出声明覆盖范围")
-        return self
+
+class PortfolioOutput(BaseModel):
+    initialized: bool
+    positions: list[PositionOutput]
+    warnings: list[str]
+    baseline_date: str | None = None
+    baseline_source: str | None = None
+    total_assets_fen: int | None = None
+    cash_fen: int | None = None
+    securities_value_fen: int | None = None
+    position_pct: float | None = None
+    unrealized_pnl_fen: int | None = None
+    initial_assets_fen: int | None = None
+    initial_unrealized_pnl_fen: int | None = None
+    realized_pnl_since_baseline_fen: int | None = None
+    net_contributions_since_baseline_fen: int | None = None
+    estimated_investment_change_since_baseline_fen: int | None = None
+    performance_note: str | None = None
+    generated_at: str | None = None
+    holdings_snapshot_id: UUID | None = None
+    holdings_as_of_date: str | None = None
+    holdings_source: str | None = None
+    holdings_confirmed_at: str | None = None
+    holdings_evidence: list[ScreenshotEvidence] | None = None
+    reported_total_assets_fen: int | None = None
+    reported_assets_difference_fen: int | None = None
+    broker_performance: BrokerPerformance | None = None
+
+
+class LedgerOutput(BaseModel):
+    id: UUID
+    sequence: int
+    request_id: str
+    occurred_at: str
+    kind: Literal["buy", "sell", "deposit", "withdrawal", "dividend", "fee"]
+    symbol: str | None
+    quantity: int
+    unit_price: str
+    fees_fen: int
+    amount_fen: int
+    note: str
+    created_at: str
+
+
+class EntryResult(BaseModel):
+    created: bool
+    entry: LedgerOutput
+    context_warning: str | None

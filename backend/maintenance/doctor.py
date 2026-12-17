@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from app import config as app_config
 from app.config import settings
-from app.infra.database import MIN_SQLITE_VERSION
+from app.infrastructure.database import MIN_SQLITE_VERSION
 
 _VERSION_PATTERN = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
 _VITE_REQUIRED_KEYS = frozenset({"host", "port", "proxy_target", "strict_port", "change_origin"})

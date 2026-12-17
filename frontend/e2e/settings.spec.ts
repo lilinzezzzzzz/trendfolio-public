@@ -11,7 +11,7 @@ test('服务未启用令牌时省略会话连接，不读取研究偏好', async
   await page.addInitScript(() => sessionStorage.setItem('trendfolio-token', 'synthetic-old-token'));
   const probe = page.waitForResponse(
     (response) =>
-      new URL(response.url()).pathname === '/api/v1/health' &&
+      new URL(response.url()).pathname === '/api/health' &&
       !response.request().headers().authorization,
   );
   await page.goto('/settings');
@@ -28,10 +28,10 @@ test('服务未启用令牌时省略会话连接，不读取研究偏好', async
 });
 
 test('服务要求令牌时可填写、使用和清除会话令牌', async ({ page }) => {
-  await page.route('**/api/v1/health', (route) => {
+  await page.route('**/api/health', (route) => {
     if (route.request().headers().authorization === 'Bearer synthetic-session-token') {
       return route.fulfill({
-        json: { status: 'ok', version: '0.0.0', mode: 'synthetic-test' },
+        json: { status: 'ok', database: 'ok' },
       });
     }
     return route.fulfill({

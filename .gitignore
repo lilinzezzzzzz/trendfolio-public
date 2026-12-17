@@ -106,4 +106,6 @@ frontend/playwright-report/
 frontend/dist-report/
 configs/*.local.toml
 configs/*.local.json
+/configs/credentials.env
+/configs/app.credentials.toml
 frontend/configs/*.local.toml

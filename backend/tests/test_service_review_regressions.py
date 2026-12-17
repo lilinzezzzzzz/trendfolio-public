@@ -12,12 +12,13 @@ from sqlalchemy.orm import SessionTransactionOrigin
 
 from app.composition import create_services
 from app.config import load_settings
+from app.dependencies import new_market_service, new_portfolio_service
 from app.research_runtime import research_session
-from app.schemas import CalendarInput
+from app.schemas.market import CalendarInput
 from app.schemas.workflow import AnalysisInput, NoteInput
-from app.services.market import MarketService, new_market_service
-from app.services.portfolio import PortfolioService, new_portfolio_service
-from app.services.trend import TrendService
+from app.services import trend as trend_module
+from app.services.market import MarketService
+from app.services.portfolio import PortfolioService
 from migrations.operations import upgrade_database
 from tests.helpers import read_config, save_config, write_config
 from tests.research_helpers import MONDAY
@@ -111,7 +112,7 @@ async def test_manual_analysis_keeps_private_io_outside_write_transaction(
     study, settings, monkeypatch
 ):
     services = create_services(study, settings)
-    original_research = TrendService.research_snapshot
+    original_research = trend_module.build_snapshot
     reads = []
 
     def check_transaction():
@@ -121,12 +122,12 @@ async def test_manual_analysis_keeps_private_io_outside_write_transaction(
             or transaction.sync_transaction.origin is not SessionTransactionOrigin.BEGIN
         )
 
-    async def research(service, *args, **kwargs):
+    def research(*args, **kwargs):
         check_transaction()
         reads.append(True)
-        return await original_research(service, *args, **kwargs)
+        return original_research(*args, **kwargs)
 
-    monkeypatch.setattr(TrendService, "research_snapshot", research)
+    monkeypatch.setattr(trend_module, "build_snapshot", research)
     result = await services.workflow.analyze_session(
         AnalysisInput(slot="premarket", request_id="synthetic-manual-io"), now=MONDAY
     )

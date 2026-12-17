@@ -3,26 +3,23 @@
 import asyncio
 import time as clock
 from collections.abc import Callable
-from datetime import datetime, time, timedelta
-from typing import Annotated, Any
-
-from fastapi import Depends
+from datetime import datetime, timedelta
+from typing import Any
 
 from app.config import SHANGHAI
 from app.dao.market import MarketDao
-from app.errors import CollectionError, DomainError
+from app.domain.market_time import snapshot_usable
+from app.errors import CollectionError, DependencyUnavailable, DomainError
 from app.infrastructure.research_archive import ResearchArchive
-from app.providers.calendar import verified_calendar
 from app.providers.market import MarketDataProvider
 from app.research_settings import ResearchSettings, Slot
-from app.resources import ArchiveDep, MarketDaoDep, MarketProviderDep, SettingsDep
-from app.schemas import CalendarInput
+from app.schemas.market import CalendarInput
 from app.schemas.workflow import IntradayInput
 from app.utils.database import refresh_read_transaction, release_read_transaction
 
-from .market import MarketService, MarketServiceDep
-from .materials import MaterialService, MaterialServiceDep
-from .research_targets import ResearchTargetService, ResearchTargetServiceDep
+from .market import MarketService
+from .materials import MaterialService
+from .research_targets import ResearchTargetService
 
 
 class WorkflowDataService:
@@ -36,6 +33,7 @@ class WorkflowDataService:
         settings: ResearchSettings,
         materials: MaterialService,
         archive: ResearchArchive,
+        prepare_timeout: float,
     ) -> None:
         self._dao = dao
         self._targets = targets
@@ -45,18 +43,19 @@ class WorkflowDataService:
         self._settings = settings
         self._materials = materials
         self._archive = archive
+        self._prepare_timeout = prepare_timeout
 
-    @staticmethod
-    def snapshot_usable(parsed: IntradayInput, symbol: str, now: datetime) -> bool:
-        timestamp = parsed.as_of.astimezone(SHANGHAI)
-        last = time(11, 31) if parsed.timestamp_kind == "minute_bar_end" else time(13)
-        return (
-            parsed.symbol == symbol
-            and timestamp.date() == now.date()
-            and time(11, 25) <= timestamp.time().replace(tzinfo=None) < last
-            and parsed.as_of <= now
-            and parsed.fetched_at <= now + timedelta(seconds=5)
-        )
+    async def prepare_material(self, symbol: str) -> dict[str, Any]:
+        try:
+            # 网页按标的一次补取，CLI 批量任务仍使用配置中的完整重试策略。
+            async with asyncio.timeout(self._prepare_timeout):
+                collection = await self.sync(symbols=[symbol], single_attempt=True)
+                inventory = await self._materials.fresh_inventory()
+                return {"collection": collection, "inventory": inventory}
+        except TimeoutError as exc:
+            raise DependencyUnavailable(
+                "COLLECTION_TIMEOUT", "本次补取超时；已有资料保留，请重新检查缺口后重试"
+            ) from exc
 
     async def _daily(self, symbol: str, now: datetime, force: bool) -> dict[str, Any]:
         started = clock.monotonic()
@@ -87,7 +86,7 @@ class WorkflowDataService:
             if cached and not force and cached.get("config") == config:
                 try:
                     parsed = IntradayInput.model_validate(cached["snapshot"])
-                    if self.snapshot_usable(parsed, symbol, now):
+                    if snapshot_usable(parsed, symbol, now):
                         return parsed.model_dump(mode="json")
                 except KeyError, ValueError:
                     pass
@@ -95,7 +94,7 @@ class WorkflowDataService:
             snapshot = await self._provider.snapshot(symbol, now)
             parsed = IntradayInput.model_validate(snapshot)
             checked_at = now + timedelta(seconds=clock.monotonic() - requested)
-            if not self.snapshot_usable(parsed, symbol, checked_at):
+            if not snapshot_usable(parsed, symbol, checked_at):
                 raise DomainError("午间报价代码、日期或时间不合格，未写入复用缓存")
             self._archive.save_intraday_cache(
                 symbol,
@@ -107,8 +106,8 @@ class WorkflowDataService:
     async def ensure_calendar(self, now: datetime) -> CalendarInput:
         calendar = await self._market.calendar()
         if not calendar or not calendar.coverage_start <= now.date() <= calendar.coverage_end:
-            calendar = self.verified_calendar(now.year)
-            (await self._market.save_calendar(calendar))
+            calendar = self._calendar_provider(now.year)
+            await self._market.save_calendar(calendar)
         return calendar
 
     async def sync(
@@ -174,7 +173,7 @@ class WorkflowDataService:
                         diagnostic["cached_data_as_of"] = (
                             cached[-1]["trade_date"] if cached else None
                         )
-                        (await release_read_transaction(self._dao.session))
+                        await release_read_transaction(self._dao.session)
                         break
                     await asyncio.sleep(settings.data.daily.retry_backoff_seconds)
             diagnostics.append(diagnostic)
@@ -182,9 +181,7 @@ class WorkflowDataService:
             if (
                 slot == "midday"
                 and check_time.date() in calendar.sessions
-                and self.slot_window(slot)[0]
-                <= check_time.time().replace(tzinfo=None)
-                < self.slot_window(slot)[1]
+                and settings.slots.get(slot).contains(check_time.time())
             ):
                 try:
                     await release_read_transaction(self._dao.session)
@@ -201,34 +198,3 @@ class WorkflowDataService:
             "diagnostics": diagnostics,
             "config_fingerprint": settings.fingerprint(),
         }
-
-    def verified_calendar(self, year: int) -> CalendarInput:
-        return self._calendar_provider(year)
-
-    def slot_window(self, slot: Slot) -> tuple[time, time]:
-        spec = self._settings.slots.get(slot)
-        return spec.clock("window_start"), spec.clock("deadline")
-
-
-def new_workflow_data_service(
-    dao: MarketDaoDep,
-    targets: ResearchTargetServiceDep,
-    market: MarketServiceDep,
-    provider: MarketProviderDep,
-    settings: SettingsDep,
-    materials: MaterialServiceDep,
-    archive: ArchiveDep,
-) -> WorkflowDataService:
-    return WorkflowDataService(
-        dao=dao,
-        targets=targets,
-        market=market,
-        provider=provider,
-        calendar_provider=verified_calendar,
-        settings=settings.research,
-        materials=materials,
-        archive=archive,
-    )
-
-
-WorkflowDataServiceDep = Annotated[WorkflowDataService, Depends(new_workflow_data_service)]

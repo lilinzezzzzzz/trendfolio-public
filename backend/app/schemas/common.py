@@ -1,6 +1,12 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class StrictModel(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", allow_inf_nan=False, json_schema_serialization_defaults_required=True
+    )
+
+
 class ErrorDetail(BaseModel):
     model_config = ConfigDict(title="字段错误详情")
 

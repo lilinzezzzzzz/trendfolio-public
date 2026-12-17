@@ -1,15 +1,9 @@
 """按通达信节点、证券、交易日和覆盖时间复用已核实的分钟资料。"""
 
-import hashlib
-import json
 from pathlib import Path
 
 from app.infrastructure.files import FileStorage
-
-
-def content_hash(payload: dict) -> str:
-    encoded = json.dumps(payload, sort_keys=True, allow_nan=False).encode()
-    return hashlib.sha256(encoded).hexdigest()
+from app.utils.hashing import json_sha256
 
 
 class MinuteCache:
@@ -34,7 +28,7 @@ class MinuteCache:
             identity = (record["symbol"], record["day"], record["feed"])
             if (
                 identity != (self.symbol, day, self.feed)
-                or content_hash(record) != envelope["sha256"]
+                or json_sha256(record) != envelope["sha256"]
             ):
                 raise ValueError("分钟缓存身份或校验值不符")
             if all(t in record["minutes"] for t in times):
@@ -60,4 +54,4 @@ class MinuteCache:
             "lunch_check": lunch_check,
         }
         path = self.day_directory(day) / (through.replace(":", "") + ".json")
-        self.storage.write_json(path, {"record": record, "sha256": content_hash(record)})
+        self.storage.write_json(path, {"record": record, "sha256": json_sha256(record)})

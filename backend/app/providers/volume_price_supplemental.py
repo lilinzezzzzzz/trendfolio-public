@@ -1,7 +1,6 @@
 """量价策略标准补充交叉验证资料采集与清洗。"""
 
 import asyncio
-import hashlib
 import math
 from collections import Counter
 from collections.abc import Sequence
@@ -13,13 +12,30 @@ import httpx
 from pytdxdata.pool.connection import TdxConnection
 
 from app.config import SHANGHAI
+from app.domain.trade_flow import continuous_flow
 from app.infrastructure.files import FileStorage
 from app.providers.fund_shares import share_history
-from app.providers.volume_price import AuctionTicks
+from app.providers.volume_price import AuctionTicks, tdx_feed
 from app.research_settings import DataSettings
 
 SHARES_PER_LOT = 100
 TICK_PAGE_LIMIT = 8
+
+
+def parse_order_flow(klines: list[str]) -> dict[str, tuple[float, float, float, float, float]]:
+    """按东财分钟标签读取累计分档金额，沿用缺行和重复分钟处理。"""
+    by_minute: dict[str, tuple[float, float, float, float, float]] = {}
+    for line in klines:
+        parts = str(line).split(",")
+        if len(parts) < 6 or " " not in parts[0]:
+            continue
+        minute = parts[0].split(" ", 1)[1]
+        try:
+            values = tuple(float(parts[i]) for i in range(1, 6))
+        except ValueError:
+            continue
+        by_minute[minute] = values
+    return by_minute
 
 
 def _empty_side() -> dict[str, Any]:
@@ -31,84 +47,6 @@ def _add_side(bucket: dict[str, Any], lots: int, amount: float) -> None:
     bucket["lots"] += lots
     bucket["shares"] += lots * SHARES_PER_LOT
     bucket["amount_cny"] = round(bucket["amount_cny"] + amount, 2)
-
-
-def _summarize_price_distribution(
-    price_shares: dict[float, int],
-    *,
-    value_area_target: float = 0.70,
-) -> dict[str, Any] | None:
-    """按成交份数汇总分价筹码分布，计算成交峰值价（POC）与 70% 成交密集区。"""
-    levels = sorted((price, shares) for price, shares in price_shares.items() if shares > 0)
-    if not levels:
-        return None
-    total_shares = sum(shares for _, shares in levels)
-    if total_shares <= 0:
-        return None
-    poc_idx = max(range(len(levels)), key=lambda idx: (levels[idx][1], levels[idx][0]))
-    poc_price, poc_shares = levels[poc_idx]
-    low_idx = poc_idx
-    high_idx = poc_idx
-    covered = poc_shares
-    target_shares = total_shares * value_area_target
-    while covered < target_shares and (low_idx > 0 or high_idx < len(levels) - 1):
-        down_shares = levels[low_idx - 1][1] if low_idx > 0 else -1
-        up_shares = levels[high_idx + 1][1] if high_idx < len(levels) - 1 else -1
-        if up_shares > down_shares:
-            high_idx += 1
-            covered += up_shares
-        elif down_shares > up_shares:
-            low_idx -= 1
-            covered += down_shares
-        else:
-            if low_idx > 0:
-                low_idx -= 1
-                covered += down_shares
-            if high_idx < len(levels) - 1:
-                high_idx += 1
-                covered += up_shares
-    return {
-        "poc_price": poc_price,
-        "poc_shares": poc_shares,
-        "poc_ratio_pct": round(100.0 * poc_shares / total_shares, 2),
-        "value_area_low": levels[low_idx][0],
-        "value_area_high": levels[high_idx][0],
-        "value_area_coverage_pct": round(100.0 * covered / total_shares, 2),
-        "price_levels": len(levels),
-    }
-
-
-def _finalize_continuous(
-    buy: dict[str, Any],
-    sell: dict[str, Any],
-    neutral: dict[str, Any],
-    price_shares: dict[float, int] | None = None,
-) -> dict[str, Any]:
-    total_shares = buy["shares"] + sell["shares"] + neutral["shares"]
-    total_amount = round(buy["amount_cny"] + sell["amount_cny"] + neutral["amount_cny"], 2)
-    classified_amount = round(buy["amount_cny"] + sell["amount_cny"], 2)
-    net_amount = round(buy["amount_cny"] - sell["amount_cny"], 2)
-    net_ratio = round(100.0 * net_amount / total_amount, 4) if total_amount > 0 else None
-    buy_ratio = (
-        round(100.0 * buy["amount_cny"] / classified_amount, 2) if classified_amount > 0 else None
-    )
-    sell_ratio = (
-        round(100.0 * sell["amount_cny"] / classified_amount, 2) if classified_amount > 0 else None
-    )
-    result: dict[str, Any] = {
-        "buy": buy,
-        "sell": sell,
-        "neutral": neutral,
-        "total_shares": total_shares,
-        "total_amount_cny": total_amount,
-        "net_amount_cny": net_amount,
-        "net_ratio_pct": net_ratio,
-        "buy_ratio_pct": buy_ratio,
-        "sell_ratio_pct": sell_ratio,
-    }
-    if price_shares is not None:
-        result["price_distribution"] = _summarize_price_distribution(price_shares)
-    return result
 
 
 def _tick_minute_end(stamp: str) -> str:
@@ -247,10 +185,10 @@ def summarize_tdx_ticks(
         ),
         "excluded_indicative_auction_records": excluded_indicative,
         "open_auction": open_auction,
-        "continuous": _finalize_continuous(cont_buy, cont_sell, cont_neutral, cont_price_shares),
+        "continuous": continuous_flow(cont_buy, cont_sell, cont_neutral, cont_price_shares),
         "by_session": {
-            "morning": _finalize_continuous(am_buy, am_sell, am_neutral, am_price_shares),
-            "afternoon": _finalize_continuous(pm_buy, pm_sell, pm_neutral, pm_price_shares),
+            "morning": continuous_flow(am_buy, am_sell, am_neutral, am_price_shares),
+            "afternoon": continuous_flow(pm_buy, pm_sell, pm_neutral, pm_price_shares),
         },
         "close_auction": close_auction,
         "after_hours_fixed_price": after_hours,
@@ -263,7 +201,7 @@ def summarize_tdx_ticks(
         result["uncertain_minutes"] = sorted(uncertain_minutes)
     if recent_windows:
         result["by_recent_window"] = {
-            key: _finalize_continuous(*window_buckets[key], window_price_shares[key])
+            key: continuous_flow(*window_buckets[key], window_price_shares[key])
             for key in recent_windows
         }
     return result
@@ -411,6 +349,11 @@ class SupplementalSources:
         self.client = client
         self.requests: Counter[str] = Counter()
 
+    @property
+    def primary_feed(self) -> str:
+        server = self.settings.sources.tdx.servers[0]
+        return tdx_feed(server.host, server.port)
+
     async def fetch_tdx_ticks(
         self,
         symbol: str,
@@ -425,7 +368,7 @@ class SupplementalSources:
         ymd = int(day.replace("-", ""))
         failures = []
         for server in self.settings.sources.tdx.servers:
-            node = hashlib.sha256(f"{server.host}:{server.port}".encode()).hexdigest()[:16]
+            node = tdx_feed(server.host, server.port)
             if feed is not None and feed != node:
                 continue
             conn = TdxConnection(

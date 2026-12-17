@@ -4,14 +4,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path
 
+from app.dependencies import ResearchTargetServiceDep, WorkflowServiceDep
 from app.schemas.research_targets import (
     ResearchTargetInput,
     ResearchTargetOutput,
     ResearchTargetRemoval,
     ResearchTargetResult,
 )
-from app.services.research_targets import ResearchTargetServiceDep
-from app.services.workflow import WorkflowServiceDep
 
 router = APIRouter(tags=["research-targets"])
 Symbol = Annotated[str, Path(pattern=r"^\d{6}$")]
@@ -25,22 +24,14 @@ async def get_research_targets(targets: ResearchTargetServiceDep):
 @router.post("/research-targets", response_model=ResearchTargetResult)
 async def add_research_target(
     payload: ResearchTargetInput,
-    targets: ResearchTargetServiceDep,
     workflow: WorkflowServiceDep,
 ):
-    target, created = await targets.add(payload)
-    return {
-        "created": created,
-        "target": target,
-        "context_warning": await workflow.refresh_after_write(),
-    }
+    return await workflow.add_target(payload)
 
 
 @router.delete("/research-targets/{symbol}", response_model=ResearchTargetRemoval)
 async def remove_research_target(
     symbol: Symbol,
-    targets: ResearchTargetServiceDep,
     workflow: WorkflowServiceDep,
 ):
-    removed = await targets.remove(symbol)
-    return {"removed": removed, "context_warning": await workflow.refresh_after_write()}
+    return await workflow.remove_target(symbol)

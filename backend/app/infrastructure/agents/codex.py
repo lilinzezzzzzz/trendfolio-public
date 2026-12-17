@@ -42,7 +42,7 @@ from openai_codex.types import ThreadListResponse, TurnStatus
 from pydantic import BaseModel, Field, ValidationError
 from tomlkit import inline_table
 
-from app.errors import AppError
+from app.errors import AppError, DependencyUnavailable, ResourceNotFound, StateConflict
 from app.infrastructure.agents.protocol import (
     AgentHarness,
     AgentHistory,
@@ -50,7 +50,7 @@ from app.infrastructure.agents.protocol import (
     AgentSession,
     AgentSessionPage,
     AgentTurnResult,
-    LegacyAgentProgress,
+    DirectSendProgress,
     PublishAgentEvent,
 )
 from app.schemas.agent import AgentMessage, AgentStreamDelta, AgentStreamMessage
@@ -127,8 +127,8 @@ class _TaskThreadResponse(BaseModel):
     )
 
 
-async def _start_legacy_turn(
-    thread: AsyncThread, message: str, progress: LegacyAgentProgress
+async def _start_direct_turn(
+    thread: AsyncThread, message: str, progress: DirectSendProgress
 ) -> AsyncTurnHandle:
     try:
         submission_id = await progress.before_send(thread.id)
@@ -155,10 +155,10 @@ async def _start_legacy_turn(
 
 @asynccontextmanager
 async def chat_turn(
-    thread: AsyncThread, message: str, progress: LegacyAgentProgress | None = None
+    thread: AsyncThread, message: str, progress: DirectSendProgress | None = None
 ) -> AsyncGenerator[AsyncTurnHandle]:
     turn = (
-        await _start_legacy_turn(thread, message, progress)
+        await _start_direct_turn(thread, message, progress)
         if progress is not None
         else await thread.turn(message)
     )
@@ -176,7 +176,7 @@ async def chat_turn(
 
 
 async def run_chat_turn(
-    thread: AsyncThread, message: str, progress: LegacyAgentProgress | None = None
+    thread: AsyncThread, message: str, progress: DirectSendProgress | None = None
 ) -> TurnResult:
     async with chat_turn(thread, message, progress) as turn:
         result = await turn.run()
@@ -189,7 +189,7 @@ async def _stream_turn(
     thread: AsyncThread,
     message: str,
     publish: PublishAgentEvent,
-    progress: LegacyAgentProgress | None = None,
+    progress: DirectSendProgress | None = None,
 ) -> str:
     try:
         async with chat_turn(thread, message, progress) as turn, aclosing(turn.stream()) as stream:
@@ -200,7 +200,7 @@ async def _stream_turn(
             return result.reply
     except _MissingTerminal:
         pass
-    raise AppError("CHAT_FAILED", "Codex 未完成回复，请刷新会话。", 503)
+    raise DependencyUnavailable("CHAT_FAILED", "Codex 未完成回复，请刷新会话。")
 
 
 async def _observe_turn(
@@ -316,7 +316,7 @@ async def _task_scope(client: AsyncCodexClient, project_directory: Path) -> str 
 
 
 def _task_busy() -> AppError:
-    return AppError("CHAT_BUSY", "该会话正在 Codex App 中使用，请结束后重试。", 409)
+    return StateConflict("CHAT_BUSY", "该会话正在 Codex App 中使用，请结束后重试。")
 
 
 def _is_writer_conflict(exc: JsonRpcError) -> bool:
@@ -331,7 +331,7 @@ class _PreparedCodexTask:
 
     async def verify_scope(self, scope_id: str) -> None:
         if await _task_scope(self._client, self._project) != scope_id:
-            raise AppError("AGENT_TASK_SCOPE_CHANGED", "Codex 账号或工作区已切换。", 409)
+            raise StateConflict("AGENT_TASK_SCOPE_CHANGED", "Codex 账号或工作区已切换。")
 
     async def start(self, message: str, submission_id: str) -> str:
         try:
@@ -351,7 +351,7 @@ class _PreparedCodexTask:
                 raise _task_busy() from None
             # 这两种协议拒绝发生在转发正文前。其他回执可能晚于副作用。
             if exc.code in (-32601, -32602):
-                raise AppError("CHAT_FAILED", "Codex 拒绝了本次发送。", 503) from None
+                raise DependencyUnavailable("CHAT_FAILED", "Codex 拒绝了本次发送。") from None
             raise
         return response.turn.id
 
@@ -394,12 +394,14 @@ class CodexHarness(AgentHarness):
     @asynccontextmanager
     async def _task_client(self, config: CodexConfig) -> AsyncGenerator[AsyncCodexClient]:
         if not self._task_runtime_version or config.codex_bin is None:
-            raise AppError("AGENT_TASK_UNAVAILABLE", "本机 Codex 任务入口尚未启用。", 503)
+            raise DependencyUnavailable("AGENT_TASK_UNAVAILABLE", "本机 Codex 任务入口尚未启用。")
         async with AsyncCodexClient(config) as client:
             async with asyncio.timeout(8):
                 metadata = await client.initialize()
             if self._runtime_version(metadata) != self._task_runtime_version:
-                raise AppError("AGENT_TASK_UNAVAILABLE", "本机 Codex 版本尚未通过任务验收。", 503)
+                raise DependencyUnavailable(
+                    "AGENT_TASK_UNAVAILABLE", "本机 Codex 版本尚未通过任务验收。"
+                )
             yield client
 
     async def task_scope(self, project_directory: Path) -> str | None:
@@ -448,8 +450,8 @@ class CodexHarness(AgentHarness):
                             response_model=ThreadReadResponse,
                         )
                         if self._summary(current.thread, project_directory) is None:
-                            raise AppError(
-                                "AGENT_CHAT_NOT_FOUND", "当前项目中找不到这条会话。", 404
+                            raise ResourceNotFound(
+                                "AGENT_CHAT_NOT_FOUND", "当前项目中找不到这条会话。"
                             )
                         if current.thread.status.root.type == "active":
                             raise _task_busy()
@@ -461,17 +463,17 @@ class CodexHarness(AgentHarness):
                 except JsonRpcError as exc:
                     if _is_writer_conflict(exc):
                         raise _task_busy() from None
-                    raise AppError(
-                        "AGENT_TASK_SESSION_UNAVAILABLE", "Codex 无法准备该原生会话。", 409
+                    raise StateConflict(
+                        "AGENT_TASK_SESSION_UNAVAILABLE", "Codex 无法准备该原生会话。"
                     ) from None
                 thread = response.thread
                 if self._summary(thread, project_directory) is None or (
                     session_id is not None and thread.id != session_id
                 ):
-                    raise AppError("AGENT_CHAT_NOT_FOUND", "当前项目中找不到这条会话。", 404)
+                    raise ResourceNotFound("AGENT_CHAT_NOT_FOUND", "当前项目中找不到这条会话。")
                 if thread.model_provider != "openai":
-                    raise AppError(
-                        "AGENT_TASK_SESSION_UNAVAILABLE", "任务需要同一 Codex 登录提供方。", 409
+                    raise StateConflict(
+                        "AGENT_TASK_SESSION_UNAVAILABLE", "任务需要同一 Codex 登录提供方。"
                     )
                 if thread.status.root.type != "idle":
                     raise _task_busy()
@@ -483,8 +485,8 @@ class CodexHarness(AgentHarness):
                     or not isinstance(sandbox, ReadOnlySandboxPolicy)
                     or sandbox.network_access is not False
                 ):
-                    raise AppError(
-                        "AGENT_TASK_SESSION_UNAVAILABLE", "Codex 未应用任务所需的只读权限。", 409
+                    raise StateConflict(
+                        "AGENT_TASK_SESSION_UNAVAILABLE", "Codex 未应用任务所需的只读权限。"
                     )
                 prepared.session_id = thread.id
             yield prepared
@@ -562,7 +564,7 @@ class CodexHarness(AgentHarness):
                     await codex.initialize()
                     yield codex
         except CodexError, OSError, TimeoutError, ValidationError:
-            raise AppError("AGENT_UNAVAILABLE", "无法读取本机 Codex 会话。", 503) from None
+            raise DependencyUnavailable("AGENT_UNAVAILABLE", "无法读取本机 Codex 会话。") from None
 
     @staticmethod
     def _codex_configuration(
@@ -651,7 +653,7 @@ class CodexHarness(AgentHarness):
                     return summary
             cursor = page.next_cursor
             if cursor is None or cursor in seen:
-                raise AppError("AGENT_CHAT_NOT_FOUND", "当前项目中找不到这条会话。", 404)
+                raise ResourceNotFound("AGENT_CHAT_NOT_FOUND", "当前项目中找不到这条会话。")
             seen.add(cursor)
 
     async def read_history(
@@ -767,7 +769,7 @@ class CodexHarness(AgentHarness):
         session_id: str | None,
         message: str,
         publish: PublishAgentEvent | None = None,
-        progress: LegacyAgentProgress | None = None,
+        progress: DirectSendProgress | None = None,
     ) -> AgentReply:
         cwd = str(project_directory)
         async with self._read_client(project_directory) as reader:
@@ -785,13 +787,15 @@ class CodexHarness(AgentHarness):
                 async with AsyncCodex(config) as codex:
                     account = await codex.account(refresh_token=False)
                     if account.requires_openai_auth and account.account is None:
-                        raise AppError("CODEX_LOGIN_REQUIRED", "请先在本机登录 Codex。", 503)
+                        raise DependencyUnavailable(
+                            "CODEX_LOGIN_REQUIRED", "请先在本机登录 Codex。"
+                        )
                     if progress is not None and (
                         self._runtime_version(codex.metadata) != self._task_runtime_version
                         or await _task_scope(codex._client, project_directory) != progress.scope_id
                     ):
-                        raise AppError(
-                            "AGENT_TASK_SCOPE_CHANGED", "无法核对 Codex 版本或账号范围。", 409
+                        raise StateConflict(
+                            "AGENT_TASK_SCOPE_CHANGED", "无法核对 Codex 版本或账号范围。"
                         )
                     if session_id is None:
                         thread = await codex.thread_start(
@@ -811,16 +815,18 @@ class CodexHarness(AgentHarness):
                     else:
                         result = await run_chat_turn(thread, message, progress)
                         if result.status != TurnStatus.completed or not result.final_response:
-                            raise AppError("CHAT_FAILED", "Codex 未完成回复，请刷新会话。", 503)
+                            raise DependencyUnavailable(
+                                "CHAT_FAILED", "Codex 未完成回复，请刷新会话。"
+                            )
                         reply = result.final_response
                     return AgentReply(session_id=thread.id, reply=reply)
         except TimeoutError:
-            raise AppError("CHAT_TIMEOUT", "Codex 回复超时，请刷新会话。", 503) from None
+            raise DependencyUnavailable("CHAT_TIMEOUT", "Codex 回复超时，请刷新会话。") from None
         except CodexRpcError as exc:
             if "already has an active writer" in exc.message or "already active" in exc.message:
-                raise AppError(
-                    "CHAT_BUSY", "该会话正在 Codex App 中使用，请结束后重试。", 409
+                raise StateConflict(
+                    "CHAT_BUSY", "该会话正在 Codex App 中使用，请结束后重试。"
                 ) from None
-            raise AppError("CHAT_UNAVAILABLE", "本机 Codex 无法处理该会话。", 503) from None
+            raise DependencyUnavailable("CHAT_UNAVAILABLE", "本机 Codex 无法处理该会话。") from None
         except CodexError, OSError, ValidationError:
-            raise AppError("CHAT_UNAVAILABLE", "本机 Codex 无法处理该会话。", 503) from None
+            raise DependencyUnavailable("CHAT_UNAVAILABLE", "本机 Codex 无法处理该会话。") from None

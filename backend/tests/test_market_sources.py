@@ -4,6 +4,7 @@ import hashlib
 import json
 import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 from subprocess import CompletedProcess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -12,7 +13,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from app.config import SHANGHAI, load_settings
+from app.config import PROJECT_ROOT, SHANGHAI, load_settings
 from app.errors import DomainError
 from app.providers import akshare_worker, session_worker
 from app.providers.market import MarketDataProvider
@@ -61,6 +62,11 @@ def source_settings(tmp_path, **changes):
         {"sources": {"eastmoney": {"intraday_interface": "hq_quote"}}},
         {"sources": {"sina": {"interface": "fund_etf_hist_min_em"}}},
         {"sources": {"tdx": {"interface": "fund_etf_hist_em"}}},
+        {"sources": {"hithink": {"base_url": "https://synthetic.invalid"}}},
+        {"sources": {"hithink": {"credentials_file": "relative/credentials.env"}}},
+        {"sources": {"hithink": {"credentials_file": "configs/../frontend/app.credentials.toml"}}},
+        {"sources": {"hithink": {"api_key": "synthetic-key"}}},
+        {"sources": {"hithink": {"timeout_seconds": 0}}},
         {"sources": {"sina": {"url_template": "http://synthetic.test/list={symbol}"}}},
         {"sources": {"sina": {"url_template": "https://synthetic.test/list=sh000000"}}},
         {"sources": {"sina": {"url_template": "https://synthetic.test/{symbol}/{symbol}"}}},
@@ -443,6 +449,36 @@ def test_daily_and_snapshot_request_identities_are_independent(
     assert (
         changed.intraday_request_fingerprint() != settings.intraday_request_fingerprint()
     ) == snapshot_changed
+
+
+def test_hithink_credentials_path_is_independent_of_working_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    settings = source_settings(tmp_path).sources.hithink
+    assert settings.credentials_path() == PROJECT_ROOT / "configs" / "app.credentials.toml"
+    legacy = source_settings(
+        tmp_path, sources={"hithink": {"credentials_file": "~/credentials.env"}}
+    )
+    assert legacy.sources.hithink.credentials_path() == Path.home() / "credentials.env"
+
+
+def test_hithink_settings_do_not_require_credentials_or_change_fingerprints(tmp_path):
+    path = write_config(tmp_path)
+    config = read_config(path)
+    config["research"]["data"]["sources"]["hithink"]["credentials_file"] = str(
+        tmp_path / "missing.env"
+    )
+    save_config(path, config)
+    current = load_settings(path).research
+    assert current.data.sources.hithink.credentials_path() == tmp_path / "missing.env"
+
+    config["research"]["data"]["sources"]["hithink"]["enabled"] = False
+    save_config(path, config)
+    disabled = load_settings(path).research
+    assert current.fingerprint() == disabled.fingerprint()
+    assert current.data.daily_request_fingerprint() == disabled.data.daily_request_fingerprint()
+    assert (
+        current.data.intraday_request_fingerprint() == disabled.data.intraday_request_fingerprint()
+    )
 
 
 def test_unused_source_configuration_does_not_invalidate_active_batches(tmp_path):
