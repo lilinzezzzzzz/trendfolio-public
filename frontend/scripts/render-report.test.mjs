@@ -883,3 +883,105 @@ test('错绑的日终附件不进入报告副本，无绑定的手填报告不�
   assert.equal(manual.evidenceMatched, false);
   assert.equal(manual.evidenceSnapshot, undefined);
 });
+
+test('量价输入结构错误时不生成 HTML，也不替换已匹配主证据的日终报告', async (context) => {
+  const fixture = await closeArchive(context);
+  await fixture.render();
+  const original = readFileSync(fixture.output);
+  const fresh = join(fixture.workDir, 'new.html');
+  fixture.refresh('second');
+  const valid = JSON.parse(readFileSync(fixture.input, 'utf8'));
+  for (const [patch, field] of [
+    [{ metrics: Array(4).fill({ label: '指标', value: '1' }) }, 'metrics'],
+    [{ chart: { series: [] } }, 'chart.series'],
+    [{ chart: { series: ['ETF', '指数', '第三条'] } }, 'chart.series'],
+    [{ chart: { series: ['ETF', '指数'], priceUnits: ['元'] } }, 'chart.priceUnits'],
+    [{ chart: { series: ['ETF'], priceUnits: ['股'] } }, 'chart.priceUnits'],
+    [
+      { chart: { series: ['ETF', '指数'], points: [{ time: '09:31', prices: [1] }] } },
+      'points[0].prices',
+    ],
+    [
+      { chart: { series: ['ETF'], points: [{ time: '09:31', returns: [0, 1] }] } },
+      'points[0].returns',
+    ],
+    [{ chart: { points: [{ time: '09:31', returns: [0] }] } }, 'chart.series'],
+    [{ sources: {} }, 'sources'],
+    [{ sources: [null] }, 'sources[0]'],
+    [{ sources: [{ label: '来源', url: 'javascript:alert(1)' }] }, 'sources[0].url'],
+    [{ highlights: [null] }, 'highlights[0]'],
+    [{ highlights: [{ text: {} }] }, 'highlights[0].text'],
+    [{ metrics: {} }, 'metrics'],
+    [{ metrics: [{ label: '价格', value: [] }] }, 'metrics[0].value'],
+    [{ gaps: '缺口' }, 'gaps'],
+    [{ summary: {} }, 'summary'],
+    [{ leverage: { 融资: { judgment: {} } } }, 'leverage.融资.judgment'],
+    [{ recentWindows: { windows: { '5m': { local_window: 5 } } } }, 'windows.5m.local_window'],
+    [{ sessionBreakdown: { segments: [] } }, 'sessionBreakdown.segments'],
+    [{ chart: { series: ['合成'], points: [null] } }, 'chart.points[0]'],
+    [{ chart: { series: ['合成'], points: [{ time: '09:31', returns: ['1'] }] } }, 'returns[0]'],
+  ]) {
+    writeJson(fixture.input, { ...valid, ...patch });
+    const invalid = (error) => error.message.includes(field);
+    await assert.rejects(
+      renderReportFile(fixture.input, fresh, { distDir: fixture.distDir }),
+      invalid,
+    );
+    assert.ok(!readdirSync(fixture.workDir).includes('new.html'));
+    await assert.rejects(fixture.render(), invalid);
+    assert.deepEqual(readFileSync(fixture.output), original);
+  }
+  assert.equal(readdirSync(join(fixture.workDir, 'evidence')).length, 1);
+});
+
+test('补齐后再校验主证据和附件，不发布损坏的日终数据', async (context) => {
+  const fixture = await closeArchive(context);
+  await fixture.render();
+  const original = readFileSync(fixture.output);
+  fixture.refresh('second');
+  const main = JSON.parse(readFileSync(fixture.main, 'utf8'));
+  const bounds = { start_minute: '09:31', end_minute: '14:57' };
+  const segment = { status: 'ready', ...bounds, previous_session: {} };
+  main.session_breakdown.segments.full_day = segment;
+  writeJson(fixture.main, main);
+  await assert.rejects(fixture.render(), /segments\.full_day\.previous_session/);
+  assert.deepEqual(readFileSync(fixture.output), original);
+  segment.previous_session = null;
+  writeJson(fixture.main, main);
+  const extra = JSON.parse(readFileSync(fixture.supplement, 'utf8'));
+  extra.session_breakdown = { full_day: { ...bounds, tdx_ticks: { buy: { amount_cny: 'bad' } } } };
+  writeJson(fixture.supplement, extra);
+  await assert.rejects(fixture.render(), /tdx_ticks\.buy\.amount_cny/);
+  assert.deepEqual(readFileSync(fixture.output), original);
+  assert.equal(readdirSync(join(fixture.workDir, 'evidence')).length, 1);
+});
+
+test('未绑定证据的手填报告也必须遵守午间与日终截止时间', async (context) => {
+  const fixture = createFixtureDir(context);
+  await prepareDirs(fixture);
+  const input = join(fixture.workDir, 'input.json');
+  const output = join(fixture.workDir, 'report.html');
+  for (const [session, cutoff] of [
+    ['midday', '15:00'],
+    ['close', '09:31'],
+  ]) {
+    writeJson(input, { symbol: '588710', name: '合成', tradeDate: '2026-11-27', session, cutoff });
+    await assert.rejects(renderReportFile(input, output, { distDir: fixture.distDir }), /cutoff/);
+    assert.ok(!readdirSync(fixture.workDir).includes('report.html'));
+  }
+});
+
+test('双线图保留显式缺口，未填的单位和价格仍可由主证据补齐', async (context) => {
+  const chart = {
+    series: ['588710 示例', '000688 指数'],
+    points: [
+      { time: '09:31', returns: [0, null] },
+      { time: '10:00', prices: [null, 110], returns: [1, 2] },
+    ],
+  };
+  const data = await renderWithEvidence(context, intradayEvidence(), { input: { chart } });
+  assert.deepEqual(data.chart.priceUnits, ['元', '点']);
+  assert.deepEqual(data.chart.points[0].prices, [1.01, 100.5]);
+  assert.deepEqual(data.chart.points[0].returns, [0, null]);
+  assert.deepEqual(data.chart.points[1].prices, [null, 110]);
+});

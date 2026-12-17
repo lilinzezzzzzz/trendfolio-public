@@ -6,30 +6,44 @@ import ReactDOM from 'react-dom/client';
 
 import '@/styles/global.css';
 
+import { readArchivedReport } from '../../../scripts/reports/volume-price/validate';
 import { VolumePriceReportApp } from './volume-price-report-app';
-import type { VolumePriceReportData } from './types';
 
-function readReportData(): VolumePriceReportData | null {
+function readReportData() {
   const el = document.getElementById('report-data');
-  if (!el?.textContent) return null;
   try {
-    return JSON.parse(el.textContent) as VolumePriceReportData;
-  } catch {
-    return null;
+    const data: unknown = JSON.parse(el?.textContent ?? '');
+    return readArchivedReport(data);
+  } catch (error) {
+    return {
+      problem:
+        error instanceof Error && !(error instanceof SyntaxError)
+          ? error.message
+          : '请核对嵌入的 JSON 数据格式。',
+    };
   }
 }
 
 const container = document.getElementById('root');
 if (container) {
-  const data = readReportData();
-  if (data?.symbol && data?.name) {
-    document.title = `${data.symbol} ${data.name} · 量价纯指标报告`;
+  const result = readReportData();
+  if ('data' in result) {
+    document.title = `${result.data.symbol} ${result.data.name} · 量价纯指标报告`;
   }
   ReactDOM.createRoot(container).render(
     <React.StrictMode>
       <ConfigProvider locale={zhCN}>
-        {data ? (
-          <VolumePriceReportApp data={data} />
+        {'data' in result ? (
+          <>
+            {result.ignoredSources > 0 && (
+              <Banner
+                type="warning"
+                closeIcon={null}
+                title={`已隐藏 ${result.ignoredSources} 条格式无效或非 HTTPS 的来源。`}
+              />
+            )}
+            <VolumePriceReportApp data={result.data} />
+          </>
         ) : (
           <div style={{ maxWidth: 720, margin: '32px auto', padding: '0 16px' }}>
             <Banner
@@ -37,7 +51,7 @@ if (container) {
               bordered
               closeIcon={null}
               title="报告数据无法读取"
-              description="请核对嵌入的 JSON 数据格式。"
+              description={result.problem}
             />
           </div>
         )}

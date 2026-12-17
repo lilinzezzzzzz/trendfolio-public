@@ -115,7 +115,7 @@ export interface LeverageItem {
 }
 
 export interface ChartPoint {
-  minute: number;
+  minute?: number;
   time: string;
   prices?: Array<number | null>;
   returns?: Array<number | null>;

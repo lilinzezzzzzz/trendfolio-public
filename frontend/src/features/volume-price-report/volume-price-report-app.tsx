@@ -375,7 +375,11 @@ export function VolumePriceReportApp({ data }: { data: VolumePriceReportData }) 
     for (const key of Object.keys(windows)) {
       if (!ordered.includes(key)) ordered.push(key);
     }
-    return ordered.map((key) => ({ key, label: titles[key] ?? key, item: windows[key] ?? {} }));
+    return ordered.map((key) => ({
+      key,
+      label: typeof titles[key] === 'string' ? titles[key] : key,
+      item: windows[key] ?? {},
+    }));
   }, [data.recentWindows]);
 
   const breakdownRows = useMemo<IndicatorRow[]>(() => {
@@ -437,8 +441,8 @@ export function VolumePriceReportApp({ data }: { data: VolumePriceReportData }) 
   const sessionLabel = SESSION_LABELS[data.session] ?? data.session;
   const snapshot = data.session === 'close' && data.evidenceSnapshot;
   const evidenceDir = snapshot && /^[a-f0-9]{64}$/.test(snapshot) ? `./evidence/${snapshot}` : null;
-  const highlights = (data.highlights ?? []).slice(0, 3);
-  const metrics = (data.metrics ?? []).slice(0, 3);
+  const highlights = data.highlights ?? [];
+  const metrics = data.metrics ?? [];
 
   return (
     <div className={styles.shell}>

@@ -69,7 +69,7 @@ def test_frozen_rules_match_instrument_and_slot(symbol, index_code, changes, slo
         expected.update({"signals.md", "signal-evidence.md", "signal-lifecycle.md", "replay.md"})
     texts = {name: (root / name).read_text() for name in expected}
     scripts = collection_rules.REPORT_SCRIPTS
-    for name in ("render-report.mjs", "evidence.mjs", "chart.mjs"):
+    for name in ("render-report.mjs", "evidence.mjs", "chart.mjs", "validate.ts"):
         texts[f"frontend/scripts/reports/volume-price/{name}"] = (
             scripts / "volume-price" / name
         ).read_text()
@@ -93,6 +93,7 @@ def test_report_source_changes_only_template_version(tmp_path, monkeypatch):
         assert load().snapshot() == original.snapshot()
     for name in (
         "volume-price/evidence.mjs",
+        "volume-price/validate.ts",
         "volume-price/chart.mjs",
         "volume-price/render-report.mjs",
     ):
