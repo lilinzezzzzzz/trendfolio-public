@@ -3,23 +3,25 @@
 import hashlib
 import json
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated, Any
+from decimal import Decimal
+from typing import Any
 from uuid import UUID
-
-from fastapi import Depends
 
 from app.clock import database_time, now_iso, timestamp
 from app.config import SHANGHAI
 from app.dao.market import MarketDao
 from app.dao.portfolio import PortfolioDao
 from app.dao.research_targets import ResearchTargetDao
-from app.domain.money import fen
+from app.domain.portfolio import ConfirmedHoldings, LedgerMovement, apply_entry, value_portfolio
 from app.errors import DomainError
 from app.models import LedgerEntry
-from app.resources import MarketDaoDep, PortfolioDaoDep, ResearchTargetDaoDep
-from app.schemas import BaselineInput, EntryInput, PreferencesInput
-from app.schemas.portfolio import HoldingsSnapshotInput
+from app.schemas.portfolio import (
+    BaselineInput,
+    EntryInput,
+    HoldingsSnapshotInput,
+    LedgerOutput,
+    PreferencesInput,
+)
 from app.utils.database import begin_read_transaction, write_transaction
 
 
@@ -81,48 +83,11 @@ class PortfolioService:
             await self._dao.insert_baseline(baseline, now_iso())
             await self._target_dao.seed_initial_holdings(baseline.positions, now_iso())
 
-    @staticmethod
-    def _apply(state: dict[str, Any], entry: LedgerEntry) -> None:
-        kind = entry.kind
-        if kind in {"deposit", "withdrawal"}:
-            delta = entry.amount_fen * (1 if kind == "deposit" else -1)
-            state["cash_fen"] += delta
-            state["net_contributions_since_baseline_fen"] += delta
-        elif kind == "dividend":
-            state["cash_fen"] += entry.amount_fen
-            state["dividends_since_baseline_fen"] += entry.amount_fen
-        elif kind == "fee":
-            state["cash_fen"] -= entry.amount_fen
-            state["standalone_fees_fen"] += entry.amount_fen
-        else:
-            position = state["positions"].get(entry.symbol)
-            if position is None:
-                raise DomainError("首版仅支持初始化持仓中的证券；新增证券管理列入下一迭代")
-            gross = fen(Decimal(entry.unit_price) * entry.quantity)
-            if gross <= 0:
-                raise DomainError("成交金额过小")
-            if kind == "buy":
-                state["cash_fen"] -= gross + entry.fees_fen
-                position["quantity"] += entry.quantity
-                position["total_cost_fen"] += gross + entry.fees_fen
-            else:
-                if entry.quantity > position["quantity"]:
-                    raise DomainError("卖出份额超过账面持有份额")
-                if entry.fees_fen > gross:
-                    raise DomainError("交易费用不能超过卖出金额")
-                removed_cost = int(
-                    (
-                        Decimal(position["total_cost_fen"]) * entry.quantity / position["quantity"]
-                    ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-                )
-                state["cash_fen"] += gross - entry.fees_fen
-                state["realized_pnl_since_baseline_fen"] += gross - entry.fees_fen - removed_cost
-                position["quantity"] -= entry.quantity
-                position["total_cost_fen"] -= removed_cost
-        if state["cash_fen"] < 0:
-            raise DomainError("现金不足：请先录入实际已到账资金，不能透支或把未来投入当现金")
+    async def initialize_and_overview(self, baseline: BaselineInput) -> dict[str, Any]:
+        await self.initialize(baseline)
+        return await self.overview()
 
-    async def replay(self, extra: LedgerEntry | None = None) -> dict[str, Any]:
+    async def _replay(self, extra: LedgerEntry | None = None) -> dict[str, Any]:
         baseline = await self.get_current_basis()
         if not baseline:
             raise DomainError("账户尚未初始化")
@@ -134,7 +99,13 @@ class PortfolioService:
             "dividends_since_baseline_fen": 0,
             "standalone_fees_fen": 0,
             "positions": {p.symbol: p.model_dump() for p in baseline.positions},
-            "holdings_snapshot": snapshot,
+            "holdings_snapshot": ConfirmedHoldings(
+                str(snapshot.id),
+                timestamp(snapshot.confirmed_at),
+                HoldingsSnapshotInput.model_validate(snapshot.payload),
+            )
+            if snapshot
+            else None,
         }
         entries = await self._dao.entries()
         if snapshot:
@@ -145,14 +116,24 @@ class PortfolioService:
         for entry in entries:
             if snapshot and entry.occurred_at <= snapshot.confirmed_at:
                 raise DomainError("记录发生在最新持仓确认之前；历史流水须另行对账，避免重复计入")
-            self._apply(state, entry)
+            apply_entry(
+                state,
+                LedgerMovement(
+                    kind=entry.kind,
+                    symbol=entry.symbol,
+                    quantity=entry.quantity,
+                    unit_price=entry.unit_price,
+                    fees_fen=entry.fees_fen,
+                    amount_fen=entry.amount_fen,
+                ),
+            )
         return state
 
     async def account_identity(self) -> dict[str, Any]:
         """读取归档复核所需的账户事实，复用调用方事务，不读取行情或研究档案。"""
         await begin_read_transaction(self._dao.session)
         baseline = await self.get_baseline()
-        state = await self.replay() if baseline else None
+        state = await self._replay() if baseline else None
         entries = await self._dao.recent_entries(200)
         targets = await self._target_dao.active_targets()
         return {
@@ -170,7 +151,7 @@ class PortfolioService:
             "research_targets": [(t.symbol, t.name, t.revision) for t in targets],
         }
 
-    async def add_entry(self, data: EntryInput) -> tuple[LedgerEntry, bool]:
+    async def add_entry(self, data: EntryInput) -> tuple[LedgerOutput, bool]:
         # SQLite BEGIN IMMEDIATE 将现金、持仓校验与记录写入串行化。
         async with write_transaction(self._dao.session):
             original = await self._dao.entry_by_request(data.request_id)
@@ -186,7 +167,7 @@ class PortfolioService:
                 compare = dict(values, unit_price=Decimal(values["unit_price"]))
                 if previous != compare:
                     raise DomainError("同一请求ID不能对应不同内容")
-                return original, False
+                return LedgerOutput.model_validate(self.entry_dict(original)), False
             baseline = await self.get_current_basis()
             if not baseline:
                 raise DomainError("账户尚未初始化")
@@ -201,9 +182,9 @@ class PortfolioService:
             if data.symbol and data.symbol not in {p.symbol for p in baseline.positions}:
                 raise DomainError("证券不在当前已确认持仓中")
             entry = await self._dao.new_entry(data, now_iso())
-            (await self.replay(extra=entry))  # 按历史顺序重放后，所有记录仍须满足账本约束。
+            (await self._replay(extra=entry))  # 按历史顺序重放后，所有记录仍须满足账本约束。
             await self._dao.insert_entry(entry)
-            return entry, True
+            return LedgerOutput.model_validate(self.entry_dict(entry)), True
 
     @staticmethod
     def entry_dict(entry: LedgerEntry) -> dict[str, Any]:
@@ -233,113 +214,12 @@ class PortfolioService:
         baseline = await self.get_baseline()
         if not baseline:
             return {"initialized": False, "positions": [], "warnings": ["请先导入持仓基准"]}
-        state = await self.replay()
+        state = await self._replay()
         current_basis = await self.get_current_basis()
         if current_basis is None:
             raise DomainError("账户尚未初始化")
-        snapshot = state["holdings_snapshot"]
-        positions, securities_fen = [], 0
-        warnings = ["这是本地记录，不是券商实时账户；截图参考价不等于实时行情。"]
-        for symbol, position in state["positions"].items():
-            quote = await self._market_dao.latest_quote(symbol, as_of)
-            use_quote = (
-                quote is not None and quote.trade_date >= current_basis.as_of_date.isoformat()
-            )
-            price = Decimal(quote.close) if use_quote else position["reference_price"]
-            value = fen(price * position["quantity"])
-            securities_fen += value
-            positions.append(
-                {
-                    **{k: v for k, v in position.items() if k != "reference_price"},
-                    "average_cost": (
-                        str(Decimal(position["total_cost_fen"]) / 100 / position["quantity"])
-                        if position["quantity"]
-                        else "0"
-                    ),
-                    "reference_price": str(price),
-                    "market_value_fen": value,
-                    "unrealized_pnl_fen": value - position["total_cost_fen"],
-                    "price_source": quote.source if use_quote else current_basis.source,
-                    "price_date": quote.trade_date if use_quote else None,
-                    "price_kind": "daily_close" if use_quote else "snapshot_reference",
-                }
-            )
-        assets = securities_fen + state["cash_fen"]
-        initial_assets = baseline.cash_fen + sum(
-            fen(p.reference_price * p.quantity) for p in baseline.positions
-        )
-        initial_cost = sum(p.total_cost_fen for p in baseline.positions)
-        for p in positions:
-            p["weight_of_assets_pct"] = (
-                round(p["market_value_fen"] / assets * 100, 4) if assets else 0
-            )
-        if any(p["price_kind"] == "snapshot_reference" for p in positions):
-            warnings.append("部分估值仍使用用户截图参考价，尚未导入不早于持仓基准的未复权收盘价。")
-        dates = {p["price_date"] for p in positions if p["quantity"]}
-        if len(dates) > 1:
-            warnings.append("不同证券估值时点不一致；本页合计仅为混合时点估算。")
-        result = {
-            "initialized": True,
-            "baseline_date": baseline.as_of_date.isoformat(),
-            "baseline_source": baseline.source,
-            "positions": positions,
-            "cash_fen": state["cash_fen"],
-            "securities_value_fen": securities_fen,
-            "total_assets_fen": assets,
-            "initial_assets_fen": initial_assets,
-            "position_pct": round(securities_fen / assets * 100, 4) if assets else 0,
-            "unrealized_pnl_fen": sum(p["unrealized_pnl_fen"] for p in positions),
-            "initial_unrealized_pnl_fen": initial_assets - baseline.cash_fen - initial_cost,
-            "realized_pnl_since_baseline_fen": state["realized_pnl_since_baseline_fen"],
-            "net_contributions_since_baseline_fen": state["net_contributions_since_baseline_fen"],
-            "estimated_investment_change_since_baseline_fen": assets
-            - initial_assets
-            - state["net_contributions_since_baseline_fen"],
-            "warnings": warnings,
-            "generated_at": now_iso(),
-            "performance_note": (
-                "基准后投资变动=估算资产-基准资产-基准后净入金；不是已核验的全历史收益。"
-            ),
-        }
-        if snapshot:
-            data = HoldingsSnapshotInput.model_validate(snapshot.payload)
-            observed_assets = data.cash_fen + sum(
-                fen(p.reference_price * p.quantity) for p in data.positions
-            )
-            difference = (
-                data.reported_total_assets_fen - observed_assets
-                if data.reported_total_assets_fen is not None
-                else None
-            )
-            result.update(
-                holdings_snapshot_id=str(snapshot.id),
-                holdings_as_of_date=data.as_of_date.isoformat(),
-                holdings_source=data.source,
-                holdings_confirmed_at=timestamp(snapshot.confirmed_at),
-                holdings_evidence=[item.model_dump() for item in data.evidence],
-                reported_total_assets_fen=data.reported_total_assets_fen,
-                reported_assets_difference_fen=difference,
-                broker_performance=(
-                    data.broker_performance.model_dump(mode="json")
-                    if data.broker_performance
-                    else None
-                ),
-                realized_pnl_since_baseline_fen=None,
-                net_contributions_since_baseline_fen=None,
-                estimated_investment_change_since_baseline_fen=None,
-                performance_note=(
-                    "当前账户以用户明确确认的最新持仓快照及之后的真实记录为准。"
-                    "历史成交与资金流水不完整，基准后净入金、已实现盈亏和投资变动不计算。"
-                    "券商全部盈亏按原截图单独保存，不能由当前持仓浮盈亏反推。"
-                ),
-            )
-            warnings.append("已采用最新确认持仓；份额和成本的推算标记保留，历史账本未被改写。")
-            if difference:
-                warnings.append(
-                    f"券商截图总资产与市值加可用资金相差{Decimal(difference) / 100:.2f}元；"
-                    "差额未计为现金或收益。"
-                )
-        return result
+        quotes = await self._market_dao.latest_quotes(list(state["positions"]), as_of)
+        return value_portfolio(state, baseline, current_basis, quotes, now_iso())
 
     async def ledger(self) -> list[dict[str, Any]]:
         return [self.entry_dict(row) for row in await self._dao.entries(newest_first=True)]
@@ -352,17 +232,3 @@ class PortfolioService:
         async with write_transaction(self._dao.session):
             await self._dao.save_preferences(payload, now_iso())
         return payload.model_dump(mode="json")
-
-    async def recent_entries(self, limit: int) -> list[LedgerEntry]:
-        return await self._dao.recent_entries(limit)
-
-
-def new_portfolio_service(
-    dao: PortfolioDaoDep,
-    market_dao: MarketDaoDep,
-    target_dao: ResearchTargetDaoDep,
-) -> PortfolioService:
-    return PortfolioService(dao=dao, market_dao=market_dao, target_dao=target_dao)
-
-
-PortfolioServiceDep = Annotated[PortfolioService, Depends(new_portfolio_service)]

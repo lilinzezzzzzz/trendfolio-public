@@ -1,15 +1,9 @@
 """策略说明、预览与保存；同一份定义同时生成页面流程和 Markdown。"""
 
-from typing import Annotated
-
-from fastapi import Depends
-from sqlalchemy import and_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from app.dao.strategy import StrategyDao
 from app.domain.strategy import STRATEGY_VERSION, describe_strategy
-from app.errors import AppError
-from app.infra.database import SessionDep
-from app.models import ResearchStrategy, StrategyRevision
+from app.errors import InvalidInput, ResourceNotFound, StateConflict
+from app.models import ResearchStrategy
 from app.research_settings import StrategySettings
 from app.schemas.strategy import (
     DailyCalculation,
@@ -18,7 +12,7 @@ from app.schemas.strategy import (
     StrategyDocument,
     StrategySummary,
 )
-from app.utils.database import BaseDao, write_transaction
+from app.utils.database import write_transaction
 
 DEFAULT_STRATEGY_ID = "default"
 FORECAST_STRATEGY_ID = "forecast-log-trend"
@@ -122,53 +116,26 @@ def describe_profile(settings: StrategySettings) -> DailyCalculation:
 
 
 class StrategyService:
-    def __init__(self, session: AsyncSession) -> None:
-        self.session = session
-        self._heads = BaseDao(model_cls=ResearchStrategy)
+    def __init__(self, dao: StrategyDao) -> None:
+        self._dao = dao
 
     async def list(self) -> list[StrategySummary]:
-        query = (
-            select(
-                ResearchStrategy.key.label("id"),
-                ResearchStrategy.revision,
-                ResearchStrategy.generation,
-                ResearchStrategy.archived,
-                StrategyRevision.name,
-                StrategyRevision.description,
-                StrategyRevision.symbols,
-            )
-            .join(
-                StrategyRevision,
-                and_(
-                    StrategyRevision.strategy_id == ResearchStrategy.id,
-                    StrategyRevision.revision == ResearchStrategy.revision,
-                ),
-            )
-            .order_by(ResearchStrategy.created_at, ResearchStrategy.id)
-        )
         return [
             StrategySummary(**row, built_in=row["id"] in BUILTIN_STRATEGY_IDS)
-            for row in (await self.session.execute(query)).mappings()
+            for row in await self._dao.summaries()
         ]
 
-    async def head(self, key: str) -> ResearchStrategy:
-        head = await self.session.scalar(
-            select(ResearchStrategy).where(ResearchStrategy.key == key)
-        )
+    async def _head(self, key: str) -> ResearchStrategy:
+        head = await self._dao.head(key)
         if head is None:
-            raise AppError("STRATEGY_NOT_FOUND", "策略不存在", 404)
+            raise ResourceNotFound("STRATEGY_NOT_FOUND", "策略不存在")
         return head
 
     async def detail(self, key: str, revision: int | None = None) -> StrategyDetail:
-        head = await self.head(key)
-        row = await self.session.scalar(
-            select(StrategyRevision).where(
-                StrategyRevision.strategy_id == head.id,
-                StrategyRevision.revision == (revision if revision is not None else head.revision),
-            )
-        )
+        head = await self._head(key)
+        row = await self._dao.revision(head.id, revision if revision is not None else head.revision)
         if row is None:
-            raise AppError("REVISION_NOT_FOUND", "策略修订不存在", 404)
+            raise ResourceNotFound("REVISION_NOT_FOUND", "策略修订不存在")
         return StrategyDetail(
             id=head.key,
             generation=head.generation,
@@ -184,19 +151,14 @@ class StrategyService:
     async def create(self, payload: StrategyCreate) -> StrategyDetail:
         key = str(payload.request_id)
         fields = payload.model_dump(exclude={"request_id"})
-        async with write_transaction(self.session):
-            existing = await self.session.scalar(
-                select(ResearchStrategy).where(ResearchStrategy.key == key)
-            )
+        async with write_transaction(self._dao.session):
+            existing = await self._dao.head(key)
             if existing:
                 first = await self.detail(key, 1)
                 if first.model_dump(include=set(fields)) != fields:
-                    raise AppError("STRATEGY_CONFLICT", "创建标识已用于其他内容", 409)
+                    raise StateConflict("STRATEGY_CONFLICT", "创建标识已用于其他内容")
             else:
-                head = ResearchStrategy.create(key=key, revision=1, generation=1, archived=False)
-                self.session.add(head)
-                self.session.add(StrategyRevision.create(strategy_id=head.id, revision=1, **fields))
-                await self.session.flush()
+                await self._dao.insert(key, fields)
             return await self.detail(key)
 
     async def change(
@@ -208,15 +170,15 @@ class StrategyService:
         archived: bool | None = None,
         reset: bool = False,
     ) -> StrategyDetail:
-        async with write_transaction(self.session):
-            head = await self.head(key)
+        async with write_transaction(self._dao.session):
+            head = await self._head(key)
             built_in = key in BUILTIN_STRATEGY_IDS
             if built_in and archived is not None:
-                raise AppError("BUILTIN_STRATEGY", "内置策略不可归档", 422)
+                raise InvalidInput("BUILTIN_STRATEGY", "内置策略不可归档")
             if reset and not built_in:
-                raise AppError("STRATEGY_RESET_UNSUPPORTED", "只有内置策略可恢复默认", 422)
+                raise InvalidInput("STRATEGY_RESET_UNSUPPORTED", "只有内置策略可恢复默认")
             if expected != head.generation:
-                raise AppError("STRATEGY_CONFLICT", "策略已变化，请核对最新版本", 409)
+                raise StateConflict("STRATEGY_CONFLICT", "策略已变化，请核对最新版本")
             if reset:
                 original = await self.detail(key, revision=1)
                 document = StrategyDocument(
@@ -225,10 +187,10 @@ class StrategyService:
                     symbols=original.symbols,
                     markdown=original.markdown,
                 )
-            changes = {}
+            changes: dict[str, int | bool] = {}
             if document is not None:
                 if head.archived:
-                    raise AppError("STRATEGY_ARCHIVED", "请先恢复已归档策略", 409)
+                    raise StateConflict("STRATEGY_ARCHIVED", "请先恢复已归档策略")
                 current = await self.detail(key)
                 if (
                     built_in
@@ -237,31 +199,16 @@ class StrategyService:
                         document.name != current.name or document.description != current.description
                     )
                 ):
-                    raise AppError("BUILTIN_STRATEGY_METADATA", "内置策略不可修改名称或描述", 422)
+                    raise InvalidInput("BUILTIN_STRATEGY_METADATA", "内置策略不可修改名称或描述")
                 if key == DEFAULT_STRATEGY_ID and not reset and document.symbols != current.symbols:
-                    raise AppError(
-                        "BUILTIN_STRATEGY_SCOPE", "内置日线策略不可修改适用标的范围", 422
-                    )
+                    raise InvalidInput("BUILTIN_STRATEGY_SCOPE", "内置日线策略不可修改适用标的范围")
                 fields = document.model_dump(include=set(StrategyDocument.model_fields))
                 if current.model_dump(include=set(fields)) != fields:
                     changes["revision"] = head.revision + 1
-                    self.session.add(
-                        StrategyRevision.create(
-                            strategy_id=head.id, revision=changes["revision"], **fields
-                        )
-                    )
+                    self._dao.append(head.id, head.revision + 1, fields)
             elif archived is not None and archived != head.archived:
                 changes["archived"] = archived
             if changes:
-                await self._heads.update(
-                    head, **changes, generation=head.generation + 1, session=self.session
-                )
-                await self.session.flush()
+                changes["generation"] = head.generation + 1
+                await self._dao.update(head, changes)
             return await self.detail(key)
-
-
-def new_strategy_service(session: SessionDep) -> StrategyService:
-    return StrategyService(session)
-
-
-StrategyServiceDep = Annotated[StrategyService, Depends(new_strategy_service)]

@@ -1,10 +1,10 @@
 """资料检查与按需准备的输入输出，不触发模型调用或生成交易计划。"""
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 
-from .portfolio import StrictModel
+from .common import StrictModel
 
 
 class SeriesSummary(StrictModel):
@@ -42,3 +42,29 @@ class MaterialInventory(StrictModel):
 
 class PrepareMaterialInput(StrictModel):
     symbol: str = Field(pattern=r"^\d{6}$")
+
+
+class CollectionDiagnostic(StrictModel):
+    symbol: str
+    attempts: list[dict[str, Any]]
+    status: Literal["success", "failed"]
+    cached_data_as_of: str | None
+    data_as_of: str | None = None
+    source: str | None = None
+    reused: bool | None = None
+    intraday_error: str | None = None
+
+
+class CollectionResult(StrictModel):
+    calendar_source: str
+    coverage_end: str
+    daily: list[dict[str, Any]]
+    snapshots: dict[str, dict[str, Any]]
+    errors: list[str]
+    diagnostics: list[CollectionDiagnostic]
+    config_fingerprint: str
+
+
+class MaterialPreparation(StrictModel):
+    collection: CollectionResult
+    inventory: MaterialInventory

@@ -4,27 +4,43 @@ import asyncio
 import hashlib
 import json
 import shutil
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from app.config import SHANGHAI, Settings
-from app.providers.volume_price_supplemental import SupplementalSources
-from app.services import volume_price
-from app.services.volume_price import (
-    collect_window,
+from app.domain.trading_windows import window_minutes
+from app.domain.volume_price import (
+    classify_price_trend,
     compare_prices_since_open,
     compute_recent_windows,
     compute_session_breakdown,
     summarize,
-    window_minutes,
 )
+from app.domain.volume_windows import classify_volume_ratio
+from app.infrastructure.files import FileStorage
+from app.infrastructure.volume_price import rules as collection_rules
+from app.infrastructure.volume_price.minute_cache import MinuteCache
+from app.providers.volume_price import MinuteSources
+from app.providers.volume_price_supplemental import (
+    SupplementalSources,
+    parse_tencent_quote,
+    summarize_tdx_ticks,
+)
+from app.services.intraday import select_context
+from app.services.volume_price import VolumeRequest, WindowCollector, _previous_full_day_volume
+from app.services.volume_price_supplemental import collect_supplemental
 
 DAY = date(2026, 11, 27)
 NOW = datetime(2026, 11, 27, 15, 45, tzinfo=SHANGHAI)
 DAYS = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", DAY.isoformat()]
+
+
+def midday_request() -> VolumeRequest:
+    return VolumeRequest(symbol="588170", day=DAY, slot="midday", now=NOW)
 
 
 def synthetic_data(days, times):
@@ -47,6 +63,25 @@ def synthetic_data(days, times):
         },
         "auctions": {day: {"volume": 200, "amount": 200} for day in days},
     }
+
+
+def test_collector_uses_the_window_resolved_before_context_selection(configured_settings):
+    context = {
+        "context_version": "a" * 64,
+        "research_targets": [{"symbol": "588170"}],
+        "calendar": {"sessions": DAYS},
+    }
+    with patch("app.domain.trading_windows.window_minutes", wraps=window_minutes) as resolve:
+        request = VolumeRequest(
+            symbol="588170",
+            day=DAY,
+            slot="intraday",
+            now=NOW.replace(hour=11, minute=45),
+        )
+        collector = WindowCollector(configured_settings, context, request)
+    resolve.assert_called_once()
+    assert collector.binding["cutoff"] == "2026-11-27T11:30:00+08:00"
+    assert collector.times[-1] == "11:30"
 
 
 def test_session_grid_and_future_minutes():
@@ -170,13 +205,11 @@ async def test_concurrent_collection_freezes_once_and_validates_reuse(
         data["source"] = "synthetic-eastmoney"
         return data
 
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.tdx", fake_tdx)
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.eastmoney", fake)
+    monkeypatch.setattr(MinuteSources, "tdx", fake_tdx)
+    monkeypatch.setattr(MinuteSources, "eastmoney", fake)
 
     async def collect():
-        return await collect_window(
-            configured_settings, context, "588170", DAY, "midday", None, now=NOW
-        )
+        return await WindowCollector(configured_settings, context, midday_request()).collect()
 
     first, second = await asyncio.gather(collect(), collect())
     assert {first["cache_hit"], second["cache_hit"]} == {False, True}
@@ -200,7 +233,7 @@ async def test_concurrent_collection_freezes_once_and_validates_reuse(
     assert saved["binding"]["context_version"] == "f" * 64
     assert saved["binding"]["history_days"] == [DAYS[-2]]
     for name in ("market-data.md", "templates/midday.md"):
-        assert saved["rules"][name] == (volume_price.RULES / name).read_text()
+        assert saved["rules"][name] == (collection_rules.RULES / name).read_text()
     assert "templates/intraday-signals.md" not in saved["rules"]
     saved["request_id"] = "synthetic-corruption"
     path.write_text(json.dumps(saved))
@@ -211,8 +244,8 @@ async def test_concurrent_collection_freezes_once_and_validates_reuse(
 async def test_intraday_replay_binds_signal_rules_and_reuses_only_matching_versions(
     configured_settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    rules = shutil.copytree(volume_price.RULES, tmp_path / "rules")
-    monkeypatch.setattr(volume_price, "RULES", rules)
+    rules = shutil.copytree(collection_rules.RULES, tmp_path / "rules")
+    monkeypatch.setattr(collection_rules, "RULES", rules)
     context = {
         "context_version": "e" * 64,
         "research_targets": [{"symbol": "588170"}],
@@ -221,18 +254,18 @@ async def test_intraday_replay_binds_signal_rules_and_reuses_only_matching_versi
     }
     _, times = window_minutes(DAY, "intraday", "11:04", NOW, "588170")
     monkeypatch.setattr(
-        volume_price.MinuteSources, "tdx", AsyncMock(return_value=synthetic_data(DAYS[-2:], times))
+        MinuteSources, "tdx", AsyncMock(return_value=synthetic_data(DAYS[-2:], times))
     )
     monkeypatch.setattr(
-        volume_price.MinuteSources,
+        MinuteSources,
         "eastmoney",
         AsyncMock(return_value=synthetic_data(DAYS[-1:], times)),
     )
 
+    request = VolumeRequest(symbol="588170", day=DAY, slot="intraday", cutoff="11:04", now=NOW)
+
     async def collect() -> Path:
-        result = await collect_window(
-            configured_settings, context, "588170", DAY, "intraday", "11:04", now=NOW
-        )
+        result = await WindowCollector(configured_settings, context, request).collect()
         assert result["status"] == "ready"
         return Path(result["evidence_file"])
 
@@ -282,8 +315,8 @@ async def test_588170_preserves_target_data_without_requesting_peer_etfs(
             data["sessions"][days[-1]].pop(times[-1])
         return data
 
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.tdx", fake_tdx)
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.eastmoney", fake)
+    monkeypatch.setattr(MinuteSources, "tdx", fake_tdx)
+    monkeypatch.setattr(MinuteSources, "eastmoney", fake)
     context = {
         "context_version": "f" * 64,
         "research_targets": [{"symbol": "588170"}],
@@ -291,9 +324,7 @@ async def test_588170_preserves_target_data_without_requesting_peer_etfs(
         "market_evidence_file": "synthetic-calendar.json",
     }
 
-    receipt = await collect_window(
-        configured_settings, context, "588170", DAY, "midday", None, now=NOW
-    )
+    receipt = await WindowCollector(configured_settings, context, midday_request()).collect()
     assert set(attempts) == {"tdx:588170", "2.950125"}
     assert attempts.count("2.950125") == 2
     assert receipt["status"] == "partial"
@@ -317,9 +348,6 @@ async def test_588170_preserves_target_data_without_requesting_peer_etfs(
 
 
 async def test_midday_cache_can_supply_shorter_tdx_windows(configured_settings):
-    from app.infrastructure.files import FileStorage
-    from app.infrastructure.minute_cache import MinuteCache
-
     storage = FileStorage(
         configured_settings.research.storage_path(), configured_settings.research.storage
     )
@@ -354,8 +382,8 @@ async def test_missing_minute_yields_partial_not_a_new_close_or_cached_success(
     async def unavailable(self, symbol, days, times):
         raise ValueError("合成备用源不可用")
 
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.eastmoney", fake)
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.tdx", unavailable)
+    monkeypatch.setattr(MinuteSources, "eastmoney", fake)
+    monkeypatch.setattr(MinuteSources, "tdx", unavailable)
     ctx = {
         "context_version": "e" * 64,
         "calendar": {"sessions": DAYS},
@@ -363,9 +391,7 @@ async def test_missing_minute_yields_partial_not_a_new_close_or_cached_success(
         "market_evidence_file": "synthetic.json",
     }
     for _ in range(2):
-        item = await collect_window(
-            configured_settings, ctx, "588170", DAY, "midday", None, now=NOW
-        )
+        item = await WindowCollector(configured_settings, ctx, midday_request()).collect()
         assert not item["cache_hit"] and item["status"] == "partial"
         assert item["results"]["close"] is None
         assert item["results"]["last_available_minute"] == "11:29"
@@ -378,8 +404,6 @@ async def test_missing_minute_yields_partial_not_a_new_close_or_cached_success(
 
 
 async def test_historical_collection_selects_a_when_rolling_file_is_b(tmp_path):
-    from app.services.volume_price import select_context
-
     versions = tmp_path / "contexts"
     versions.mkdir()
 
@@ -414,9 +438,8 @@ async def test_historical_collection_selects_a_when_rolling_file_is_b(tmp_path):
             return json.loads((versions / f"{version}.json").read_text())
 
     # 过去窗口判定独立于执行测试的机器日期。
-    from unittest.mock import patch
 
-    with patch("app.services.volume_price.datetime", wraps=datetime) as clock:
+    with patch("app.services.intraday.datetime", wraps=datetime) as clock:
         clock.now.return_value = NOW
         chosen = await select_context(Archive(), "588170", NOW.replace(hour=11, minute=30), None)
     assert chosen == a
@@ -425,8 +448,6 @@ async def test_historical_collection_selects_a_when_rolling_file_is_b(tmp_path):
 async def test_eastmoney_trends2_historical_zero_open_parses_and_switches_to_tdx(
     configured_settings, monkeypatch
 ):
-    from app.providers.volume_price import MinuteSources
-
     prev_day, cur_day = DAYS[-2], DAYS[-1]
     times = ["09:31", "09:32"]
     lines = [
@@ -456,7 +477,7 @@ async def test_eastmoney_trends2_historical_zero_open_parses_and_switches_to_tdx
     assert parsed["sessions"][cur_day]["09:31"]["open"] == 1.02
     assert parsed["auctions"][prev_day]["close"] == 1.0
 
-    # Verify collect_window prefers tdx directly without calling eastmoney for target
+    # 标的优先使用通达信，东财只采集对照行情。
     em_target_calls = 0
 
     async def fake_em(self, secid, days, obs, *, trends):
@@ -469,17 +490,16 @@ async def test_eastmoney_trends2_historical_zero_open_parses_and_switches_to_tdx
     async def fake_tdx(self, symbol, days, obs):
         return synthetic_data(days, obs)
 
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.eastmoney", fake_em)
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.tdx", fake_tdx)
+    monkeypatch.setattr(MinuteSources, "eastmoney", fake_em)
+    monkeypatch.setattr(MinuteSources, "tdx", fake_tdx)
     ctx = {
         "context_version": "c" * 64,
         "calendar": {"sessions": DAYS},
         "research_targets": [{"symbol": "588170"}],
         "market_evidence_file": "synthetic.json",
     }
-    res = await collect_window(
-        configured_settings, ctx, "588170", DAY, "intraday", "09:32", now=NOW
-    )
+    request = VolumeRequest(symbol="588170", day=DAY, slot="intraday", cutoff="09:32", now=NOW)
+    res = await WindowCollector(configured_settings, ctx, request).collect()
     assert res["status"] == "ready"
     assert res["results"]["source"] == "tdx:synthetic"
     assert res["data_gate"]["target_gaps"] == []
@@ -491,20 +511,16 @@ async def test_eastmoney_trends2_historical_zero_open_parses_and_switches_to_tdx
     async def tdx_down(self, symbol, days, obs):
         raise ValueError("合成通达信超时")
 
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.tdx", tdx_down)
-    res2 = await collect_window(
-        configured_settings, ctx_partial, "588170", DAY, "intraday", "09:32", now=NOW
-    )
+    monkeypatch.setattr(MinuteSources, "tdx", tdx_down)
+    res2 = await WindowCollector(configured_settings, ctx_partial, request).collect()
     assert res2["status"] == "partial"
     assert not res2["cache_hit"]
     assert res2["results"]["relative_volume"] == pytest.approx(1000 / 700)
     assert res2["results"]["price_comparison"]["windows"][prev_day]["reason"] == "首分钟开盘价缺失"
 
     # Once tdx recovers, next run without --refresh must fetch cleanly and return ready
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.tdx", fake_tdx)
-    res3 = await collect_window(
-        configured_settings, ctx_partial, "588170", DAY, "intraday", "09:32", now=NOW
-    )
+    monkeypatch.setattr(MinuteSources, "tdx", fake_tdx)
+    res3 = await WindowCollector(configured_settings, ctx_partial, request).collect()
     assert res3["status"] == "ready"
     assert not res3["cache_hit"]
     assert res3["data_gate"]["target_gaps"] == []
@@ -530,15 +546,15 @@ async def test_benchmark_minutes_falls_back_to_push2his_trends2_on_kline_failure
         )
         return data
 
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.tdx", fake_tdx)
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.eastmoney", fake_em)
+    monkeypatch.setattr(MinuteSources, "tdx", fake_tdx)
+    monkeypatch.setattr(MinuteSources, "eastmoney", fake_em)
     ctx = {
         "context_version": "d" * 64,
         "calendar": {"sessions": DAYS},
         "research_targets": [{"symbol": "588170"}],
         "market_evidence_file": "synthetic.json",
     }
-    res = await collect_window(configured_settings, ctx, "588170", DAY, "midday", None, now=NOW)
+    res = await WindowCollector(configured_settings, ctx, midday_request()).collect()
     assert res["status"] == "ready"
     assert res["results"]["comparison"] == "2.950125"
     assert res["results"]["aligned_minutes"] == 120
@@ -550,8 +566,6 @@ async def test_benchmark_minutes_falls_back_to_push2his_trends2_on_kline_failure
 
 def test_summarize_tdx_ticks_excludes_bs_flag_8_and_separates_bs_flag_5():
     from types import SimpleNamespace
-
-    from app.providers.volume_price_supplemental import summarize_tdx_ticks
 
     recs = [
         SimpleNamespace(time="09:24:59", price=0.800, vol=5000, bs_flag=8),  # indicative -> skip
@@ -578,8 +592,6 @@ def test_summarize_tdx_ticks_excludes_bs_flag_8_and_separates_bs_flag_5():
 
 
 def test_parse_tencent_quote_extracts_iopv_spread_and_after_hours():
-    from app.providers.volume_price_supplemental import parse_tencent_quote
-
     fields = [""] * 85
     fields[1] = "合成ETF"
     fields[2] = "588170"
@@ -609,9 +621,6 @@ def test_parse_tencent_quote_extracts_iopv_spread_and_after_hours():
 async def test_collect_supplemental_degrades_gracefully_on_partial_failure(
     configured_settings, monkeypatch, tmp_path
 ):
-    from app.providers.volume_price_supplemental import SupplementalSources
-    from app.services.volume_price import collect_supplemental
-
     async def ok_ticks(self, symbol, day, *, cutoff_time=None):
         return {"source": "tdx:synthetic", "total_records": 10}
 
@@ -668,9 +677,6 @@ async def test_supplemental_enforces_cutoff_and_prevents_lookahead_bias(
     configured_settings, monkeypatch, tmp_path
 ):
     from types import SimpleNamespace
-
-    from app.providers.volume_price_supplemental import SupplementalSources, summarize_tdx_ticks
-    from app.services.volume_price import collect_supplemental
 
     # 1. Midday cutoff must exclude afternoon continuous, close auction, and 15:05 after-hours
     recs = [
@@ -797,7 +803,7 @@ async def test_replay_reuses_metric_ticks_only_for_ready_windows(
     flow = AsyncMock(return_value={"klines": [f"{DAYS[-1]} 09:35,100,20,30,40,60"]})
     monkeypatch.setattr(SupplementalSources, "fetch_order_flow_intraday", flow)
 
-    result = await volume_price.collect_supplemental(
+    result = await collect_supplemental(
         configured_settings, evidence, tmp_path / "evidence.json", metric_ticks=ticks
     )
     flow.assert_awaited_once_with("1.588170", DAYS[-1], cutoff_minute="09:35")
@@ -812,9 +818,6 @@ async def test_replay_reuses_metric_ticks_only_for_ready_windows(
 async def test_collect_supplemental_reuses_existing_frozen_file_without_overwrite(
     configured_settings, monkeypatch, tmp_path
 ):
-    from app.providers.volume_price_supplemental import SupplementalSources
-    from app.services.volume_price import collect_supplemental
-
     calls = 0
 
     async def ok_ticks(self, symbol, day, *, cutoff_time=None):
@@ -876,8 +879,6 @@ async def test_collect_supplemental_reuses_existing_frozen_file_without_overwrit
 
 
 def test_classify_volume_ratio_thresholds():
-    from app.services.volume_price import classify_volume_ratio
-
     assert classify_volume_ratio(None) == "待核实"
     assert classify_volume_ratio(0.55) == "显著缩量"
     assert classify_volume_ratio(0.56) == "缩量"
@@ -890,8 +891,6 @@ def test_classify_volume_ratio_thresholds():
 
 
 def test_compute_recent_windows_calculates_5m_and_15m_and_respects_lunch_boundary():
-    from app.services.volume_price import compute_recent_windows, window_minutes
-
     prev_day, cur_day = DAYS[-2], DAYS[-1]
 
     # 1. Early afternoon (13:06): afternoon half has only 6 minutes ->
@@ -986,9 +985,6 @@ async def test_supplemental_recent_windows_flow_and_tick_deltas(
 ):
     from types import SimpleNamespace
 
-    from app.providers.volume_price_supplemental import SupplementalSources, summarize_tdx_ticks
-    from app.services.volume_price import collect_supplemental, window_minutes
-
     _, times = window_minutes(DAY, "intraday", "13:20", NOW.replace(hour=13, minute=25), "588170")
     seen_recent_windows = None
 
@@ -1066,8 +1062,6 @@ async def test_supplemental_recent_windows_flow_and_tick_deltas(
 
 
 def test_recent_windows_includes_30m_and_shape_indicators():
-    from app.services.volume_price import compute_recent_windows, window_minutes
-
     prev_day, cur_day = DAYS[-2], DAYS[-1]
     _, times_1335 = window_minutes(
         DAY, "intraday", "13:35", NOW.replace(hour=13, minute=40), "588170"
@@ -1093,7 +1087,6 @@ def test_recent_windows_includes_30m_and_shape_indicators():
     w5 = res["windows"]["5m"]
     assert w5["trend"] == "上涨"
     # 13:06-13:35 30m 净涨跌 +1.00% 也为上涨；检验 ±0.15% 以内归类为「震荡横盘」
-    from app.services.volume_price import classify_price_trend
 
     assert classify_price_trend(0.20) == "上涨"
     assert classify_price_trend(-0.20) == "下跌"
@@ -1111,8 +1104,6 @@ def test_recent_windows_includes_30m_and_shape_indicators():
 
 def test_tdx_price_distribution_and_tencent_order_book_imbalance():
     from types import SimpleNamespace
-
-    from app.providers.volume_price_supplemental import parse_tencent_quote, summarize_tdx_ticks
 
     recs = [
         SimpleNamespace(time="10:01:05", price=1.00, vol=100, bs_flag=1),
@@ -1148,8 +1139,6 @@ def test_tdx_price_distribution_and_tencent_order_book_imbalance():
 
 
 def test_previous_full_day_volume_unit_conversion_and_split_guard(tmp_path):
-    from app.services.volume_price import _previous_full_day_volume
-
     storage_root = tmp_path / "research"
     storage_root.mkdir()
     ev_file = storage_root / "market_evidence.json"
@@ -1205,9 +1194,6 @@ def test_previous_full_day_volume_unit_conversion_and_split_guard(tmp_path):
 def test_compute_session_breakdown_and_tdx_by_session_price_distribution():
     from types import SimpleNamespace
 
-    from app.providers.volume_price_supplemental import summarize_tdx_ticks
-    from app.services.volume_price import compute_session_breakdown, window_minutes
-
     prev_day, cur_day = DAYS[-2], DAYS[-1]
     _, times_close = window_minutes(DAY, "close", None, NOW, "588170")
     target = synthetic_data([prev_day, cur_day], times_close)
@@ -1249,9 +1235,6 @@ async def test_collect_supplemental_close_builds_session_breakdown_flow_and_tick
     configured_settings, monkeypatch, tmp_path
 ):
     from types import SimpleNamespace
-
-    from app.providers.volume_price_supplemental import SupplementalSources, summarize_tdx_ticks
-    from app.services.volume_price import collect_supplemental, window_minutes
 
     _, times = window_minutes(DAY, "close", None, NOW, "588170")
 
@@ -1349,16 +1332,17 @@ async def test_close_slot_keeps_single_directory_and_updates_in_place(
         data["source"] = "synthetic-eastmoney"
         return data
 
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.tdx", fake_tdx)
-    monkeypatch.setattr("app.services.volume_price.MinuteSources.eastmoney", fake_em)
+    monkeypatch.setattr(MinuteSources, "tdx", fake_tdx)
+    monkeypatch.setattr(MinuteSources, "eastmoney", fake_em)
 
     now = datetime(2026, 11, 27, 15, 35, tzinfo=SHANGHAI)
-    first = await collect_window(
-        configured_settings, context, "588170", DAY, "close", None, refresh=False, now=now
-    )
-    second = await collect_window(
-        configured_settings, context, "588170", DAY, "close", None, refresh=True, now=now
-    )
+    request = VolumeRequest(symbol="588170", day=DAY, slot="close", now=now)
+    first = await WindowCollector(configured_settings, context, request).collect()
+    second = await WindowCollector(
+        configured_settings,
+        context,
+        replace(request, refresh=True),
+    ).collect()
 
     first_path = Path(first["evidence_file"])
     second_path = Path(second["evidence_file"])
@@ -1370,20 +1354,30 @@ async def test_close_slot_keeps_single_directory_and_updates_in_place(
     assert first["request_id"] != second["request_id"]
     day_dirs = [p.name for p in first_path.parent.parent.iterdir() if p.is_dir()]
     assert day_dirs == ["close"]
-    cached = await collect_window(
-        configured_settings, context, "588170", DAY, "close", None, refresh=False, now=now
-    )
+    cached = await WindowCollector(configured_settings, context, request).collect()
     assert cached["cache_hit"] is True
     assert cached["request_id"] == second["request_id"]
 
-    extended = await collect_window(
-        configured_settings, context, "588170", DAY, "close", None, now=now, for_metrics=True
-    )
+    history = replace(request, historical_volume=True)
+    extended = await WindowCollector(configured_settings, context, history).collect()
     assert Path(extended["evidence_file"]).parent.name == extended["request_id"]
     assert hashlib.sha256(first_path.read_bytes()).hexdigest() == second["evidence_sha256"]
     assert extended["results"] == cached["results"]
-    reused = await collect_window(
-        configured_settings, context, "588170", DAY, "close", None, now=now, for_metrics=True
-    )
+    reused = await WindowCollector(configured_settings, context, history).collect()
     assert reused["cache_hit"] is True
     assert reused["request_id"] == extended["request_id"]
+
+    # 按请求归档的日终证据不会被其他请求替换，错绑需要明确报错。
+    extended_path = Path(extended["evidence_file"])
+    damaged = json.loads(extended_path.read_text())
+    damaged["request_id"] = first["request_id"]
+    extended_path.write_text(json.dumps(damaged))
+    with pytest.raises(ValueError, match="量价冻结文件校验失败"):
+        await WindowCollector(configured_settings, context, history).collect()
+
+    # 普通日终使用共享文件。别的上下文覆盖后，原索引只能当作未命中。
+    changed = {**context, "context_version": "d" * 64}
+    await WindowCollector(configured_settings, changed, request).collect()
+    refreshed = await WindowCollector(configured_settings, context, request).collect()
+    assert not refreshed["cache_hit"]
+    assert refreshed["context_version"] == context["context_version"]

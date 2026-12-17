@@ -121,6 +121,13 @@ def test_csv_import_and_invalid_data_retains_previous(ready):
     )
     assert response.status_code == 200
     assert len(ready.get("/api/v1/market/515880/bars").json()["bars"]) == 100
+    duplicate = header + ",close\n" + "\n".join(f"{line},1" for line in body.splitlines()[1:])
+    rejected = ready.post(
+        "/api/v1/market/515880/import-csv?source=test-csv",
+        content=duplicate,
+    )
+    assert rejected.status_code == 409
+    assert "CSV列" in rejected.json()["message"]
     ready.post("/api/v1/market/515880/import", json={"source": "invalid", "bars": []})
     assert len(ready.get("/api/v1/market/515880/bars").json()["bars"]) == 100
 

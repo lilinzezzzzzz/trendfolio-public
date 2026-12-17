@@ -5,19 +5,9 @@ from datetime import date, datetime
 import httpx
 
 from app.config import SHANGHAI
-from app.domain.volume_windows import HISTORY_PERIODS
-from app.infrastructure.minute_cache import content_hash
+from app.domain.trading_windows import window_minutes
 from app.providers.volume_price import MinuteSources
-from app.services.volume_price import window_minutes
-
-
-def history_days(context: dict, day: str) -> list[str]:
-    sessions = context["calendar"]["sessions"]
-    if sessions != sorted(set(sessions)):
-        raise ValueError("冻结交易日历顺序或唯一性无效")
-    pos = sessions.index(day)
-    selected = sessions[max(0, pos - max(HISTORY_PERIODS)) : pos]
-    return [date.fromisoformat(s).isoformat() for s in selected]
+from app.utils.hashing import json_sha256
 
 
 async def expand_minutes(
@@ -103,8 +93,8 @@ async def expand_minutes(
                     # 扩窗不能用后来取得的不同版本改写已冻结的上一日同窗。
                     rows = batch["sessions"].get(day, {})
                     # 竞价明细在内存中为元组，冻结文件读回后为列表，按 JSON 比对。
-                    frozen = content_hash({"auction": data["auctions"].get(day)})
-                    expanded = content_hash({"auction": batch["auctions"].get(day)})
+                    frozen = json_sha256({"auction": data["auctions"].get(day)})
+                    expanded = json_sha256({"auction": batch["auctions"].get(day)})
                     if frozen != expanded or any(
                         rows.get(t) != row for t, row in data["sessions"][day].items()
                     ):

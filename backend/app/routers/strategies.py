@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Query
 from fastapi.responses import PlainTextResponse
 
+from app.dependencies import StrategyServiceDep
 from app.schemas.strategy import (
     ArchiveState,
     StrategyCreate,
@@ -11,7 +12,6 @@ from app.schemas.strategy import (
     StrategySummary,
     StrategyUpdate,
 )
-from app.services.strategy import StrategyServiceDep
 
 router = APIRouter(tags=["strategies"])
 

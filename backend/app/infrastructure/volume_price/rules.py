@@ -7,7 +7,10 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from app.services.volume_price_sources import etf_secid
+from app.config import PROJECT_ROOT
+from app.providers.volume_price import etf_secid
+
+RULES = PROJECT_ROOT / "strategies/analysis/volume-price"
 
 
 def collection_profile(path: Path) -> tuple[dict, str]:

@@ -7,11 +7,11 @@ import pytest
 from app.config import Settings
 from app.domain.intraday import price_motion
 from app.domain.intraday_trend import intraday_trend, period_minutes
+from app.domain.volume_price import compute_recent_windows
 from app.domain.volume_windows import historical_windows
 from app.infrastructure.files import FileStorage
 from app.providers.volume_price_supplemental import SupplementalSources, summarize_tdx_ticks
 from app.services.intraday_ticks import tick_metrics
-from app.services.volume_price import compute_recent_windows
 from tests.test_intraday_metrics import DAYS, NOW, SYMBOL, TODAY, frozen, grid
 
 

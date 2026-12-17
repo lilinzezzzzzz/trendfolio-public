@@ -19,7 +19,7 @@ test('单服务提供真实健康接口，API与私有文件路径不会回退�
 });
 
 test('连接错误可重试，完成后保留键盘焦点', async ({ page }) => {
-  await page.route('**/api/v1/health', (route) =>
+  await page.route('**/api/health', (route) =>
     route.fulfill({
       status: 503,
       contentType: 'application/json',
@@ -35,7 +35,7 @@ test('连接错误可重试，完成后保留键盘焦点', async ({ page }) => 
   const retry = page.getByRole('button', { name: '连接失败', exact: true });
   await expect(retry).toBeVisible();
   await expect(retry).toHaveText('');
-  await page.unroute('**/api/v1/health');
+  await page.unroute('**/api/health');
   await retry.focus();
   await page.keyboard.press('Enter');
   const ready = page.getByRole('button', { name: '服务已连接', exact: true });

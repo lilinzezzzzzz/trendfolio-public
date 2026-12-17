@@ -187,9 +187,9 @@ async def test_short_history_custom_scope_uses_quality_without_daily_sample_floo
     from sqlalchemy import delete
 
     from app.composition import create_services
+    from app.dependencies import new_strategy_service
     from app.models import DailyBar
     from app.schemas.strategy import StrategyCreate
-    from app.services.strategy import StrategyService
     from tests.research_helpers import MONDAY
 
     services = create_services(study, settings)
@@ -200,7 +200,7 @@ async def test_short_history_custom_scope_uses_quality_without_daily_sample_floo
         )
     )
     await study.commit()
-    row = await StrategyService(study).create(
+    row = await new_strategy_service(study).create(
         StrategyCreate(**{**document(), "symbols": ["515880"]})
     )
     custom = await services.workflow.prepare_context(
@@ -241,11 +241,11 @@ async def test_failed_head_update_rolls_back_revision_insert(study, settings):
     from sqlalchemy import text
     from sqlalchemy.exc import IntegrityError
 
+    from app.dependencies import new_strategy_service
     from app.errors import AppError
     from app.schemas.strategy import StrategyCreate, StrategyDocument
-    from app.services.strategy import StrategyService
 
-    service = StrategyService(study)
+    service = new_strategy_service(study)
     row = await service.create(StrategyCreate(**document()))
     await study.execute(
         text(

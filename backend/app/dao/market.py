@@ -1,5 +1,6 @@
 import json
-from datetime import datetime
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from decimal import Decimal
 from itertools import batched
 from typing import Any
@@ -8,8 +9,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import database_time, timestamp
+from app.domain.materials import DailySeries, SyncAttempt
+from app.domain.portfolio import ClosingQuote
 from app.models import CalendarRecord, DailyBar, MarketVersion, SyncRun
-from app.schemas import CalendarInput, MarketImport
+from app.schemas.market import CalendarInput, MarketImport
 from app.utils.database import BaseDao
 
 
@@ -21,13 +24,37 @@ class MarketDao:
         self._calendars = BaseDao(model_cls=CalendarRecord)
         self._runs = BaseDao(model_cls=SyncRun)
 
-    async def latest_quote(self, symbol: str, as_of: str | None = None) -> DailyBar | None:
-        query = self._bars.select_stmt().where(
-            DailyBar.symbol == symbol, DailyBar.adjustment == "raw"
+    async def latest_quotes(
+        self,
+        symbols: list[str],
+        as_of: str | None = None,
+    ) -> dict[str, ClosingQuote]:
+        # 持仓输入最多 50 个标的。按标的分别取截止日内最后一条 raw 行情。
+        latest = (
+            self._bars.select_stmt(DailyBar.symbol)
+            .add_columns(func.max(DailyBar.trade_date).label("day"))
+            .where(DailyBar.symbol.in_(symbols), DailyBar.adjustment == "raw")
         )
         if as_of is not None:
-            query = query.where(DailyBar.trade_date <= as_of)
-        return await self.session.scalar(query.order_by(DailyBar.trade_date.desc()).limit(1))
+            latest = latest.where(DailyBar.trade_date <= as_of)
+        days = latest.group_by(DailyBar.symbol).subquery()
+        query = (
+            self._bars.select_stmt(
+                DailyBar.symbol,
+                DailyBar.trade_date,
+                DailyBar.close,
+                DailyBar.source,
+            )
+            .join(
+                days,
+                (DailyBar.symbol == days.c.symbol) & (DailyBar.trade_date == days.c.day),
+            )
+            .where(DailyBar.adjustment == "raw")
+        )
+        return {
+            symbol: ClosingQuote(day, close, source)
+            for symbol, day, close, source in await self.session.execute(query)
+        }
 
     async def replace_bars(
         self,
@@ -105,20 +132,54 @@ class MarketDao:
             )
         return {"datasets": datasets, "attempts": attempts}
 
-    async def bars(self, symbol: str, adjustment: str = "qfq") -> list[dict[str, str]]:
-        rows = await self.session.scalars(
-            self._bars.select_stmt()
-            .where(DailyBar.symbol == symbol, DailyBar.adjustment == adjustment)
-            .order_by(DailyBar.trade_date)
+    async def _bars_by_symbol(
+        self,
+        symbols: tuple[str, ...],
+        adjustments: tuple[str, ...],
+    ) -> dict[str, DailySeries]:
+        grouped = {symbol: DailySeries() for symbol in symbols}
+        query = (
+            self._bars.select_stmt(
+                DailyBar.symbol,
+                DailyBar.trade_date,
+                DailyBar.adjustment,
+                DailyBar.open,
+                DailyBar.high,
+                DailyBar.low,
+                DailyBar.close,
+                DailyBar.volume,
+                DailyBar.source,
+                DailyBar.fetched_at,
+            )
+            .where(DailyBar.symbol.in_(symbols), DailyBar.adjustment.in_(adjustments))
+            .order_by(DailyBar.symbol, DailyBar.trade_date)
         )
-        fields = ("trade_date", "adjustment", "open", "high", "low", "close", "volume", "source")
-        return [
-            {
-                **{name: getattr(row, name) for name in fields},
-                "fetched_at": timestamp(row.fetched_at),
-            }
-            for row in rows
-        ]
+        for row in (await self.session.execute(query)).mappings():
+            bar = dict(row)
+            series = grouped[bar.pop("symbol")]
+            bar["fetched_at"] = timestamp(bar["fetched_at"])
+            records = series.raw if bar["adjustment"] == "raw" else series.qfq
+            records.append(bar)
+        return grouped
+
+    async def bars(self, symbol: str, adjustment: str = "qfq") -> list[dict[str, str]]:
+        series = (await self._bars_by_symbol((symbol,), (adjustment,)))[symbol]
+        return series.raw if adjustment == "raw" else series.qfq
+
+    async def daily_series(
+        self,
+        symbols: list[str],
+        now: datetime,
+    ) -> AsyncIterator[tuple[str, DailySeries]]:
+        """按观察顺序读取配对日线与最近尝试。限制一次驻留的全量历史标的数。"""
+        # 状态只包含每个标的一条摘要，日线可能有数千条，分别控制批次大小。
+        for group in batched(symbols, 500, strict=False):
+            attempts = await self._latest_attempts(group, now)
+            for batch in batched(group, 8, strict=False):
+                series = await self._bars_by_symbol(batch, ("raw", "qfq"))
+                for symbol in batch:
+                    series[symbol].latest = attempts.get(symbol)
+                    yield symbol, series[symbol]
 
     async def calendar(self) -> CalendarInput | None:
         row = await self.session.scalar(
@@ -126,7 +187,7 @@ class MarketDao:
         )
         return CalendarInput.model_validate(row.payload) if row else None
 
-    async def save_calendar(self, payload: CalendarInput, updated_at: str) -> None:
+    async def save_calendar(self, payload: CalendarInput) -> None:
         row = await self.session.scalar(
             self._calendars.select_stmt().where(CalendarRecord.key == "default")
         )
@@ -154,13 +215,36 @@ class MarketDao:
         )
         await self._runs.insert(row, session=self.session)
 
-    async def latest_sync_run(self, symbol: str, now: datetime) -> SyncRun | None:
-        return await self.session.scalar(
-            self._runs.select_stmt()
-            .where(SyncRun.symbol == symbol, SyncRun.created_at <= database_time(now))
-            .order_by(SyncRun.created_at.desc(), SyncRun.id.desc())
-            .limit(1)
+    async def _latest_attempts(
+        self,
+        symbols: tuple[str, ...],
+        now: datetime,
+    ) -> dict[str, SyncAttempt]:
+        # 时间优先，同一时刻再按 UUID 排序。聚合阶段不携带采集详情。
+        rank = func.row_number().over(
+            partition_by=SyncRun.symbol,
+            order_by=[SyncRun.created_at.desc(), SyncRun.id.desc()],
         )
+        ranked = (
+            self._runs.select_stmt(SyncRun.id)
+            .add_columns(rank.label("position"))
+            .where(SyncRun.symbol.in_(symbols), SyncRun.created_at <= database_time(now))
+            .subquery()
+        )
+        ids = select(ranked.c.id).where(ranked.c.position == 1)
+        query = self._runs.select_stmt(
+            SyncRun.symbol,
+            SyncRun.status,
+            SyncRun.created_at,
+            SyncRun.detail,
+        ).where(SyncRun.id.in_(ids))
+        return {
+            symbol: SyncAttempt(status, created_at.replace(tzinfo=UTC), detail[:1500])
+            for symbol, status, created_at, detail in await self.session.execute(query)
+        }
+
+    async def latest_sync_run(self, symbol: str, now: datetime) -> SyncAttempt | None:
+        return (await self._latest_attempts((symbol,), now)).get(symbol)
 
     async def sync_runs(
         self, limit: int = 30, *, symbol: str | None = None

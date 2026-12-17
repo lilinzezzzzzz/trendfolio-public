@@ -2,7 +2,7 @@ import { Button, Input } from '@douyinfe/semi-ui';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { ApiError, api } from '@/api/client';
+import { ApiError, requestJSON } from '@/api/client';
 import { Section } from '@/components/content-section';
 import { Feedback } from '@/components/feedback-message';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
@@ -19,7 +19,7 @@ function SessionConnection() {
     queryKey: ['session-token-required'],
     queryFn: async ({ signal }) => {
       try {
-        await api('/health', { signal, useSessionToken: false });
+        await requestJSON('/api/health', { signal, useSessionToken: false });
         return false;
       } catch (problem) {
         if (problem instanceof ApiError && problem.code === 'UNAUTHORIZED') return true;

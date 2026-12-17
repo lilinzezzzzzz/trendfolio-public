@@ -1,28 +1,34 @@
 """Project Agent task acceptance, execution and read-side subscriptions."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from typing import Annotated
 from uuid import UUID, uuid7
 
 from anyio import CancelScope
-from fastapi import Depends, Request
 from loguru import logger
-from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.clock import database_time
 from app.config import SHANGHAI
+from app.dao.agent_tasks import AgentTaskDao
 from app.domain.target_research import first_forecast_date, research_prompt, validate_forecast
-from app.errors import AppError
+from app.errors import (
+    AppError,
+    DependencyUnavailable,
+    ForecastValidationError,
+    InvalidQuery,
+    ResourceNotFound,
+    StateConflict,
+)
 from app.infrastructure.agents.protocol import (
     AgentTurnResult,
-    LegacyAgentProgress,
+    DirectSendProgress,
     PreparedAgentTask,
+    PublishAgentEvent,
 )
 from app.models.agent_task import (
     AgentExecutionSlot,
@@ -30,7 +36,13 @@ from app.models.agent_task import (
     AgentTaskEventRecord,
     AgentTaskRecord,
 )
-from app.schemas.agent import AgentMessage, AgentStreamDelta, AgentStreamMessage
+from app.schemas.agent import (
+    AgentConnection,
+    AgentMessage,
+    AgentSelection,
+    AgentStreamDelta,
+    AgentStreamMessage,
+)
 from app.schemas.agent_task import (
     ACTIVE_TASK_STATUSES,
     AgentTaskEvent,
@@ -41,6 +53,7 @@ from app.schemas.agent_task import (
     AgentTaskStatus,
     AgentTaskSubmission,
 )
+from app.schemas.chat import ChatMessage, ChatReply
 from app.schemas.target_research import StoredTargetResearch, TargetResearchEvidence
 from app.services.agent import AgentService
 from app.utils.database import write_transaction
@@ -89,28 +102,18 @@ def _snapshot(row: AgentTaskRecord, event: AgentTaskEventRecord | None = None) -
     )
 
 
-def _append_state(db: AsyncSession, row: AgentTaskRecord) -> None:
+def _append_state(db: AgentTaskDao, row: AgentTaskRecord) -> None:
     row.last_seq += 1
     row.updated_at = database_time(datetime.now(UTC))
-    db.add(
-        AgentTaskEventRecord(
-            task_id=row.id,
-            seq=row.last_seq,
-            status=row.status,
-            conversation_id=row.conversation_id,
-            cancel_requested=row.cancel_requested,
-            error_code=row.error_code,
-            created_at=row.updated_at,
-        )
-    )
+    db.append_event(row)
 
 
 def _not_found() -> AppError:
-    return AppError("AGENT_TASK_NOT_FOUND", "当前 Codex 范围中找不到该任务。", 404)
+    return ResourceNotFound("AGENT_TASK_NOT_FOUND", "当前 Codex 范围中找不到该任务。")
 
 
 def _busy() -> AppError:
-    return AppError("CHAT_BUSY", "该项目正在执行上一条消息，或其结果尚未确认。", 409)
+    return StateConflict("CHAT_BUSY", "该项目正在执行上一条消息，或其结果尚未确认。")
 
 
 @dataclass
@@ -172,12 +175,17 @@ class AgentTaskService:
         self._maintenance: asyncio.Task[None] | None = None
         self._closing = False
         self._subscriptions = 0
-        self._legacy_running = False
+        self._direct_running = False
 
     @asynccontextmanager
-    async def _write(self) -> AsyncIterator[AsyncSession]:
+    async def _session_dao(self) -> AsyncGenerator[AgentTaskDao]:
+        async with self._sessions() as session:
+            yield AgentTaskDao(session, self._project_key)
+
+    @asynccontextmanager
+    async def _write(self) -> AsyncGenerator[AgentTaskDao]:
         async with self._write_lock:
-            async with self._sessions() as db, write_transaction(db):
+            async with self._session_dao() as db, write_transaction(db.session):
                 yield db
         self._notify()
 
@@ -186,6 +194,27 @@ class AgentTaskService:
         self._changed = asyncio.Event()
         changed.set()
 
+    async def connection(self, selection: AgentSelection | None = None) -> AgentConnection:
+        connection = (
+            await self._agent.configure(selection)
+            if selection is not None
+            else await self._agent.connection()
+        )
+        if connection.harness is not None:
+            connection.task_scope_id = await self.connection_scope()
+            connection.task_submission_enabled = bool(
+                connection.task_scope_id and self.submissions_enabled
+            )
+        return connection
+
+    async def send_message(
+        self,
+        payload: ChatMessage,
+        publish: PublishAgentEvent | None = None,
+    ) -> ChatReply:
+        async with self._direct_slot() as progress:
+            return await self._agent.send(payload, publish=publish, progress=progress)
+
     async def connection_scope(self) -> str | None:
         async with self._scope_checks:
             return await self._harness.task_scope(self._project)
@@ -193,26 +222,26 @@ class AgentTaskService:
     async def _require_scope(self, scope_id: str | None = None) -> str:
         current = await self.connection_scope()
         if current is None or (scope_id is not None and current != scope_id):
-            raise AppError("AGENT_TASK_SCOPE_CHANGED", "无法验证原 Codex 账号及工作区。", 409)
+            raise StateConflict("AGENT_TASK_SCOPE_CHANGED", "无法验证原 Codex 账号及工作区。")
         return current
 
     async def start(self) -> None:
-        async with self._sessions() as db:
-            slot = await db.get(AgentExecutionSlot, self._project_key)
+        async with self._session_dao() as db:
+            slot = await db.slot()
         if slot is not None:
             async with self._write() as db:
-                current = await db.get(AgentExecutionSlot, self._project_key)
+                current = await db.slot()
                 if current is not None:
                     await self._mark_orphan_interrupted(db, current)
                 if current is not None and not current.may_have_sent:
-                    await db.delete(current)
+                    await db.release(current)
         self._maintenance = asyncio.create_task(self._maintain())
 
     @staticmethod
-    async def _mark_orphan_interrupted(db: AsyncSession, slot: AgentExecutionSlot) -> None:
+    async def _mark_orphan_interrupted(db: AgentTaskDao, slot: AgentExecutionSlot) -> None:
         if slot.task_id is None:
             return
-        row = await db.get(AgentTaskRecord, slot.task_id)
+        row = await db.task(slot.task_id)
         if row is not None and row.status in ACTIVE_TASK_STATUSES:
             row.status = "interrupted"
             row.error_code = "AGENT_TASK_RESTARTED"
@@ -239,7 +268,7 @@ class AgentTaskService:
         def done(finished: asyncio.Task) -> None:
             pending.discard(finished)
             if not finished.cancelled() and (exc := finished.exception()) is not None:
-                if not isinstance(exc, AppError):
+                if not isinstance(exc, (AppError, ForecastValidationError)):
                     logger.error("Agent task service failed ({})", type(exc).__name__)
 
         task.add_done_callback(done)
@@ -258,9 +287,9 @@ class AgentTaskService:
             await asyncio.sleep(RECHECK_INTERVAL)
 
     async def _recheck_slot(self) -> None:
-        async with self._sessions() as db:
-            slot = await db.get(AgentExecutionSlot, self._project_key)
-        if slot is None or self._admissions or self._legacy_running or slot.task_id in self._live:
+        async with self._session_dao() as db:
+            slot = await db.slot()
+        if slot is None or self._admissions or self._direct_running or slot.task_id in self._live:
             return
         if slot.task_id is None and not slot.may_have_sent:
             return
@@ -279,7 +308,7 @@ class AgentTaskService:
         ):
             return
         async with self._write() as db:
-            current = await db.get(AgentExecutionSlot, self._project_key)
+            current = await db.slot()
             if (
                 current is not None
                 and current.task_id == slot.task_id
@@ -288,34 +317,17 @@ class AgentTaskService:
                 and current.scope_id == slot.scope_id
                 and current.conversation_id == slot.conversation_id
                 and current.may_have_sent == slot.may_have_sent
-                and not (current.task_id is None and self._legacy_running)
+                and not (current.task_id is None and self._direct_running)
             ):
                 await self._mark_orphan_interrupted(db, current)
-                await db.delete(current)
+                await db.release(current)
 
     async def _prune(self, cutoff: datetime) -> None:
-        async with self._sessions() as db:
-            ids = (
-                select(AgentTaskRecord.id)
-                .where(
-                    AgentTaskRecord.status.not_in(ACTIVE_TASK_STATUSES),
-                    AgentTaskRecord.updated_at < database_time(cutoff),
-                    AgentTaskRecord.id.not_in(
-                        select(AgentExecutionSlot.task_id).where(
-                            AgentExecutionSlot.task_id.is_not(None)
-                        )
-                    ),
-                )
-                .order_by(AgentTaskRecord.updated_at)
-                .limit(200)
-            )
-            expired = list(await db.scalars(ids))
+        async with self._session_dao() as db:
+            expired = await db.expired(cutoff)
         if expired:
             async with self._write() as db:
-                await db.execute(
-                    delete(AgentTaskEventRecord).where(AgentTaskEventRecord.task_id.in_(expired))
-                )
-                await db.execute(delete(AgentTaskRecord).where(AgentTaskRecord.id.in_(expired)))
+                await db.prune(expired)
 
     async def submit(
         self, payload: AgentTaskSubmission, *, research: AgentResearchWork | None = None
@@ -335,48 +347,27 @@ class AgentTaskService:
         digest = sha256(identity.encode()).hexdigest()
         enabled = await self._agent.is_enabled()
         async with self._write() as db:
-            existing = await db.scalar(
-                select(AgentTaskRecord).where(
-                    AgentTaskRecord.scope_id == scope,
-                    AgentTaskRecord.client_request_id == payload.client_request_id,
-                )
-            )
+            existing = await db.by_request(scope, payload.client_request_id)
             if existing is not None:
                 if existing.request_digest != digest:
-                    raise AppError("AGENT_TASK_REQUEST_CONFLICT", "该请求 ID 已用于不同消息。", 409)
+                    raise StateConflict("AGENT_TASK_REQUEST_CONFLICT", "该请求 ID 已用于不同消息。")
                 return _snapshot(existing), False
             if self._closing or not self.submissions_enabled or not enabled:
-                raise AppError("AGENT_TASK_DISABLED", TASK_ERRORS["AGENT_TASK_DISABLED"], 409)
+                raise StateConflict("AGENT_TASK_DISABLED", TASK_ERRORS["AGENT_TASK_DISABLED"])
             if payload.conversation_id is not None:
-                await self._require_binding(db, payload.conversation_id, scope)
-            if await db.get(AgentExecutionSlot, self._project_key) is not None:
+                self._require_binding(await db.binding(payload.conversation_id), scope)
+            if await db.slot() is not None:
                 raise _busy()
             if research is not None:
-                research_prompt(await research.load_evidence(db))
-            row = AgentTaskRecord(
-                id=uuid7(),
-                project=self._project_key,
-                harness="codex",
-                scope_id=scope,
-                client_request_id=payload.client_request_id,
-                request_digest=digest,
-                conversation_id=payload.conversation_id,
-                status="queued",
-                cancel_requested=False,
-                created_at=database_time(datetime.now(UTC)),
-                last_seq=0,
+                research_prompt(await research.load_evidence(db.session))
+            row = db.enqueue(
+                scope,
+                payload.client_request_id,
+                digest,
+                payload.conversation_id,
+                datetime.now(UTC),
             )
-            db.add(row)
-            db.add(
-                AgentExecutionSlot(
-                    project=self._project_key,
-                    harness="codex",
-                    scope_id=scope,
-                    task_id=row.id,
-                    conversation_id=payload.conversation_id,
-                    may_have_sent=False,
-                )
-            )
+            db.reserve(scope, row)
             _append_state(db, row)
             snapshot = _snapshot(row)
         live = _LiveTask()
@@ -385,41 +376,33 @@ class AgentTaskService:
         self._track(worker, self._workers)
         return snapshot, True
 
-    async def _require_binding(self, db: AsyncSession, conversation_id: UUID, scope: str) -> None:
-        binding = await db.get(AgentSessionBinding, (self._project_key, "codex", conversation_id))
+    @staticmethod
+    def _require_binding(binding: AgentSessionBinding | None, scope: str) -> None:
         if binding is None or binding.scope_id != scope:
-            raise AppError(
-                "AGENT_TASK_SESSION_UNVERIFIED", "无法证明该原生会话属于当前 Codex 账号。", 409
+            raise StateConflict(
+                "AGENT_TASK_SESSION_UNVERIFIED", "无法证明该原生会话属于当前 Codex 账号。"
             )
 
     async def _claim(self, task_id: UUID, scope: str, conversation_id: UUID | None) -> bool:
         async with self._write() as db:
-            row = await db.get(AgentTaskRecord, task_id)
+            row = await db.require_task(task_id)
             if row.status != "queued":
                 return False
             if conversation_id is not None:
-                await self._require_binding(db, conversation_id, scope)
+                self._require_binding(await db.binding(conversation_id), scope)
             row.status = "running"
             _append_state(db, row)
             return True
 
     async def _bind(self, task_id: UUID, scope: str, conversation_id: UUID) -> bool:
         async with self._write() as db:
-            row = await db.get(AgentTaskRecord, task_id)
-            slot = await db.get(AgentExecutionSlot, self._project_key)
-            key = (self._project_key, "codex", conversation_id)
-            binding = await db.get(AgentSessionBinding, key)
+            row = await db.require_task(task_id)
+            slot = await db.require_slot()
+            binding = await db.binding(conversation_id)
             if binding is None and row.conversation_id is None:
-                db.add(
-                    AgentSessionBinding(
-                        project=self._project_key,
-                        harness="codex",
-                        conversation_id=conversation_id,
-                        scope_id=scope,
-                    )
-                )
+                db.bind(conversation_id, scope)
             else:
-                await self._require_binding(db, conversation_id, scope)
+                self._require_binding(binding, scope)
             if row.conversation_id != conversation_id:
                 row.conversation_id = conversation_id
                 slot.conversation_id = conversation_id
@@ -430,18 +413,18 @@ class AgentTaskService:
         self, task_id: UUID, payload: AgentTaskSubmission, research: AgentResearchWork | None
     ) -> tuple[str, TargetResearchEvidence | None] | None:
         async with self._write() as db:
-            row = await db.get(AgentTaskRecord, task_id)
+            row = await db.require_task(task_id)
             if row.cancel_requested or self._closing:
                 return None
-            evidence = await research.load_evidence(db) if research is not None else None
+            evidence = await research.load_evidence(db.session) if research is not None else None
             message = research_prompt(evidence) if evidence is not None else payload.message
-            slot = await db.get(AgentExecutionSlot, self._project_key)
+            slot = await db.require_slot()
             slot.may_have_sent = True
         return message, evidence
 
     async def _save_turn(self, turn_id: str) -> None:
         async with self._write() as db:
-            slot = await db.get(AgentExecutionSlot, self._project_key)
+            slot = await db.require_slot()
             slot.turn_id = turn_id
 
     async def _finish(
@@ -454,7 +437,7 @@ class AgentTaskService:
         research_result: StoredTargetResearch | None = None,
     ) -> None:
         async with self._write() as db:
-            row = await db.get(AgentTaskRecord, task_id)
+            row = await db.require_task(task_id)
             if row.status not in ACTIVE_TASK_STATUSES:
                 return
             row.status = status
@@ -463,9 +446,9 @@ class AgentTaskService:
                 row.research_result = research_result.model_dump(mode="json")
             _append_state(db, row)
             if release:
-                slot = await db.get(AgentExecutionSlot, self._project_key)
+                slot = await db.slot()
                 if slot is not None and slot.task_id == task_id:
-                    await db.delete(slot)
+                    await db.release(slot)
 
     async def _execute(
         self,
@@ -485,7 +468,7 @@ class AgentTaskService:
             if not await self._claim(task_id, scope, payload.conversation_id):
                 return
             if not await self._agent.is_enabled():
-                raise AppError("AGENT_TASK_DISABLED", TASK_ERRORS["AGENT_TASK_DISABLED"], 409)
+                raise StateConflict("AGENT_TASK_DISABLED", TASK_ERRORS["AGENT_TASK_DISABLED"])
             if self._closing or live.cancel.is_set():
                 return
             session_id = str(payload.conversation_id) if payload.conversation_id else None
@@ -499,7 +482,7 @@ class AgentTaskService:
                 await self._require_scope(scope)
                 await prepared.verify_scope(scope)
                 if not await self._agent.is_enabled():
-                    raise AppError("AGENT_TASK_DISABLED", TASK_ERRORS["AGENT_TASK_DISABLED"], 409)
+                    raise StateConflict("AGENT_TASK_DISABLED", TASK_ERRORS["AGENT_TASK_DISABLED"])
                 outbound = await self._allow_send(task_id, payload, research)
                 if outbound is None:
                     return
@@ -509,7 +492,7 @@ class AgentTaskService:
                 if evidence is not None and evidence.forecast_sessions[0] < first_forecast_date(
                     datetime.now(SHANGHAI)
                 ):
-                    raise AppError("TARGET_RESEARCH_STALE", "预测期限已变化，请重新准备材料。", 409)
+                    raise StateConflict("TARGET_RESEARCH_STALE", "预测期限已变化，请重新准备材料。")
                 may_have_sent = True
                 try:
                     turn_id = await prepared.start(message, str(task_id))
@@ -528,7 +511,7 @@ class AgentTaskService:
                 else:
                     try:
                         forecast = validate_forecast(terminal.reply, evidence)
-                    except AppError as exc:
+                    except ForecastValidationError as exc:
                         status, error = "failed", exc.code
                     else:
                         status = "succeeded"
@@ -557,14 +540,14 @@ class AgentTaskService:
                 )
             elif may_have_sent:
                 status, error = "interrupted", "AGENT_TASK_UNCONFIRMED"
-            elif isinstance(exc, AppError):
+            elif isinstance(exc, (AppError, ForecastValidationError)):
                 status, error = (
                     "failed",
                     exc.code if exc.code in TASK_ERRORS else "AGENT_TASK_FAILED",
                 )
             else:
                 status, error = "failed", "AGENT_TASK_FAILED"
-            if not isinstance(exc, AppError):
+            if not isinstance(exc, (AppError, ForecastValidationError)):
                 logger.warning("Agent execution ended ({})", type(exc).__name__)
         finally:
             try:
@@ -621,27 +604,21 @@ class AgentTaskService:
                     work.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
 
-    async def _get_authorized(self, db: AsyncSession, task_id: UUID, scope: str) -> AgentTaskRecord:
-        row = await db.get(AgentTaskRecord, task_id)
+    async def _get_authorized(self, db: AgentTaskDao, task_id: UUID, scope: str) -> AgentTaskRecord:
+        row = await db.task(task_id)
         if row is None or row.scope_id != scope:
             raise _not_found()
         return row
 
     async def get(self, task_id: UUID) -> AgentTaskSnapshot:
         scope = await self._require_scope()
-        async with self._sessions() as db:
+        async with self._session_dao() as db:
             return _snapshot(await self._get_authorized(db, task_id, scope))
 
     async def research_result(self, task_id: UUID) -> StoredTargetResearch:
         scope = await self._require_scope()
-        async with self._sessions() as db:
-            result = await db.scalar(
-                select(AgentTaskRecord.research_result).where(
-                    AgentTaskRecord.id == task_id,
-                    AgentTaskRecord.scope_id == scope,
-                    AgentTaskRecord.status == "succeeded",
-                )
-            )
+        async with self._session_dao() as db:
+            result = await db.result(task_id, scope)
         if result is None:
             raise _not_found()
         return StoredTargetResearch.model_validate(result)
@@ -654,33 +631,18 @@ class AgentTaskService:
         active: bool | None,
         cursor: UUID | None,
     ) -> AgentTaskPage:
+        if (scope_id is None and request_id is not None) or (
+            request_id is not None
+            and any(option is not None for option in (conversation_id, active, cursor))
+        ):
+            raise InvalidQuery("AGENT_TASK_QUERY_INVALID", "精确回查需要原范围和请求 ID。")
         scope = await self._require_scope(scope_id)
-        async with self._sessions() as db:
-            query = select(AgentTaskRecord).where(AgentTaskRecord.scope_id == scope)
+        async with self._session_dao() as db:
             if request_id is not None:
-                row = await db.scalar(query.where(AgentTaskRecord.client_request_id == request_id))
+                row = await db.by_request(scope, request_id)
                 return AgentTaskPage(tasks=[_snapshot(row)] if row is not None else [])
-            if conversation_id is not None:
-                query = query.where(AgentTaskRecord.conversation_id == conversation_id)
-            if active is not None:
-                status = AgentTaskRecord.status.in_(ACTIVE_TASK_STATUSES)
-                query = query.where(status if active else ~status)
-            if cursor is not None:
-                previous = await self._get_authorized(db, cursor, scope)
-                query = query.where(
-                    (AgentTaskRecord.created_at < previous.created_at)
-                    | (
-                        (AgentTaskRecord.created_at == previous.created_at)
-                        & (AgentTaskRecord.id < cursor)
-                    )
-                )
-            rows = list(
-                await db.scalars(
-                    query.order_by(
-                        AgentTaskRecord.created_at.desc(), AgentTaskRecord.id.desc()
-                    ).limit(EVENT_PAGE_SIZE + 1)
-                )
-            )
+            previous = await self._get_authorized(db, cursor, scope) if cursor is not None else None
+            rows = await db.page(scope, conversation_id, active, previous, EVENT_PAGE_SIZE + 1)
         return AgentTaskPage(
             tasks=[_snapshot(row) for row in rows[:EVENT_PAGE_SIZE]],
             next_cursor=rows[EVENT_PAGE_SIZE - 1].id if len(rows) > EVENT_PAGE_SIZE else None,
@@ -694,9 +656,9 @@ class AgentTaskService:
                 row.cancel_requested = True
                 if row.status == "queued":
                     row.status = "cancelled"
-                    slot = await db.get(AgentExecutionSlot, self._project_key)
+                    slot = await db.slot()
                     if slot is not None and slot.task_id == task_id:
-                        await db.delete(slot)
+                        await db.release(slot)
                 _append_state(db, row)
             snapshot = _snapshot(row)
         if snapshot.cancel_requested and (live := self._live.get(task_id)) is not None:
@@ -708,12 +670,12 @@ class AgentTaskService:
         self, task_id: UUID, after_seq: int
     ) -> AsyncIterator[AsyncIterator[AgentTaskEvent]]:
         if self._subscriptions >= SUBSCRIPTION_LIMIT:
-            raise AppError("AGENT_TASK_SUBSCRIPTIONS_BUSY", "任务订阅已达上限。", 503)
+            raise DependencyUnavailable("AGENT_TASK_SUBSCRIPTIONS_BUSY", "任务订阅已达上限。")
         self._subscriptions += 1
         try:
             snapshot = await self.get(task_id)
             if after_seq > snapshot.last_seq:
-                raise AppError("AGENT_TASK_CURSOR_INVALID", "任务事件序号超出范围。", 400)
+                raise InvalidQuery("AGENT_TASK_CURSOR_INVALID", "任务事件序号超出范围。")
             yield self._events(snapshot, after_seq)
         finally:
             self._subscriptions -= 1
@@ -725,22 +687,12 @@ class AgentTaskService:
         version = 0
         while True:
             changed = self._changed
-            async with self._sessions() as db:
-                row = await db.get(AgentTaskRecord, task_id)
+            async with self._session_dao() as db:
+                row = await db.task(task_id)
                 if row is None:
                     return
                 snapshot = _snapshot(row)
-                events = list(
-                    await db.scalars(
-                        select(AgentTaskEventRecord)
-                        .where(
-                            AgentTaskEventRecord.task_id == task_id,
-                            AgentTaskEventRecord.seq > after_seq,
-                        )
-                        .order_by(AgentTaskEventRecord.seq)
-                        .limit(EVENT_PAGE_SIZE)
-                    )
-                )
+                events = await db.events(task_id, after_seq, EVENT_PAGE_SIZE)
                 states = [_snapshot(row, event) for event in events]
             live = self._live.get(task_id)
             preview = None
@@ -770,28 +722,21 @@ class AgentTaskService:
             await asyncio.sleep(0.25)
 
     @asynccontextmanager
-    async def legacy_slot(self) -> AsyncIterator[LegacyAgentProgress | None]:
+    async def _direct_slot(self) -> AsyncIterator[DirectSendProgress | None]:
         scope = await self.connection_scope()
         async with self._write() as db:
-            if self._closing or await db.get(AgentExecutionSlot, self._project_key) is not None:
+            if self._closing or await db.slot() is not None:
                 raise _busy()
-            db.add(
-                AgentExecutionSlot(
-                    project=self._project_key,
-                    harness="codex",
-                    scope_id=scope,
-                    may_have_sent=False,
-                )
-            )
-        self._legacy_running = True
-        progress = _LegacyProgress(self, scope) if scope is not None else None
+            db.reserve(scope)
+        self._direct_running = True
+        progress = _DirectProgress(self, scope) if scope is not None else None
         try:
             yield progress
         finally:
             try:
                 with CancelScope(shield=True):
                     async with self._write() as db:
-                        slot = await db.get(AgentExecutionSlot, self._project_key)
+                        slot = await db.slot()
                         if (
                             slot is not None
                             and slot.task_id is None
@@ -800,38 +745,31 @@ class AgentTaskService:
                                 or (progress is not None and progress.settled)
                             )
                         ):
-                            await db.delete(slot)
+                            await db.release(slot)
             finally:
-                self._legacy_running = False
+                self._direct_running = False
 
-    async def _record_legacy_send(self, session_id: str) -> str:
+    async def _record_direct_send(self, session_id: str) -> str:
         submission_id = uuid7()
         async with self._write() as db:
-            slot = await db.get(AgentExecutionSlot, self._project_key)
+            slot = await db.require_slot()
             slot.conversation_id = UUID(session_id)
             slot.legacy_submission_id = submission_id
             slot.may_have_sent = True
         return str(submission_id)
 
 
-class _LegacyProgress:
+class _DirectProgress:
     def __init__(self, tasks: AgentTaskService, scope_id: str) -> None:
         self._tasks = tasks
         self.scope_id = scope_id
         self.settled = False
 
     async def before_send(self, session_id: str) -> str:
-        return await self._tasks._record_legacy_send(session_id)
+        return await self._tasks._record_direct_send(session_id)
 
     async def started(self, turn_id: str) -> None:
         await self._tasks._save_turn(turn_id)
 
     def finished(self) -> None:
         self.settled = True
-
-
-def get_agent_task_service(request: Request) -> AgentTaskService:
-    return request.app.state.agent_task_service
-
-
-AgentTaskServiceDep = Annotated[AgentTaskService, Depends(get_agent_task_service)]

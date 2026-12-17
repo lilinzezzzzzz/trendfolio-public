@@ -28,7 +28,7 @@ def codex(monkeypatch):
     thread = SimpleNamespace(turn=AsyncMock(return_value=turn))
     runtime.thread_start = AsyncMock(return_value=thread)
     launch = Mock(return_value=runtime)
-    monkeypatch.setattr("app.services.chat.AsyncCodex", launch)
+    monkeypatch.setattr("app.infrastructure.agents.temporary.AsyncCodex", launch)
     return launch, runtime, thread, turn
 
 

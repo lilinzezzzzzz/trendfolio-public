@@ -4,7 +4,7 @@
 
 ## 职责与接口
 
-`AgentService` 持有后端绑定的项目目录，管理本地 Agent 设置与发送并发，并将适配器结果映射为 HTTP 响应。`new_agent_service` 注入具体适配器。浏览器使用现有列表、历史和发送接口。 [Service 实现](../../backend/app/services/agent.py)
+`AgentService` 持有后端绑定的项目目录，管理本地 Agent 设置与发送并发，返回会话和消息结果。[应用工厂](../../backend/app/application.py)注入具体适配器，Router 负责组织 HTTP 响应。浏览器使用现有列表、历史和发送接口。 [Service 实现](../../backend/app/services/agent.py)
 
 `app/infrastructure/agents/` 承载本机运行时的适配。`AgentHarness` 定义既有会话操作，以及任务执行所需的账号范围、会话准备和回合结算复核。 [适配器接口](../../backend/app/infrastructure/agents/protocol.py)
 

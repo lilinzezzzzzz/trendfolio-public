@@ -1,32 +1,45 @@
 """手动入口与标的详情共用的盘中证据附件。"""
 
 import asyncio
-import hashlib
-import json
 from collections import Counter
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from time import perf_counter
-from uuid import UUID, uuid4
 
 import httpx
 
 from app.config import SHANGHAI, Settings
 from app.domain.intraday import price_motion, volume_phases
 from app.domain.intraday_trend import intraday_trend
+from app.domain.trading_windows import SwingWindow, history_days
 from app.domain.turnover import turnover_report
 from app.domain.volume_windows import historical_windows
 from app.infrastructure.files import FileStorage
-from app.infrastructure.minute_cache import content_hash
+from app.infrastructure.volume_price.intraday_archive import (
+    MetricsArchive,
+    load_main_evidence,
+    save_quote,
+)
+from app.infrastructure.volume_price.rules import RULES, collection_profile
 from app.providers.fund_shares import share_history
-from app.providers.volume_price import MinuteSources
+from app.providers.volume_price import MinuteSources, market_client
 from app.providers.volume_price_supplemental import SupplementalSources
-from app.schemas.intraday import IntradayReport
-from app.services.historical_volume import expand_minutes, history_days
-from app.services.intraday_archive import archive_day, capture_quote
+from app.services.historical_volume import expand_minutes
 from app.services.intraday_ticks import tick_metrics
-from app.services.swing import SwingWindow
-from app.services.volume_price import RULES, collection_profile
+from app.utils.hashing import file_sha256
+
+
+async def capture_quote(
+    storage: FileStorage,
+    sources: SupplementalSources,
+    symbol: str,
+    day: str,
+) -> str | None:
+    try:
+        snapshot = await sources.fetch_quote_snapshot(symbol)
+        save_quote(storage, snapshot, symbol, day)
+    except (httpx.HTTPError, OSError, KeyError, ValueError, TypeError) as exc:
+        return f"本次报价快照不可用：{type(exc).__name__}"
+    return None
 
 
 async def collect_metrics(
@@ -42,19 +55,9 @@ async def collect_metrics(
     """主文件保持不变，完整附件可复用，缺失的样本下次仍允许补取。"""
     started = perf_counter()
     storage = FileStorage(settings.research.storage_path(), settings.research.storage)
-    path = Path(receipt["evidence_file"])
-    raw = path.read_bytes()
-    evidence = json.loads(raw)
+    evidence = load_main_evidence(receipt, context["context_version"])
     binding = evidence["binding"]
     symbol, day = binding["symbol"], binding["trade_date"]
-    if (
-        hashlib.sha256(raw).hexdigest() != receipt["evidence_sha256"]
-        or context["context_version"] != binding["context_version"]
-    ):
-        raise ValueError("主证据或上下文校验失败")
-    root = archive_day(storage, symbol, day) / "metrics"
-    if not root.resolve().is_relative_to(root.parent.resolve()):
-        raise ValueError("指标附件路径无效")
     days = history_days(context, day)
     profile, rule = collection_profile(RULES / "instruments" / f"{symbol}.md")
     if rule != evidence["rules"].get(f"instruments/{symbol}.md", ""):
@@ -81,31 +84,20 @@ async def collect_metrics(
         identity["calendar"] = calendar
         if swing:
             identity.update(swing_start=swing.start, confirmed_at=swing.confirmed_at)
-    key = content_hash(identity)
+    archive = MetricsArchive(storage, identity)
     collected = datetime.now(SHANGHAI)
-    cache = storage.directory / "volume-price-cache"
-    index = cache / f"{key}.json"
     requests: Counter[str] = Counter()
     quote_gap = None
-    async with storage.lock(cache / f"{key}.lock"):
-        timeout = settings.research.data.sources.eastmoney.timeout_seconds
-        async with httpx.AsyncClient(
-            timeout=timeout,
-            headers={"Referer": "https://quote.eastmoney.com/", "User-Agent": "Mozilla/5.0"},
-        ) as client:
+    async with archive.lock():
+        async with market_client(settings.research.data) as client:
             minutes = MinuteSources(settings.research.data, client, storage, refresh=refresh)
             ticks = SupplementalSources(settings.research.data, client)
             if extended and live and day == datetime.now(SHANGHAI).date().isoformat():
                 requests["quote_http"] += 1
                 quote_gap = await capture_quote(storage, ticks, symbol, day)
-            cached = not refresh and index.is_file()
-            if cached:
-                pointer = storage.read_json(index)
-                out = root / str(UUID(pointer["id"])) / "evidence.json"
-                payload = storage.read_json(out)
-                if content_hash(payload) != pointer["sha256"] or payload["identity"] != identity:
-                    raise ValueError("盘中附件校验失败")
-                report = payload["report"]
+            hit = None if refresh else archive.lookup()
+            if hit is not None:
+                report, out = hit
             else:
                 metrics = {}
                 if extended:
@@ -197,7 +189,6 @@ async def collect_metrics(
                         for m in metrics["motion"]
                     ):
                         gaps.append("部分价格变化指标暂不可用")
-                identifier = str(uuid4())
                 report = {
                     "symbol": symbol,
                     "trade_date": day,
@@ -222,26 +213,16 @@ async def collect_metrics(
                     "tick_evidence": metrics.get("tick_evidence"),
                     "source_attempts": dict(requests),
                 }
-                out = root / identifier / "evidence.json"
-                out.parent.mkdir(parents=True)
-                storage.write_json(out, payload)
-                if extended:
-                    public = IntradayReport.model_validate(report).model_dump(mode="json")
-                    storage.write_json(
-                        out.with_name("report.json"),
-                        {"report": public, "sha256": content_hash(public)},
-                    )
-                if cacheable:
-                    storage.write_json(index, {"id": identifier, "sha256": content_hash(payload)})
+                out = archive.save(payload, cacheable=cacheable)
     receipt["request_counts"] = dict(Counter(receipt["request_counts"]) + requests)
     receipt["external_requests"] += sum(v for k, v in requests.items() if k != "tdx_connect")
     receipt["collection_seconds"] += round(perf_counter() - started, 4)
     receipt["results"]["historical_volume"] = report["windows"]
     receipt["metrics"] = {
         "evidence_file": str(out),
-        "evidence_sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+        "evidence_sha256": file_sha256(out),
         "status": report["status"],
-        "cache_hit": cached,
+        "cache_hit": hit is not None,
         "request_counts": dict(requests),
         "quote_gap": quote_gap,
         **{k: v for k, v in report.items() if k != "windows"},

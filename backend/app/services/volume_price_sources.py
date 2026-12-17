@@ -1,25 +1,9 @@
 """ETF 分钟与对照行情的选源、降级和覆盖校验。"""
 
-import re
-
 import httpx
 
 from app.domain.volume_price import summarize
-from app.providers.volume_price import MinuteSources
-from app.research_settings import DataSettings
-
-
-def market_client(settings: DataSettings) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        timeout=settings.sources.eastmoney.timeout_seconds,
-        headers={"Referer": "https://quote.eastmoney.com/", "User-Agent": "Mozilla/5.0"},
-    )
-
-
-def etf_secid(symbol: str) -> str:
-    if not re.fullmatch(r"[15][0-9]{5}", symbol):
-        raise ValueError("仅支持沪深上市 ETF 的六位代码")
-    return f"{int(symbol.startswith('5'))}.{symbol}"
+from app.providers.volume_price import MinuteSources, etf_secid
 
 
 def _has_opening_prices(data: dict, days: list[str], first_minute: str) -> bool:

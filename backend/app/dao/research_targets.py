@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import database_time
 from app.models import ResearchTarget
-from app.schemas import InitialPosition
+from app.schemas.portfolio import InitialPosition
 from app.utils.database import BaseDao
 
 

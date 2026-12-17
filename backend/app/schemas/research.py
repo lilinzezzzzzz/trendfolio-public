@@ -4,8 +4,8 @@ from typing import Literal
 
 from app.research_settings import StrategySettings
 
+from .common import StrictModel
 from .forecast import ForecastMethod
-from .portfolio import StrictModel
 
 
 class IndicatorPoint(StrictModel):

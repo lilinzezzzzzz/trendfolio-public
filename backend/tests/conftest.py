@@ -7,8 +7,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.application import create_app
 from app.composition import create_services
 from app.config import SHANGHAI, bind_settings, get_settings
-from app.infra.database import create_database_engine
-from app.schemas import BaselineInput, CalendarInput, MarketImport
+from app.infrastructure.database import create_database_engine
+from app.schemas.market import CalendarInput, MarketImport
+from app.schemas.portfolio import BaselineInput
 from migrations.operations import upgrade_database
 from tests.helpers import settings_for
 from tests.service_helpers import isolated_service_project

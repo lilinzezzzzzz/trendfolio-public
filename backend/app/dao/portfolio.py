@@ -5,8 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import database_time
 from app.models import Baseline, HoldingsSnapshot, LedgerEntry, Preference
-from app.schemas import BaselineInput, EntryInput, PreferencesInput
-from app.schemas.portfolio import HoldingsSnapshotInput
+from app.schemas.portfolio import BaselineInput, EntryInput, HoldingsSnapshotInput, PreferencesInput
 from app.utils.database import BaseDao
 
 

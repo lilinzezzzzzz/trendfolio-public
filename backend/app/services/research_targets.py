@@ -1,14 +1,11 @@
 """独立维护 ETF 研究范围，不创建交易或改写持仓。"""
 
-from typing import Annotated, Any
-
-from fastapi import Depends
+from typing import Any
 
 from app.clock import database_time, now_iso, timestamp
 from app.dao.research_targets import ResearchTargetDao
 from app.errors import DomainError
 from app.models import ResearchTarget
-from app.resources import ResearchTargetDaoDep
 from app.schemas.research_targets import ResearchTargetInput
 from app.utils.database import write_transaction
 
@@ -62,10 +59,3 @@ class ResearchTargetService:
                 return False
             await self._dao.deactivate_target(row, database_time(now_iso()))
             return True
-
-
-def new_research_target_service(dao: ResearchTargetDaoDep) -> ResearchTargetService:
-    return ResearchTargetService(dao)
-
-
-ResearchTargetServiceDep = Annotated[ResearchTargetService, Depends(new_research_target_service)]

@@ -15,7 +15,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from app import config as app_config
 from app.application import create_app
 from app.config import CONFIG_FILE, PROJECT_ROOT, load_settings
-from app.infra.database import create_database_engine
+from app.infrastructure.database import create_database_engine
 from maintenance.dev_config import prepare_dev_config
 from maintenance.doctor import run_doctor
 from migrations.operations import upgrade_database
@@ -126,7 +126,8 @@ def test_documentation_and_metadata_are_driven_by_file(tmp_path: Path) -> None:
         assert client.get("/docs").status_code == 404
         assert client.get("/redoc").status_code == 404
         assert client.get("/docs", headers={"accept": "text/html"}).status_code == 404
-        assert client.get("/api/v1/health").json()["version"] == "2.3.4"
+        assert client.get("/api/health").json() == {"status": "ok", "database": "ok"}
+        assert client.get("/api/v1/health").status_code == 404
 
 
 @pytest.mark.anyio

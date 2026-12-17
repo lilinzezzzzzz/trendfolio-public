@@ -1,74 +1,18 @@
 """同节点分笔按日复用，保留历史日分价份数以便跨日重算。"""
 
 import asyncio
-import hashlib
 import math
 import struct
-from collections import Counter
 from datetime import date
-from pathlib import Path
 
-from app.domain.intraday import flow_ranges
 from app.domain.intraday_trend import period_minutes
+from app.domain.trade_flow import comparable_daily_basis, recent_flows, volume_profile
 from app.domain.volume_windows import HISTORY_PERIODS
 from app.infrastructure.files import FileStorage
-from app.infrastructure.minute_cache import content_hash
-from app.providers.volume_price_supplemental import (
-    SupplementalSources,
-    _summarize_price_distribution,
-)
-
-
-def _daily_basis(
-    storage: FileStorage,
-    evidence: dict,
-    days: list[str],
-) -> tuple[dict[str, float], float | None]:
-    path = Path(evidence["market_evidence_file"]).resolve()
-    if not path.is_relative_to(storage.directory) or not path.is_file():
-        return {}, None
-    symbol = evidence["binding"]["symbol"]
-    bars = storage.read_json(path)["daily_evidence"][symbol]
-    qfq = {b["trade_date"]: b for b in bars["qfq"] if b["trade_date"] in days}
-    result = {}
-    previous_close = None
-    for raw in bars["raw"]:
-        day = raw["trade_date"]
-        other = qfq.get(day)
-        if not other or raw["adjustment"] != "raw" or other["adjustment"] != "qfq":
-            continue
-        if any(
-            raw[k] != other[k] for k in ("source", "fetched_at", "open", "high", "low", "close")
-        ):
-            continue
-        source = raw["source"].lower()
-        if days and day == days[-1]:
-            close = float(raw["close"])
-            if math.isfinite(close) and close > 0:
-                previous_close = close
-        if source.startswith("tdx"):
-            result[day] = float(raw["volume"])
-        elif source.startswith(("eastmoney", "akshare")):
-            result[day] = float(raw["volume"]) * 100
-    return result, previous_close
-
-
-def _profile(days: list[str], records: dict, errors: dict, size: int) -> dict:
-    sessions = days[-size:]
-    gaps = {day: errors.get(day, "分笔未覆盖") for day in sessions if day not in records}
-    result = {
-        "days": size,
-        "sessions": sessions,
-        "valid_count": len(sessions) - len(gaps),
-        "gaps": gaps,
-    }
-    if not gaps and len(sessions) == size:
-        shares: Counter[float] = Counter()
-        for day in sessions:
-            for price, volume in records[day]["levels"].items():
-                shares[float(price)] += volume
-        result.update(_summarize_price_distribution(dict(shares)) or {})
-    return result
+from app.infrastructure.volume_price.archive import frozen_daily_bars
+from app.infrastructure.volume_price.tick_cache import DistributionCache, WindowTickCache
+from app.providers.volume_price_supplemental import SupplementalSources
+from app.utils.hashing import json_sha256
 
 
 async def _current_ticks(
@@ -91,20 +35,13 @@ async def _current_ticks(
         "feed": feed,
         "close": include_close,
         "minutes": times,
-        "ranges": content_hash(ranges),
+        "ranges": json_sha256(ranges),
     }
-    key = content_hash(identity)
-    directory = storage.directory / "volume-price-cache" / identity["format"]
-    path = directory / f"{key}.json"
-    if not path.resolve().is_relative_to(storage.directory):
-        raise ValueError("窗口分笔缓存路径无效")
-    async with storage.lock(directory / f"{key}.lock"):
-        if not refresh and path.is_file():
-            envelope = storage.read_json(path)
-            record = envelope["record"]
-            if record["identity"] != identity or content_hash(record) != envelope["sha256"]:
-                raise ValueError("窗口分笔缓存校验失败")
-            return record["ticks"]
+    cache = WindowTickCache(storage, identity)
+    async with cache.lock():
+        cached = None if refresh else cache.load()
+        if cached is not None:
+            return cached
         current = await sources.fetch_tdx_ticks(
             symbol,
             day,
@@ -119,8 +56,7 @@ async def _current_ticks(
             and set(current.get("traded_minutes", [])) == set(times)
             and set(current.get("by_minute", {})) == set(times)
         ):
-            record = {"identity": identity, "ticks": current}
-            storage.write_json(path, {"record": record, "sha256": content_hash(record)})
+            cache.save(current)
         return current
 
 
@@ -135,13 +71,13 @@ async def tick_metrics(
     symbol = evidence["binding"]["symbol"]
     today = evidence["binding"]["trade_date"]
     times = evidence["continuous_minutes"]
-    server = sources.settings.sources.tdx.servers[0]
-    feed = hashlib.sha256(f"{server.host}:{server.port}".encode()).hexdigest()[:16]
-    base = storage.directory / "volume-price-cache" / "distribution-v1" / feed / symbol
-    if not base.resolve().is_relative_to(storage.directory):
-        raise ValueError("分笔缓存路径无效")
+    feed = sources.primary_feed
+    cache = DistributionCache(storage, symbol, feed)
     try:
-        daily, previous_close = _daily_basis(storage, evidence, days)
+        bars = frozen_daily_bars(storage, evidence)
+        daily, previous_close = (
+            comparable_daily_basis(bars, days) if bars is not None else ({}, None)
+        )
     except KeyError, TypeError, ValueError, OSError:
         daily, previous_close = {}, None
     if not days or changes is None or any(days[-1] < event <= today for event in changes):
@@ -161,21 +97,12 @@ async def tick_metrics(
             for day in [today, *reversed(days)]:
                 if day in errors:
                     continue
-                path = base / f"{day}.json"
                 try:
                     if day == today:
                         current = await _current_ticks(storage, sources, evidence, feed, refresh)
                         continue
-                    if not refresh and path.is_file():
-                        envelope = storage.read_json(path)
-                        record = envelope["record"]
-                        if content_hash(record) != envelope["sha256"] or (
-                            record["symbol"],
-                            record["date"],
-                            record["feed"],
-                        ) != (symbol, day, feed):
-                            raise ValueError("分笔缓存校验失败")
-                    else:
+                    record = None if refresh else cache.load(day)
+                    if record is None:
                         summary = await sources.fetch_tdx_ticks(symbol, day, feed=feed)
                         record = {
                             "date": day,
@@ -192,8 +119,7 @@ async def tick_metrics(
                         errors[day] = "常规时段分笔与冻结日线总量不符"
                         continue
                     records[day] = record
-                    if refresh or not path.is_file():
-                        storage.write_json(path, {"record": record, "sha256": content_hash(record)})
+                    cache.save(day, record, refresh=refresh)
                 except (
                     OSError,
                     RuntimeError,
@@ -207,25 +133,9 @@ async def tick_metrics(
         for day in days:
             if day not in records:
                 errors.setdefault(day, "本次分笔补采超时")
-    flows = []
-    for key, (start, end) in flow_ranges(times).items():
-        flow = current.get("by_recent_window", {}).get(key, {})
-        item = {"start": start, "end": end}
-        if not flow or not flow["total_shares"] or not current.get("pages_verified"):
-            item["reason"] = errors.get(today, "分笔覆盖不足")
-        else:
-            item.update(
-                buy_cny=flow["buy"]["amount_cny"],
-                sell_cny=flow["sell"]["amount_cny"],
-                buy_ratio_pct=flow["buy_ratio_pct"],
-                net_amount_cny=flow["net_amount_cny"],
-            )
-            if flow["buy_ratio_pct"] is None:
-                item["reason"] = "缺少已分类成交"
-        flows.append(item)
     return {
-        "flows": flows,
-        "profiles": [_profile(days, records, errors, n) for n in HISTORY_PERIODS],
+        "flows": recent_flows(current, times, errors.get(today)),
+        "profiles": [volume_profile(days, records, errors, n) for n in HISTORY_PERIODS],
         "tick_evidence": {
             "feed": feed,
             "source": "tdx:MacTransactionCmd",

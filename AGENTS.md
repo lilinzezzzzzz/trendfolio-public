@@ -18,7 +18,7 @@
 - `dao/` 封装数据库查询和持久化。Service 划定写事务边界，DAO 使用调用方提供的会话，不自行提交。
 - `providers/` 适配行情源协议，`infrastructure/` 封装文件归档、缓存和本机 Agent 等业务基础设施。仅无业务含义的通用工具放入 `utils/`。
 
-依赖在工厂或 `composition.py` 中装配，业务方法不自行构建整套服务。应用不反向导入执行入口，`infra/` 不依赖应用工厂、Router 或业务 Service。
+依赖在工厂或 `composition.py` 中装配，业务方法不自行构建整套服务。应用不反向导入执行入口，`infrastructure/` 不依赖应用工厂、Router 或业务 Service。
 
 ## 工程与验证
 

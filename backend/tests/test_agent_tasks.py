@@ -18,7 +18,7 @@ from openai_codex.errors import (
 from openai_codex.types import TurnStatus
 
 from app.application import create_app
-from app.errors import AppError
+from app.errors import DependencyUnavailable, StateConflict
 from app.infrastructure.agents import codex as codex_adapter
 from app.infrastructure.agents.codex import CodexHarness, _PreparedCodexTask, chat_turn
 from app.infrastructure.agents.protocol import AgentReply, AgentTurnResult
@@ -69,7 +69,7 @@ class SyntheticCodex:
 
     async def verify_scope(self, scope_id):
         if self.scope != scope_id:
-            raise AppError("AGENT_TASK_SCOPE_CHANGED", "synthetic account switch", 409)
+            raise StateConflict("AGENT_TASK_SCOPE_CHANGED", "synthetic account switch")
 
     async def start(self, message, submission_id):
         self.starts.append((message, submission_id))
@@ -431,7 +431,7 @@ async def test_legacy_lost_start_receipt_reconciles_after_restart(settings, monk
             async with chat_turn(thread, message, progress):
                 pytest.fail("The intercepted start has no acknowledgment")
         except TransportClosedError:
-            raise AppError("CHAT_UNAVAILABLE", "合成回执丢失", 503) from None
+            raise DependencyUnavailable("CHAT_UNAVAILABLE", "合成回执丢失") from None
 
     async def native_history(method, params, **kwargs):
         assert params["threadId"] == codex.session_id
@@ -522,7 +522,7 @@ async def test_legacy_confirmed_start_rejection_releases_slot(settings):
             async with chat_turn(thread, message, progress):
                 pytest.fail("The request was rejected before dispatch")
         except CodexRpcError:
-            raise AppError("CHAT_UNAVAILABLE", "合成请求被拒绝", 503) from None
+            raise DependencyUnavailable("CHAT_UNAVAILABLE", "合成请求被拒绝") from None
 
     codex.send = AsyncMock(side_effect=legacy_send)
     async with runtime(settings, codex) as (app, client):
@@ -534,3 +534,23 @@ async def test_legacy_confirmed_start_rejection_releases_slot(settings):
                 await db.get(AgentExecutionSlot, str(app.state.agent_service.project_directory))
                 is None
             )
+
+
+async def test_concurrent_submissions_share_one_task_and_one_slot(settings):
+    codex = SyntheticCodex()
+    async with runtime(settings, codex) as (_, client):
+        request = payload()
+        responses = await asyncio.gather(
+            client.post(TASKS, json=request),
+            client.post(TASKS, json=request),
+        )
+        assert sorted(item.status_code for item in responses) == [200, 202]
+        identifier = responses[0].json()["task_id"]
+        assert responses[1].json()["task_id"] == identifier
+        await asyncio.wait_for(codex.start_entered.wait(), timeout=3)
+        blocked = await client.post(TASKS, json=payload())
+        assert blocked.status_code == 409
+        assert blocked.json()["code"] == "CHAT_BUSY"
+        codex.complete.set()
+        await snapshot(client, identifier, "succeeded")
+        assert codex.starts == [(request["message"], identifier)]

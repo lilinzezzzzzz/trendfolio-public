@@ -2,7 +2,7 @@
 
 from pydantic import Field, field_validator
 
-from .portfolio import StrictModel
+from .common import StrictModel
 
 
 class ResearchTargetInput(StrictModel):

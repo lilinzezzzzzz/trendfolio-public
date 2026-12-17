@@ -6,14 +6,13 @@ import re
 from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal
-from pathlib import Path
 from typing import Literal
 
 import httpx
 
 from app.config import SHANGHAI
 from app.infrastructure.files import FileStorage
-from app.infrastructure.minute_cache import content_hash
+from app.infrastructure.volume_price.share_cache import ShareCache
 from app.schemas.turnover import ShareHistory, ShareObservation
 
 SSE_URL = "https://query.sse.com.cn/commonQuery.do"
@@ -127,24 +126,6 @@ async def fetch_shares(
     return parse_shares(json.loads(body), symbol, dates, datetime.now(SHANGHAI))
 
 
-def _cached_versions(
-    storage: FileStorage,
-    path: Path,
-    symbol: str,
-    day: str,
-) -> list[ShareObservation]:
-    envelope = storage.read_json(path)
-    rows = envelope["versions"]
-    if not rows or content_hash({"versions": rows}) != envelope["sha256"]:
-        raise ValueError("份额缓存内容不符")
-    versions = [ShareObservation.model_validate(row) for row in rows]
-    now = datetime.now(SHANGHAI)
-    for item in versions:
-        if item.symbol != symbol or item.stat_date != day or item.fetched_at > now:
-            raise ValueError("份额缓存身份或取得时间不符")
-    return versions
-
-
 async def share_history(
     storage: FileStorage,
     client: httpx.AsyncClient,
@@ -158,9 +139,7 @@ async def share_history(
         raise ValueError("份额标的或日期顺序无效")
     if any(date.fromisoformat(d).isoformat() != d for d in dates):
         raise ValueError("份额统计日期无效")
-    root = storage.directory / "volume-price-cache" / "fund-shares-v1" / symbol
-    if not root.resolve().is_relative_to(storage.directory):
-        raise ValueError("份额路径无效")
+    cache = ShareCache(storage, symbol)
     records: dict[str, list[ShareObservation]] = {}
     gaps: dict[str, str] = {}
     limit = asyncio.Semaphore(3)
@@ -198,20 +177,18 @@ async def share_history(
                 versions = records.setdefault(day, [])
                 if not versions or versions[-1].shares != item.shares or day in preliminary:
                     versions.append(item)
-                    rows = [v.model_dump(mode="json") for v in versions]
-                    envelope = {"versions": rows, "sha256": content_hash({"versions": rows})}
-                    storage.write_json(root / f"{day}.json", envelope)
+                    cache.save(day, versions)
                 gaps.pop(day, None)
 
-    async with storage.lock(root / "history.lock"):
+    async with cache.lock():
         today = datetime.now(SHANGHAI).date().isoformat()
         for day in dates:
-            path = root / f"{day}.json"
-            if path.is_file():
-                try:
-                    records[day] = _cached_versions(storage, path, symbol, day)
-                except ValueError, KeyError, TypeError, OSError:
-                    gaps[day] = "份额缓存校验失败"
+            try:
+                versions = cache.load(day)
+                if versions is not None:
+                    records[day] = versions
+            except ValueError, KeyError, TypeError, OSError:
+                gaps[day] = "份额缓存校验失败"
             if day in records and day < today:
                 # 当晚的参考份额可能次晨修订。次日重新取证，仍保留旧版本。
                 fetched = records[day][-1].fetched_at.astimezone(SHANGHAI)

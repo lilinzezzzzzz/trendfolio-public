@@ -22,7 +22,7 @@
 ## 任务身份和执行边界
 
 - `task_id` 标识一次发送，`conversation_id` 标识原生会话。任务记录保留受理时的 Agent、项目和已验证的运行时认证范围。历史和桌面入口分别使用已核验、可回读的原生会话 ID。
-- `task_scope_id` 是服务端为已核验范围提供的不透明标识，用于提交和精确回查。同一授权范围在刷新和重启后使用同一标识。服务端独立检查当前认证、Agent 和项目，提交时将请求中的范围与实际执行范围比对。Agent 切换只改变默认选择。取消、查询或订阅已接受任务时按任务原范围复核访问权限。 [本机请求中间件](../../backend/app/infra/middleware.py) · [dsh 切换契约](dsh-agent.md#网页能力与-agent-切换)
+- `task_scope_id` 是服务端为已核验范围提供的不透明标识，用于提交和精确回查。同一授权范围在刷新和重启后使用同一标识。服务端独立检查当前认证、Agent 和项目，提交时将请求中的范围与实际执行范围比对。Agent 切换只改变默认选择。取消、查询或订阅已接受任务时按任务原范围复核访问权限。 [本机请求中间件](../../backend/app/infrastructure/http/middleware.py) · [dsh 切换契约](dsh-agent.md#网页能力与-agent-切换)
 - 续聊的准入需要独立的原生会话归属依据。接受经验证的上游所有者信号，或系统在已确认的范围内创建原生会话时记录的可信绑定。目录匹配和 `currentAccountOnly` 用于筛选可见会话。旧会话缺少所有者标识时可能跨账号可见，API Key 登录也能列出全部本地历史。无法确认会话归属时拒绝通过任务接口续聊。任务快照和预览按已验证的受理范围授权，领取和发送前复核实际执行范围。可信绑定按会话生命周期保留。 [Codex 账号筛选契约](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/app-server/README.md#local-history-by-account) · [现有 Codex 适配器](../../backend/app/infrastructure/agents/codex.py)
 - 任务范围使用同一 App Server 返回的 ChatGPT 用户 ID、工作区账号 ID 和后端来源，再结合项目目录生成不透明标识。API Key 或身份字段缺失时任务入口关闭。应用通过初始化回执核对配置中的 App Server 精确版本。停用 Agent 后停止领取，并按原范围处理已接收任务。 [Agent 任务配置](configuration.md#agent-任务)
 - 客户端为一次明确提交生成一个 `client_request_id`。服务端在原任务范围内对它加唯一约束，比较归一后的目标会话和请求摘要。内容相同返回原任务，内容不同返回 `409`。先处理幂等回查，再检查项目是否忙碌。

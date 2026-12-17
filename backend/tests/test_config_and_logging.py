@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from app.application import create_app
 from app.config import PROJECT_ROOT, load_settings
-from app.infra.logging import configure_logging
+from app.infrastructure.logging import configure_logging
 from tests.helpers import read_config, save_config, write_config
 
 

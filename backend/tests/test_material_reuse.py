@@ -3,32 +3,32 @@
 import asyncio
 import json
 import sqlite3
-from contextlib import closing
-from datetime import timedelta
+from contextlib import asynccontextmanager, closing
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from alembic import command
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.clock import database_time
 from app.composition import create_services
-from app.config import load_settings
-from app.errors import CollectionError
-from app.infra.database import create_database_engine
+from app.config import SHANGHAI, load_settings
+from app.errors import CollectionError, StateConflict
+from app.infrastructure.database import create_database_engine
 from app.models import DailyBar, MarketVersion, ResearchReport
 from app.providers.market import MarketDataProvider
 from app.providers.volume_price import MinuteSources
 from app.resources import get_market_provider
 from app.resources import get_settings as http_settings
-from app.schemas import MarketImport
+from app.schemas.market import MarketImport
 from app.schemas.research import IndicatorContract
 from app.schemas.research_targets import ResearchTargetInput
 from app.schemas.workflow import AnalysisInput
-from app.services.volume_price import collect_window
+from app.services.volume_price import VolumeRequest, WindowCollector
 from migrations.operations import migration_config, upgrade_database
 from tests.helpers import read_config, save_config
 from tests.research_helpers import MONDAY
@@ -78,7 +78,7 @@ async def test_indicator_upgrade_invalidates_context_without_refetching(reusable
 
     with monkeypatch.context() as previous:
         previous.setattr("app.services.workflow.IndicatorContract", LegacyIndicatorContract)
-        previous.setattr("app.services.trend.IndicatorContract", LegacyIndicatorContract)
+        previous.setattr("app.domain.trend_snapshot.IndicatorContract", LegacyIndicatorContract)
         old = await services.workflow.prepare_context(now=MONDAY)
     current = await services.workflow.prepare_context(now=MONDAY)
     assert current["context_version"] != old["context_version"]
@@ -118,7 +118,8 @@ async def test_unused_hithink_settings_preserve_context_and_minute_evidence(
     monkeypatch.setattr(MinuteSources, "tdx", tdx)
     monkeypatch.setattr(MinuteSources, "eastmoney", eastmoney)
     first = await services.workflow.prepare_context(now=now)
-    original = await collect_window(settings, first, "515880", day, "intraday", "10:30", now=now)
+    request = VolumeRequest(symbol="515880", day=day, slot="intraday", cutoff="10:30", now=now)
+    original = await WindowCollector(settings, first, request).collect()
     assert original["status"] == "ready"
 
     changed = settings.model_copy(deep=True)
@@ -129,7 +130,7 @@ async def test_unused_hithink_settings_preserve_context_and_minute_evidence(
     second = await workflow.prepare_context(now=now)
     assert second["context_version"] == first["context_version"]
     assert second["context_cache"]["reused"]
-    reused = await collect_window(changed, second, "515880", day, "intraday", "10:30", now=now)
+    reused = await WindowCollector(changed, second, request).collect()
     assert reused["cache_hit"]
     assert reused["evidence_sha256"] == original["evidence_sha256"]
     tdx.assert_awaited_once()
@@ -155,8 +156,8 @@ async def test_context_reuses_an_immutable_bundle_across_sessions(
     contents = path.read_bytes()
     timestamp = path.stat().st_mtime_ns
     monkeypatch.setattr(
-        "app.services.trend.TrendService.research_snapshot",
-        AsyncMock(side_effect=AssertionError("unchanged context must not recompute indicators")),
+        "app.services.trend.build_snapshot",
+        Mock(side_effect=AssertionError("unchanged context must not recompute indicators")),
     )
     engine = create_database_engine(settings)
     factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -462,18 +463,64 @@ def test_context_inspection_does_not_fetch_or_create_reports(ready, settings):
         ready.app.dependency_overrides.clear()
 
 
-def test_web_fills_one_symbol_with_a_bounded_attempt(ready):
+@pytest.mark.parametrize("scenario", ["failed", "fetched", "reused"])
+def test_web_material_diagnostic_matches_openapi(ready, monkeypatch, scenario: str) -> None:
+    today = datetime.now(SHANGHAI).date()
+    day = (today - timedelta(days=2)).isoformat()
+    calendar = {
+        "source": "synthetic-calendar",
+        "coverage_start": day,
+        "coverage_end": (today + timedelta(days=1)).isoformat(),
+        "sessions": [day],
+    }
+    assert ready.put("/api/v1/calendar", json=calendar).status_code == 200
     provider = AsyncMock(spec=MarketDataProvider)
-    provider.daily.side_effect = CollectionError("synthetic temporary failure", retryable=True)
-    ready.app.dependency_overrides[get_market_provider] = lambda: provider
-    try:
-        result = ready.post("/api/v1/workflow/materials/prepare", json={"symbol": "515880"})
-        assert result.status_code == 200
-        assert len(result.json()["collection"]["diagnostics"][0]["attempts"]) == 1
-        provider.daily.assert_awaited_once()
-        assert result.json()["inventory"]["status"] == "needs_data"
-    finally:
-        ready.app.dependency_overrides.clear()
+    if scenario == "failed":
+        provider.daily.side_effect = CollectionError("synthetic temporary failure", retryable=True)
+    else:
+        provider.daily.return_value = MarketImport.model_validate(
+            {
+                "source": "synthetic-daily",
+                "bars": [
+                    {
+                        "trade_date": day,
+                        "adjustment": adjustment,
+                        "open": "1",
+                        "high": "1",
+                        "low": "1",
+                        "close": "1",
+                        "volume": "100",
+                    }
+                    for adjustment in ("raw", "qfq")
+                ],
+            }
+        )
+    monkeypatch.setitem(ready.app.dependency_overrides, get_market_provider, lambda: provider)
+    path = "/api/v1/workflow/materials/prepare"
+    if scenario == "reused":
+        assert ready.post(path, json={"symbol": "515880"}).status_code == 200
+    result = ready.post(path, json={"symbol": "515880"})
+    assert result.status_code == 200
+    provider.daily.assert_awaited_once()
+    body = result.json()
+    (diagnostic,) = body["collection"]["diagnostics"]
+    schema = ready.get("/openapi.json").json()["components"]["schemas"]["CollectionDiagnostic"]
+    assert set(schema["required"]) <= diagnostic.keys()
+    assert diagnostic["symbol"] == "515880"
+    assert diagnostic["intraday_error"] is None
+    assert diagnostic["cached_data_as_of"] is None
+    assert len(diagnostic["attempts"]) == (0 if scenario == "reused" else 1)
+    if scenario == "failed":
+        assert diagnostic["status"] == "failed"
+        assert diagnostic["data_as_of"] is None
+        assert diagnostic["source"] is None
+        assert diagnostic["reused"] is None
+        assert body["inventory"]["status"] == "needs_data"
+    else:
+        assert diagnostic["status"] == "success"
+        assert diagnostic["data_as_of"] == day
+        assert diagnostic["source"] == "synthetic-daily"
+        assert diagnostic["reused"] is (scenario == "reused")
 
 
 async def test_scope_changes_do_not_restore_an_old_context_delta(reusable):
@@ -584,3 +631,63 @@ async def test_switching_daily_source_refetches_one_complete_batch_then_reuses(
     assert repeated["diagnostics"][0]["reused"] is True
     assert provider.daily.await_count == 2
     provider.snapshot.assert_not_awaited()
+
+
+async def test_success_record_failure_rolls_back_whole_daily_batch(reusable, study):
+    services, provider = reusable
+    before = await services.market.bars_for("515880")
+    provider.daily.side_effect = None
+    provider.daily.return_value = await import_payload(services, close="2")
+    await study.execute(
+        text(
+            "CREATE TRIGGER synthetic_sync_failure BEFORE INSERT ON sync_runs "
+            "WHEN NEW.status = 'success' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END"
+        )
+    )
+    await study.commit()
+    with pytest.raises(CollectionError):
+        await services.market.sync_symbol("515880", now=MONDAY)
+    assert await services.market.bars_for("515880") == before
+    records = await services.market.sync_runs(symbol="515880")
+    assert [row["status"] for row in records] == ["failed"]
+    assert "synthetic failure" not in records[0]["detail"]
+    assert "INSERT" not in records[0]["detail"]
+
+
+@pytest.mark.parametrize("change", ["market", "scope", "strategy"])
+async def test_report_rechecks_source_inside_write_transaction(
+    reusable, study, monkeypatch, change
+):
+    services, _ = reusable
+    archive = services.workflow._archive
+    lock = archive.configuration_lock
+
+    @asynccontextmanager
+    async def change_before_submit():
+        async with lock():
+            if change == "market":
+                payload = await import_payload(services, close="3")
+                await services.market.replace_bars("515880", payload, now=MONDAY)
+            elif change == "scope":
+                await services.targets.add(ResearchTargetInput(symbol="123456", name="合成变更"))
+            else:
+                from app.schemas.strategy import StrategyDocument
+
+                current = await services.strategy.detail("default")
+                document = StrategyDocument(
+                    name=current.name,
+                    description=current.description,
+                    symbols=current.symbols,
+                    markdown=current.markdown + "\n合成变更",
+                )
+                await services.strategy.change("default", current.generation, document=document)
+            yield
+
+    monkeypatch.setattr(archive, "configuration_lock", change_before_submit)
+    with pytest.raises(StateConflict) as conflict:
+        await services.workflow.analyze_session(
+            AnalysisInput(slot="premarket", request_id="synthetic-check-before-write"),
+            now=MONDAY,
+        )
+    assert conflict.value.code == "RESEARCH_STALE"
+    assert await study.scalar(select(ResearchReport.id)) is None

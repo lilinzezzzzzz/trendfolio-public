@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from app.errors import DomainError
-from app.schemas import CalendarInput
+from app.schemas.market import CalendarInput
 
 
 def verified_calendar(year: int) -> CalendarInput:

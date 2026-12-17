@@ -1,138 +1,63 @@
 """按次采集 ETF 分钟行情，并将量价证据绑定到冻结的研究上下文。"""
 
 import asyncio
-import hashlib
-import json
-import re
-from datetime import date, datetime, time, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from time import perf_counter
+from typing import Literal
 from uuid import uuid4
 
-from app.config import PROJECT_ROOT, SHANGHAI, Settings
-from app.domain.volume_price import (
-    PRICE_TREND_FLAT_THRESHOLD_PCT,
-    aligned_prices,
-    classify_price_trend,
-    compare_prices_since_open,
-    compute_recent_windows,
-    compute_session_breakdown,
-    summarize,
-    volume_window,
-)
-from app.domain.volume_windows import classify_volume_ratio
+from app.config import SHANGHAI, Settings
+from app.domain import trading_windows
+from app.domain import volume_price as calculations
 from app.infrastructure.files import FileStorage
-from app.infrastructure.minute_cache import content_hash
-from app.infrastructure.volume_price_archive import WindowArchive
-from app.providers.volume_price import MinuteSources
-from app.services.volume_price_rules import collection_profile, load_rules
-from app.services.volume_price_sources import (
-    benchmark_minutes,
-    etf_secid,
-    market_client,
-    target_minutes,
-)
-from app.services.volume_price_supplemental import SUPPLEMENTAL_SECTIONS, collect_supplemental
-from app.services.workflow import WorkflowService
+from app.infrastructure.volume_price import rules
+from app.infrastructure.volume_price.archive import WindowArchive, daily_evidence
+from app.providers.volume_price import MinuteSources, etf_secid, market_client
+from app.services.volume_price_sources import benchmark_minutes, target_minutes
+from app.utils.hashing import file_sha256, json_sha256
 
-# 保留现有 CLI、网页和研究脚本的导入入口。
-__all__ = [
-    "FORMAT",
-    "PRICE_TREND_FLAT_THRESHOLD_PCT",
-    "RULES",
-    "SUPPLEMENTAL_SECTIONS",
-    "WindowCollector",
-    "aligned_prices",
-    "benchmark_minutes",
-    "classify_price_trend",
-    "classify_volume_ratio",
-    "collect_supplemental",
-    "collect_window",
-    "collection_profile",
-    "compare_prices_since_open",
-    "compute_recent_windows",
-    "compute_session_breakdown",
-    "etf_secid",
-    "receipt",
-    "select_context",
-    "summarize",
-    "target_minutes",
-    "volume_window",
-    "window_minutes",
-]
-
-RULES = PROJECT_ROOT / "strategies/analysis/volume-price"
 FORMAT = "minute-collection-v3"
 
 
-def window_minutes(
-    day: date, slot: str, cutoff: str | None, now: datetime, symbol: str
-) -> tuple[datetime, list[str]]:
-    # 沪市基金在 2026-07-06 之前下午连续竞价至 15:00。
-    last = time(15) if symbol.startswith("5") and day < date(2026, 7, 6) else time(14, 57)
-    if slot == "intraday":
-        if cutoff is None and day == now.date():
-            end = min(time(now.hour, now.minute), last)
-            if time(11, 30) < end <= time(13):
-                end = time(11, 30)
-        elif cutoff and re.fullmatch(r"[0-2]\d:[0-5]\d", cutoff):
-            end = time.fromisoformat(cutoff)
-        else:
-            raise ValueError("历史盘中窗口须指定北京时间 --cutoff HH:MM")
-    else:
-        if cutoff:
-            raise ValueError("午间及日终截止时间由时段确定")
-        end = time(11, 30) if slot == "midday" else time(15)
-    stamp = datetime.combine(day, end, SHANGHAI)
-    if stamp > now:
-        raise ValueError("目标窗口尚未结束")
-    if slot == "intraday" and not (time(9, 30) < end <= time(11, 30) or time(13) < end <= last):
-        raise ValueError("盘中截止须为连续竞价分钟结束时点")
-    times = []
-    for start, stop in [(time(9, 30), time(11, 30)), (time(13), last)]:
-        cursor = datetime.combine(day, start)
-        while cursor.time() < min(end, stop):
-            cursor += timedelta(minutes=1)
-            times.append(cursor.strftime("%H:%M"))
-    return stamp, times
+@dataclass(frozen=True, kw_only=True)
+class VolumeRequest:
+    symbol: str
+    day: date
+    slot: Literal["intraday", "midday", "close"]
+    cutoff: str | None = None
+    refresh: bool = False
+    context_version: str | None = None
+    swing_start: str | None = None
+    swing_confirmed_at: str | None = None
+    intraday_metrics: bool = False
+    historical_volume: bool = False
+    supplemental: bool = False
+    now: datetime = field(default_factory=lambda: datetime.now(SHANGHAI))
+    stamp: datetime = field(init=False)
+    times: tuple[str, ...] = field(init=False, repr=False)
 
+    def __post_init__(self) -> None:
+        # CLI 在打开数据库之前校验，跨分钟后采集仍以此刻为准。
+        etf_secid(self.symbol)
+        stamp, times = trading_windows.window_minutes(
+            self.day,
+            self.slot,
+            self.cutoff,
+            self.now,
+            self.symbol,
+        )
+        object.__setattr__(self, "stamp", stamp)
+        object.__setattr__(self, "times", tuple(times))
 
-async def select_context(
-    workflow: WorkflowService, symbol: str, cutoff: datetime, version: str | None
-) -> dict:
-    if version:
-        context = workflow.context_bundle(version)
-        if context.get("context_version") != version:
-            raise ValueError("冻结文件中的上下文版本与指定版本不一致")
-        return context
-    # 回看已过去的窗口，选目标截止前、日线已覆盖上一交易日的最近冻结版本。
-    if datetime.now(SHANGHAI) >= cutoff + timedelta(minutes=1):
-        candidates = []
-        day = cutoff.date().isoformat()
-        for path in (workflow.storage_directory() / "contexts").glob("*.json"):
-            item = json.loads(path.read_bytes())
-            created = datetime.fromisoformat(item["generated_at"])
-            if created > cutoff:
-                continue
-            sessions = (item.get("calendar") or {}).get("sessions", [])
-            if day not in sessions or sessions.index(day) == 0:
-                continue
-            previous = sessions[sessions.index(day) - 1]
-            materials = item.get("material_inventory", {}).get("materials", [])
-            if any(
-                m["symbol"] == symbol
-                and m["state"] == "reusable"
-                and m["raw"]["last_date"] == m["qfq"]["last_date"] == previous
-                for m in materials
-            ):
-                candidates.append((created, path.stem))
-        if candidates:
-            selected = max(candidates)[1]
-            context = workflow.context_bundle(selected)
-            if context.get("context_version") != selected:
-                raise ValueError("目标时点冻结文件版本不匹配")
-            return context
-    return await workflow.prepare_context(symbols=[symbol])
+    @property
+    def extended(self) -> bool:
+        return self.intraday_metrics or self.swing_start is not None
+
+    @property
+    def for_metrics(self) -> bool:
+        return self.historical_volume or self.extended
 
 
 def _previous_full_day_volume(
@@ -149,19 +74,8 @@ def _previous_full_day_volume(
         return None
     if any(previous_day < event <= target_day for event in basis_changes):
         return None
-    evidence_path = context.get("market_evidence_file")
-    if not isinstance(evidence_path, str) or not evidence_path:
-        return None
-    try:
-        resolved_root = storage_root.resolve()
-        path = Path(evidence_path).resolve()
-    except OSError:
-        return None
-    if not path.is_relative_to(resolved_root) or not path.is_file():
-        return None
-    try:
-        payload = json.loads(path.read_text())
-    except OSError, ValueError:
+    payload = daily_evidence(context, storage_root)
+    if payload is None:
         return None
     raw_bars = ((payload.get("daily_evidence") or {}).get(symbol) or {}).get("raw") or []
     for bar in raw_bars:
@@ -189,20 +103,13 @@ class WindowCollector:
         self,
         settings: Settings,
         context: dict,
-        symbol: str,
-        day: date,
-        slot: str,
-        cutoff: str | None,
-        *,
-        now: datetime | None = None,
-        for_metrics: bool = False,
+        request: VolumeRequest,
     ) -> None:
         self.started = perf_counter()
-        now = now or datetime.now(SHANGHAI)
-        etf_secid(symbol)
+        symbol, slot, day = request.symbol, request.slot, request.day
+        stamp, times = request.stamp, list(request.times)
         if symbol not in {item["symbol"] for item in context["research_targets"]}:
             raise ValueError("标的不在所绑定上下文的观察列表")
-        stamp, times = window_minutes(day, slot, cutoff, now, symbol)
         sessions = (context.get("calendar") or {}).get("sessions", [])
         target_day = day.isoformat()
         if target_day not in sessions:
@@ -216,10 +123,11 @@ class WindowCollector:
         self.times = times
         # 集合竞价只参与收盘点和对照，不纳入连续竞价窗口。
         self.observation = [*times, "15:00"] if slot == "close" and times[-1] != "15:00" else times
-        self.reconstructed = now.date() > day or now > stamp + timedelta(minutes=1)
-        self.rules = load_rules(RULES, symbol, slot)
+        self.reconstructed = request.now.date() > day or request.now > stamp + timedelta(minutes=1)
+        self.refresh = request.refresh
+        self.rules = rules.load_rules(rules.RULES, symbol, slot)
         self.settings = settings.research.data
-        self.for_metrics = for_metrics
+        self.for_metrics = request.for_metrics
         self.storage = FileStorage(settings.research.storage_path(), settings.research.storage)
         self.binding = {
             "format": FORMAT,
@@ -230,32 +138,32 @@ class WindowCollector:
             "history_days": self.days[:-1],
             "rule_revisions": self.rules.revisions(),
             "context_version": context["context_version"],
-            "provider_settings_digest": content_hash(
+            "provider_settings_digest": json_sha256(
                 settings.research.data.sources.fingerprint_payload()
             ),
         }
-        if slot == "close" and for_metrics:
+        if slot == "close" and self.for_metrics:
             self.binding["archive"] = "by_request"
         self.archive = WindowArchive(self.storage, self.binding)
 
-    async def collect(self, *, refresh: bool = False) -> dict:
+    async def collect(self) -> dict:
         async with self.archive.lock():
-            if not refresh:
+            if not self.refresh:
                 cached = self.archive.lookup()
                 if cached is not None:
                     evidence, path = cached
                     return receipt(evidence, path, True, {}, self.started)
-            evidence = await self._fetch_evidence(refresh)
+            evidence = await self._fetch_evidence()
             path = self.archive.save(evidence)
             return receipt(evidence, path, False, evidence["source_attempts"], self.started)
 
-    async def _fetch_evidence(self, refresh: bool) -> dict:
+    async def _fetch_evidence(self) -> dict:
         async with market_client(self.settings) as client:
             sources = MinuteSources(
                 self.settings,
                 client,
                 self.storage,
-                refresh=refresh,
+                refresh=self.refresh,
                 bounded=self.for_metrics,
             )
             target_result, comparison_result = await asyncio.gather(
@@ -316,13 +224,17 @@ class WindowCollector:
         previous_day = self.days[-2] if len(self.days) > 1 else None
         if summary is not None:
             self._add_daily_volume(summary, previous_day)
-        aligned = aligned_prices(target, comparison, self.day, self.observation)
+        aligned = calculations.aligned_prices(target, comparison, self.day, self.observation)
         price_comparison = (
-            compare_prices_since_open(target, self.days, self.times) if target else None
+            calculations.compare_prices_since_open(target, self.days, self.times)
+            if target
+            else None
         )
         windows = (target, comparison, self.days, self.times, self.rules.basis_changes)
-        recent_windows = compute_recent_windows(*windows)
-        session_breakdown = compute_session_breakdown(*windows) if self.slot == "close" else None
+        recent_windows = calculations.compute_recent_windows(*windows)
+        session_breakdown = (
+            calculations.compute_session_breakdown(*windows) if self.slot == "close" else None
+        )
         prices_ready = bool(
             price_comparison
             and all("reason" not in window for window in price_comparison["windows"].values())
@@ -370,32 +282,6 @@ class WindowCollector:
         }
 
 
-async def collect_window(
-    settings: Settings,
-    context: dict,
-    symbol: str,
-    day: date,
-    slot: str,
-    cutoff: str | None,
-    refresh: bool = False,
-    *,
-    now: datetime | None = None,
-    for_metrics: bool = False,
-) -> dict:
-    """按次绑定配置与上下文，保留既有 CLI 和 API 的调用契约。"""
-    collector = WindowCollector(
-        settings,
-        context,
-        symbol,
-        day,
-        slot,
-        cutoff,
-        now=now,
-        for_metrics=for_metrics,
-    )
-    return await collector.collect(refresh=refresh)
-
-
 def receipt(
     evidence: dict, path: Path, cached: bool, requests: dict[str, int], started: float
 ) -> dict:
@@ -408,7 +294,7 @@ def receipt(
     return {
         "evidence_file": str(path),
         "request_id": evidence["request_id"],
-        "evidence_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "evidence_sha256": file_sha256(path),
         "context_version": evidence["binding"]["context_version"],
         "cutoff": evidence["binding"]["cutoff"],
         "status": evidence["data_gate"]["status"],

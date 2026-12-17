@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import Field, StringConstraints
 
 from app.schemas.agent_task import TaskScopeId
-from app.schemas.portfolio import StrictModel
+from app.schemas.common import StrictModel
 from app.schemas.research import IndicatorContract, KeyLevel, ResearchBar
 
 VersionId = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]

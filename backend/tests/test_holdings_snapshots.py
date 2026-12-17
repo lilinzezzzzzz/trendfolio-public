@@ -13,8 +13,7 @@ from app.application import create_app
 from app.composition import create_services
 from app.config import SHANGHAI
 from app.errors import DomainError
-from app.schemas import EntryInput
-from app.schemas.portfolio import HoldingsSnapshotInput
+from app.schemas.portfolio import EntryInput, HoldingsSnapshotInput
 from app.schemas.research_targets import ResearchTargetInput
 from migrations.operations import migration_config, upgrade_database
 

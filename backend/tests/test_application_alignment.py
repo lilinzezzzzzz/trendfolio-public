@@ -53,8 +53,8 @@ def test_applications_keep_their_own_settings_and_database(tmp_path):
     upgrade_database(first)
     upgrade_database(second)
     with TestClient(create_app(first)) as a, TestClient(create_app(second)) as b:
-        assert a.get("/api/v1/health").json()["version"] == "synthetic-first-version"
-        assert b.get("/api/v1/health").json()["version"] == "synthetic-second-version"
+        assert a.get("/openapi.json").json()["info"]["version"] == "synthetic-first-version"
+        assert b.get("/openapi.json").json()["info"]["version"] == "synthetic-second-version"
         assert (
             a.post(
                 "/api/v1/research-targets", json={"symbol": "123456", "name": "合成隔离ETF"}

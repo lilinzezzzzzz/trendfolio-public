@@ -2,19 +2,15 @@
 
 import asyncio
 from pathlib import Path
-from typing import Annotated
 from uuid import UUID
 
 from anyio import to_thread
-from fastapi import Depends, Request
 
-from app.config import PROJECT_ROOT, Settings
-from app.errors import AppError
-from app.infrastructure.agents.codex import CodexHarness
+from app.errors import DependencyUnavailable, StateConflict
 from app.infrastructure.agents.protocol import (
     AgentHarness,
     AgentSession,
-    LegacyAgentProgress,
+    DirectSendProgress,
     PublishAgentEvent,
 )
 from app.infrastructure.files import FileStorage
@@ -61,8 +57,8 @@ class AgentService:
                 else AgentSelection(harness=None)
             )
         except OSError, ValueError:
-            raise AppError(
-                "AGENT_CONFIGURATION_INVALID", "无法读取本地 Agent 设置。", 503
+            raise DependencyUnavailable(
+                "AGENT_CONFIGURATION_INVALID", "无法读取本地 Agent 设置。"
             ) from None
         return AgentConnection(
             harness=selection.harness, project_directory=str(self.project_directory)
@@ -74,8 +70,8 @@ class AgentService:
                 self._storage.write_json, self._settings_file, selection.model_dump(mode="json")
             )
         except OSError:
-            raise AppError(
-                "AGENT_CONFIGURATION_UNWRITABLE", "无法保存本地 Agent 设置。", 503
+            raise DependencyUnavailable(
+                "AGENT_CONFIGURATION_UNWRITABLE", "无法保存本地 Agent 设置。"
             ) from None
         return AgentConnection(
             harness=selection.harness, project_directory=str(self.project_directory)
@@ -86,7 +82,7 @@ class AgentService:
 
     async def _require_enabled(self) -> None:
         if not await self.is_enabled():
-            raise AppError("AGENT_NOT_CONFIGURED", "请先在本地设置选择本机 Codex。", 409)
+            raise StateConflict("AGENT_NOT_CONFIGURED", "请先在本地设置选择本机 Codex。")
 
     async def conversations(self, cursor: str | None) -> AgentConversationPage:
         await self._require_enabled()
@@ -119,10 +115,10 @@ class AgentService:
         self,
         payload: ChatMessage,
         publish: PublishAgentEvent | None = None,
-        progress: LegacyAgentProgress | None = None,
+        progress: DirectSendProgress | None = None,
     ) -> ChatReply:
         if self._send_lock.locked():
-            raise AppError("CHAT_BUSY", "Codex 正在处理上一条消息。", 409)
+            raise StateConflict("CHAT_BUSY", "Codex 正在处理上一条消息。")
         async with self._send_lock:
             await self._require_enabled()
             session_id = (
@@ -136,18 +132,3 @@ class AgentService:
                 progress=progress,
             )
             return ChatReply(conversation_id=UUID(result.session_id), reply=result.reply)
-
-
-def new_agent_service(settings: Settings) -> AgentService:
-    return AgentService(
-        storage=FileStorage(settings.database_path.parent, settings.research.storage),
-        project_directory=PROJECT_ROOT,
-        harness=CodexHarness(settings.agent_task_codex_version),
-    )
-
-
-def get_agent_service(request: Request) -> AgentService:
-    return request.app.state.agent_service
-
-
-AgentServiceDep = Annotated[AgentService, Depends(get_agent_service)]

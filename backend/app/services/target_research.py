@@ -1,21 +1,19 @@
 """Prepare, submit, and archive a user's single-ETF Codex forecast."""
 
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated
 from uuid import UUID
 
 from anyio import to_thread
-from fastapi import Depends
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.composition import create_services
-from app.config import SHANGHAI
+from app.config import SHANGHAI, Settings
+from app.dao.research import ResearchDao
 from app.domain.target_research import ETF_SESSION_CLOSE
-from app.errors import AppError, DomainError
-from app.infrastructure.research_archive import NoteExportConflict
-from app.resources import ArchiveDep, ResearchDaoDep, SettingsDep
+from app.errors import AppError, DependencyUnavailable, DomainError, ResourceNotFound, StateConflict
+from app.infrastructure.research_archive import NoteExportConflict, ResearchArchive
 from app.schemas.agent_task import AgentTaskSnapshot, AgentTaskSubmission
 from app.schemas.target_research import (
     StoredTargetResearch,
@@ -25,12 +23,12 @@ from app.schemas.target_research import (
     TargetResearchSubmission,
 )
 from app.schemas.workflow import NoteInput
-from app.services.agent_tasks import AgentResearchWork, AgentTaskServiceDep
-from app.services.workflow import WorkflowService, WorkflowServiceDep
+from app.services.agent_tasks import AgentResearchWork, AgentTaskService
+from app.services.workflow import WorkflowService
 
 
 def _stale() -> AppError:
-    return AppError("TARGET_RESEARCH_STALE", "研究范围、策略或行情已变化，请重新准备材料。", 409)
+    return StateConflict("TARGET_RESEARCH_STALE", "研究范围、策略或行情已变化，请重新准备材料。")
 
 
 def _evidence(workflow: WorkflowService, symbol: str, version: str) -> TargetResearchEvidence:
@@ -41,7 +39,7 @@ def _evidence(workflow: WorkflowService, symbol: str, version: str) -> TargetRes
         or context["selected_symbols"] != [symbol]
         or context["context_version"] != version
     ):
-        raise AppError("NOT_FOUND", "找不到该标的的冻结研究材料。", 404)
+        raise ResourceNotFound("NOT_FOUND", "找不到该标的的冻结研究材料。")
     market = frozen["market_evidence"]
     calendar = market["calendar"] or {}
     bars = market["daily_evidence"][symbol]["qfq"]
@@ -98,17 +96,19 @@ def _archive_note(
 class TargetResearchService:
     def __init__(
         self,
-        settings: SettingsDep,
-        workflow: WorkflowServiceDep,
-        tasks: AgentTaskServiceDep,
-        dao: ResearchDaoDep,
-        archive: ArchiveDep,
+        settings: Settings,
+        workflow: WorkflowService,
+        tasks: AgentTaskService,
+        dao: ResearchDao,
+        archive: ResearchArchive,
+        workflow_factory: Callable[[AsyncSession], WorkflowService],
     ) -> None:
         self._settings = settings
         self._workflow = workflow
         self._tasks = tasks
         self._dao = dao
         self._archive = archive
+        self._workflow_factory = workflow_factory
 
     async def prepare(self, symbol: str) -> TargetResearchEvidence:
         context = await self._workflow.prepare_target_research(symbol)
@@ -118,12 +118,13 @@ class TargetResearchService:
         self, symbol: str, payload: TargetResearchSubmission
     ) -> tuple[AgentTaskSnapshot, bool]:
         settings = self._settings
+        workflow_factory = self._workflow_factory
         version = payload.context_version
 
         async def load_evidence(db: AsyncSession) -> TargetResearchEvidence:
             if not settings.target_research_submission_enabled:
-                raise AppError("TARGET_RESEARCH_DISABLED", "Codex 标的研究已暂停。", 409)
-            workflow = create_services(db, settings).workflow
+                raise StateConflict("TARGET_RESEARCH_DISABLED", "Codex 标的研究已暂停。")
+            workflow = workflow_factory(db)
             basis = await workflow.target_research_basis(symbol, datetime.now(SHANGHAI))
             if basis.version != version:
                 raise _stale()
@@ -132,7 +133,7 @@ class TargetResearchService:
             except AppError, DomainError, OSError:
                 raise _stale() from None
             if any(gap.blocking for gap in evidence.gaps):
-                raise AppError("TARGET_RESEARCH_BLOCKED", "请先核对冻结材料中的阻塞缺口。", 409)
+                raise StateConflict("TARGET_RESEARCH_BLOCKED", "请先核对冻结材料中的阻塞缺口。")
             return evidence
 
         return await self._tasks.submit(
@@ -149,7 +150,7 @@ class TargetResearchService:
     ) -> tuple[StoredTargetResearch, TargetResearchEvidence]:
         result = await self._tasks.research_result(task_id)
         if result.forecast.symbol != symbol:
-            raise AppError("NOT_FOUND", "找不到该标的的研究结果。", 404)
+            raise ResourceNotFound("NOT_FOUND", "找不到该标的的研究结果。")
         evidence = _evidence(self._workflow, symbol, result.context_version)
         if result.evidence_version != evidence.evidence_version:
             raise DomainError("研究结果与冻结证据版本不符")
@@ -190,12 +191,11 @@ class TargetResearchService:
                 lambda: self._archive.export_note(note.as_dict(), repair=repair_export)
             )
         except NoteExportConflict as exc:
-            raise AppError("TARGET_RESEARCH_NOTE_EXPORT_CONFLICT", str(exc), 409) from exc
+            raise StateConflict("TARGET_RESEARCH_NOTE_EXPORT_CONFLICT", str(exc)) from exc
         except OSError as exc:
-            raise AppError(
+            raise DependencyUnavailable(
                 "TARGET_RESEARCH_NOTE_EXPORT_FAILED",
                 "研究笔记已写入数据库，本地文件导出失败，请重试留档。",
-                503,
             ) from exc
         # 无法立即获得索引锁时，由下一次上下文准备按数据库修订重新发布。
         if await self._workflow.refresh_after_write(
@@ -208,16 +208,3 @@ class TargetResearchService:
             context_version=evidence.context_version,
             evidence_version=evidence.evidence_version,
         )
-
-
-def new_target_research_service(
-    settings: SettingsDep,
-    workflow: WorkflowServiceDep,
-    tasks: AgentTaskServiceDep,
-    dao: ResearchDaoDep,
-    archive: ArchiveDep,
-) -> TargetResearchService:
-    return TargetResearchService(settings, workflow, tasks, dao, archive)
-
-
-TargetResearchServiceDep = Annotated[TargetResearchService, Depends(new_target_research_service)]

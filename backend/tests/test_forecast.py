@@ -13,7 +13,7 @@ from app.config import SHANGHAI
 from app.domain.forecast import calculate_forecasts, project_log_price
 from app.errors import AppError
 from app.models import CalendarRecord, DailyBar, LedgerEntry, SyncRun
-from app.schemas import CalendarInput, MarketImport
+from app.schemas.market import CalendarInput, MarketImport
 from app.services.trend import TrendService
 from tests.helpers import synthetic_row
 

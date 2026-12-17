@@ -7,7 +7,7 @@ from pydantic import Field, field_validator
 
 from app.research_settings import StrategySettings
 
-from .portfolio import StrictModel
+from .common import StrictModel
 
 
 class StrategyStep(StrictModel):

@@ -1,19 +1,16 @@
 """账户研究快照与历史报告用例。"""
 
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID
-
-from fastapi import Depends
 
 from app.clock import now_iso
 from app.dao.research import ResearchDao
 from app.errors import ReportNotFoundError
-from app.resources import ResearchDaoDep
 from app.utils.database import write_transaction
 
-from .portfolio import PortfolioService, PortfolioServiceDep
-from .research_targets import ResearchTargetService, ResearchTargetServiceDep
-from .trend import TrendService, TrendServiceDep
+from .portfolio import PortfolioService
+from .research_targets import ResearchTargetService
+from .trend import TrendService
 
 
 class ReportService:
@@ -31,15 +28,16 @@ class ReportService:
 
     async def trends(self) -> list[dict[str, Any]]:
         targets = await self._targets.list()
-        return [await self._trend.analyze(target["symbol"]) for target in targets]
+        return await self._trend.trends([target["symbol"] for target in targets])
 
     async def export_context(self) -> dict[str, Any]:
+        targets = await self._targets.list()
         return {
             "schema_version": "0.2.0",
             "generated_at": now_iso(),
             "portfolio": await self._portfolio.overview(),
-            "research_targets": await self._targets.list(),
-            "trends": await self.trends(),
+            "research_targets": targets,
+            "trends": await self._trend.trends([target["symbol"] for target in targets]),
             "ledger": await self._portfolio.ledger(),
             "privacy_notice": "包含个人持仓和交易记录；只向明确授权的对象分享。无自动ChatGPT同步。",
         }
@@ -63,15 +61,3 @@ class ReportService:
         if payload.get("kind"):
             raise ReportNotFoundError("请通过研究工作流入口读取这类记录")
         return payload
-
-
-def new_report_service(
-    dao: ResearchDaoDep,
-    portfolio: PortfolioServiceDep,
-    trend: TrendServiceDep,
-    targets: ResearchTargetServiceDep,
-) -> ReportService:
-    return ReportService(dao=dao, portfolio=portfolio, trend=trend, targets=targets)
-
-
-ReportServiceDep = Annotated[ReportService, Depends(new_report_service)]

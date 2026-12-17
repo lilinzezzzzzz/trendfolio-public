@@ -1,6 +1,5 @@
 """研究文件的布局、内容寻址、原子写入与跨进程锁协议。"""
 
-import hashlib
 import json
 import re
 from contextlib import AbstractAsyncContextManager
@@ -9,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.errors import DomainError
+from app.utils.hashing import json_sha256
 
 from .files import FileStorage
 
@@ -107,7 +107,7 @@ class ResearchArchive:
             "calendar": payload["calendar"],
             "daily_evidence": payload.pop("daily_evidence"),
         }
-        fingerprint = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
+        fingerprint = json_sha256(evidence)
         evidence_path = self.directory / "evidence" / f"{fingerprint}.json"
         if self._storage.exists(evidence_path):
             if self._storage.read_json(evidence_path) != evidence:
@@ -136,18 +136,9 @@ class ResearchArchive:
         payload["recent_notes"] = payload["recent_notes"][:note_limit]
         return payload
 
-    def write_context(self, context: dict[str, Any], note_limit: int) -> Path:
-        destination = self.directory / "current_context.json"
-        self._storage.write_json(destination, self.context_payload(context, note_limit))
-        return destination
-
-    @staticmethod
-    def _digest(payload: dict[str, Any]) -> str:
-        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-
     def check_bundle(self, payload: dict[str, Any]) -> dict[str, Any]:
         values = {k: v for k, v in payload.items() if k != "context_hash"}
-        if payload.get("context_hash") != self._digest(values):
+        if payload.get("context_hash") != json_sha256(values):
             raise DomainError("上下文包被修改，请核对原始资料后重新准备")
         self.context_evidence(payload)
         return payload
@@ -160,7 +151,7 @@ class ResearchArchive:
         ):
             raise DomainError("无效的行情证据路径")
         evidence = self._storage.read_json(expected)
-        if self._digest(evidence) != expected.stem:
+        if json_sha256(evidence) != expected.stem:
             raise DomainError("历史行情证据文件被修改，已停止复用上下文")
         return evidence
 
@@ -198,7 +189,7 @@ class ResearchArchive:
                 "preferences",
             ):
                 payload.pop(key, None)
-            payload["context_hash"] = self._digest(payload)
+            payload["context_hash"] = json_sha256(payload)
             self._storage.write_json(self.directory / "contexts" / f"{version}.json", payload)
         else:
             payload = existing
@@ -219,14 +210,14 @@ class ResearchArchive:
         if payload is None:
             return None
         values = {key: value for key, value in payload.items() if key != "cache_hash"}
-        if payload.get("cache_hash") != self._digest(values):
+        if payload.get("cache_hash") != json_sha256(values):
             raise DomainError("资料缓存被修改，已停止复用")
         return values
 
     def save_material_cache(self, payload: dict[str, Any]) -> None:
         self._storage.write_json(
             self.directory / "materials" / f"{payload['assessment_revision']}.json",
-            {**payload, "cache_hash": self._digest(payload)},
+            {**payload, "cache_hash": json_sha256(payload)},
         )
 
     def data_lock(self, kind: str, symbol: str) -> AbstractAsyncContextManager[None]:
@@ -247,9 +238,6 @@ class ResearchArchive:
         if not re.fullmatch(r"\d{6}", symbol):
             raise DomainError("无效的证券代码")
         self._storage.write_json(self.directory / "intraday" / day / f"{symbol}.json", payload)
-
-    def read_context(self) -> dict[str, Any]:
-        return self._storage.read_json(self.directory / "current_context.json")
 
     def save_report(self, record: dict[str, Any]) -> None:
         self._storage.write_json(self.directory / "reports" / f"{record['id']}.json", record)

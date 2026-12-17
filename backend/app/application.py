@@ -7,20 +7,27 @@ from fastapi import FastAPI
 from loguru import logger
 
 from app.api import router
-from app.config import Settings
-from app.infra import errors
-from app.infra.database import (
-    check_database_revision,
-    create_database_engine,
-    session_factory_scope,
-)
-from app.infra.frontend import FrontendFiles, check_frontend_directory
-from app.infra.logging import configure_logging
-from app.infra.middleware import RequestMiddleware
-from app.services.agent import new_agent_service
+from app.config import PROJECT_ROOT, Settings
+from app.infrastructure.agents.codex import CodexHarness
+from app.infrastructure.database import check_database_revision, create_database_engine
+from app.infrastructure.files import FileStorage
+from app.infrastructure.http import errors
+from app.infrastructure.http.frontend import FrontendFiles, check_frontend_directory
+from app.infrastructure.http.middleware import RequestMiddleware
+from app.infrastructure.http.sessions import session_factory_scope
+from app.infrastructure.logging import configure_logging
+from app.services.agent import AgentService
 from app.services.agent_tasks import AgentTaskService
 from app.services.chat import ChatService
 from app.utils.database_lock import operation_lock
+
+
+def new_agent_service(settings: Settings) -> AgentService:
+    return AgentService(
+        storage=FileStorage(settings.database_path.parent, settings.research.storage),
+        project_directory=PROJECT_ROOT,
+        harness=CodexHarness(settings.agent_task_codex_version),
+    )
 
 
 def create_app(settings: Settings) -> FastAPI:

@@ -227,6 +227,9 @@ class SlotSettings(ConfigModel):
     window_start: str = Field(pattern=r"^\d{2}:\d{2}$")
     deadline: str = Field(pattern=r"^\d{2}:\d{2}$")
 
+    def contains(self, local_time: time) -> bool:
+        return self.clock("window_start") <= local_time < self.clock("deadline")
+
     def clock(self, name: str) -> time:
         return time.fromisoformat(getattr(self, name))
 
@@ -281,16 +284,3 @@ class ResearchSettings(ConfigModel):
         return hashlib.sha256(
             json.dumps(self.fingerprint_payload(), sort_keys=True).encode()
         ).hexdigest()
-
-
-def config_path() -> Path:
-    # 延迟导入避免应用配置与研究配置模型的定义环。
-    from .config import settings
-
-    return settings._source_file
-
-
-def load_settings() -> ResearchSettings:
-    from .config import settings
-
-    return settings.research

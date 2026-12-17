@@ -4,6 +4,8 @@ from collections.abc import Mapping, Sequence
 from statistics import mean
 from typing import Any
 
+from app.schemas.market import CalendarInput
+
 from .indicators import DailyIndicators, calculate
 from .strategy import DEFINITIONS, StrategyParameters
 
@@ -78,3 +80,52 @@ def classify(
             "drawdown60_pct": round((last / peak - 1) * 100, 4),
         },
     }
+
+
+def quality_warnings(
+    bars: Sequence[Mapping[str, str]],
+    p: StrategyParameters,
+    payload: CalendarInput | None,
+    expected: str | None,
+    calendar_warning: str | None,
+    *,
+    collection_failed: bool,
+) -> list[str]:
+    latest = bars[-1]["trade_date"] if bars else None
+    quality = []
+    if calendar_warning:
+        quality.append(calendar_warning)
+    if len(bars) < p.minimum_bars:
+        quality.append(f"需要至少{p.minimum_bars}个已收盘交易日的前复权数据")
+    if expected and latest != expected:
+        quality.append(f"行情未覆盖最近已收盘交易日 {expected}，实际为 {latest or '无'}")
+    if bars and len({b["source"] for b in bars}) != 1:
+        quality.append("历史序列来源混杂，需重新导入一致数据")
+    # 已提供的日历覆盖当前样本时，拒绝存在缺失交易日的序列。
+    if payload and bars and latest is not None:
+        present = {b["trade_date"] for b in bars}
+        required = {
+            d.isoformat()
+            for d in payload.sessions
+            if bars[0]["trade_date"] <= d.isoformat() <= latest
+        }
+        missing = required - present
+        if missing:
+            quality.append(f"日历覆盖段中缺少 {len(missing)} 个交易日行情")
+    if collection_failed:
+        quality.append("最近一次日线采集失败；本地留存数据不代表本次更新成功")
+    return quality
+
+
+def confirmed_trend(
+    bars: Sequence[Mapping[str, str]],
+    state: str,
+    p: StrategyParameters,
+) -> bool:
+    confirmed = state != "unknown" and len(bars) >= p.minimum_bars + p.confirmation_closes - 1
+    if confirmed:
+        confirmed = all(
+            classify(bars[:-offset], parameters=p)["state"] == state
+            for offset in range(1, p.confirmation_closes)
+        )
+    return confirmed

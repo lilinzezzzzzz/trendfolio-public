@@ -8,8 +8,38 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.exceptions import HTTPException
 
-from app.errors import AppError, DomainError, ReportNotFoundError
+from app.errors import (
+    AppError,
+    DependencyTimeout,
+    DependencyUnavailable,
+    DomainError,
+    ForecastValidationError,
+    InvalidInput,
+    InvalidQuery,
+    ReportNotFoundError,
+    ResourceNotFound,
+    StateConflict,
+)
 from app.schemas.common import ErrorDetail, ErrorResponse
+
+
+def status_for_error(error: AppError) -> int:
+    """普通响应和 JSONL 终止事件共用同一映射。"""
+    match error:
+        case InvalidQuery():
+            return 400
+        case ResourceNotFound():
+            return 404
+        case StateConflict():
+            return 409
+        case InvalidInput():
+            return 422
+        case DependencyUnavailable():
+            return 503
+        case DependencyTimeout():
+            return 504
+        case _:
+            return 500
 
 
 def error_response(
@@ -33,13 +63,17 @@ def register_error_handlers(app: FastAPI) -> None:
     async def report_not_found(request: Request, exc: ReportNotFoundError) -> JSONResponse:
         return error_response(request, "NOT_FOUND", str(exc), 404)
 
+    @app.exception_handler(ForecastValidationError)
+    async def forecast_error(request: Request, exc: ForecastValidationError) -> JSONResponse:
+        return error_response(request, exc.code, str(exc), 422)
+
     @app.exception_handler(DomainError)
     async def domain_error(request: Request, exc: DomainError) -> JSONResponse:
         return error_response(request, "DOMAIN_ERROR", str(exc), 409)
 
     @app.exception_handler(AppError)
     async def application_error(request: Request, exc: AppError) -> JSONResponse:
-        return error_response(request, exc.code, exc.message, exc.status_code)
+        return error_response(request, exc.code, exc.message, status_for_error(exc))
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> JSONResponse:

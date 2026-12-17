@@ -12,9 +12,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.composition import create_services
 from app.config import CONFIG_FILE, Settings, load_settings, resolve_project_path, use_settings
 from app.errors import DomainError
-from app.imports import parse_market_csv
 from app.research_runtime import research_session
-from app.schemas import BaselineInput, CalendarInput
+from app.schemas.market import CalendarInput, MarketImport
+from app.schemas.portfolio import BaselineInput
 from maintenance.backup import backup_database
 from maintenance.dev_config import prepare_dev_config
 from maintenance.doctor import run_doctor
@@ -45,7 +45,7 @@ async def run_data_command(args: argparse.Namespace, settings: Settings) -> int:
             print(json.dumps(output, ensure_ascii=False, indent=2))
             return 1 if failed else 0
         elif args.command == "import-csv":
-            payload = parse_market_csv(
+            payload = MarketImport.from_csv(
                 resolve_project_path(args.file).read_text(encoding="utf-8-sig"), args.source
             )
             output = await services.market.replace_bars(args.symbol, payload)
