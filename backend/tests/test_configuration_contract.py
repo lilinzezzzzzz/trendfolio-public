@@ -163,6 +163,59 @@ async def test_pool_limits_are_driven_by_file(tmp_path: Path) -> None:
         await engine.dispose()
 
 
+@pytest.mark.parametrize("location", ["absolute", "home", "symlink", "case"])
+def test_reject_public_credential_paths(tmp_path: Path, monkeypatch, location: str) -> None:
+    path = write_config(tmp_path, serve_frontend=True)
+    data = read_config(path)
+    public = Path(data["frontend_dir"])
+    public.mkdir()
+    credential = public / "app.credentials.toml"
+    credential.write_text('[hithink]\napi_key = "synthetic-key"\n')
+    configured = str(credential)
+    if location == "home":
+        monkeypatch.setenv("HOME", str(tmp_path))
+        configured = "~/dist/app.credentials.toml"
+    elif location == "symlink":
+        alias = tmp_path / "alias.toml"
+        alias.symlink_to(credential)
+        configured = str(alias)
+    elif location == "case":
+        configured = str(tmp_path / "DIST" / credential.name)
+    data["research"]["data"]["sources"]["hithink"]["credentials_file"] = configured
+    save_config(path, data)
+    with pytest.raises(ValidationError, match="credentials_file"):
+        load_settings(path)
+
+
+@pytest.mark.parametrize(
+    "module,command",
+    [("app.workflow_cli", "config"), ("entrypoints.cli", "export-service-settings")],
+)
+@pytest.mark.parametrize("credentials_only", [False, True])
+def test_cli_configuration_errors_hide_secret_inputs(
+    tmp_path: Path, module: str, command: str, credentials_only: bool
+) -> None:
+    marker = "synthetic-key-must-stay-private"
+    path = write_config(tmp_path)
+    if credentials_only:
+        path = tmp_path / "app.credentials.toml"
+        save_config(path, {"hithink": {"api_key": marker}})
+    else:
+        data = read_config(path)
+        data["research"]["data"]["sources"]["hithink"]["api_key"] = marker
+        save_config(path, data)
+    result = subprocess.run(
+        [sys.executable, "-m", module, "--config", str(path), command],
+        cwd=PROJECT_ROOT / "backend",
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode != 0
+    assert "hithink" in result.stderr
+    assert marker not in result.stdout + result.stderr
+
+
 def test_public_output_cannot_contain_private_storage(tmp_path: Path) -> None:
     path = write_config(tmp_path)
     data = read_config(path)

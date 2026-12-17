@@ -307,8 +307,8 @@ class WorkflowService:
                 "symbols": sorted(set(symbols)) if symbols is not None else None,
                 "materials": inventory["assessment_revision"],
                 "records": await self._context_dao.source_revision(),
-                "settings": self._settings.model_dump(
-                    exclude={"strategy"} if strategy_id != "default" else set()
+                "settings": self._settings.fingerprint_payload(
+                    include_strategy=strategy_id == "default"
                 ),
                 "indicator_contract": IndicatorContract(
                     strategy_ma_windows=(

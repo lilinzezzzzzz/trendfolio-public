@@ -27,6 +27,12 @@
 | `research.data.sources.sina`      | 报价接口、URL 模板、Referer 与 HTTP 连接/读取超时                                                   |
 | `research.data.sources.tdx`       | MAC 日线接口、1–3 个不重复 IPv4/端口节点、TCP 连接/握手/读取超时                                    |
 
+同花顺预留配置位于 `[research.data.sources.hithink]`。自定义完整 TOML 需从 [app.toml](../../configs/app.toml) 补入该分组。默认凭据路径 `configs/app.credentials.toml` 相对于项目根解析，也可显式指定绝对路径或以 `~/` 开头的用户路径。
+
+首次配置时，将[空白凭据模板](../../configs/app.credentials.example.toml)复制为 `configs/app.credentials.toml`，设置权限为 `0600`，再填写 `[hithink]` 下的 `api_key`。本机凭据文件由 Git 忽略。新增服务按独立顶层分组管理。官方工具的用户级 `credentials.env` 独立维护，不会自动读取或同步该 TOML。
+
+当前仅校验同花顺连接配置，启动和构建不读取密钥，`enabled = true` 尚不会触发同花顺请求。同花顺配置暂不参与研究上下文版本或行情缓存键计算。凭据路径解析后不得指向前端公开目录或其内部文件，即使关闭前端托管也会校验。服务认证继续使用 `app.toml` 的 `security.api_token`。
+
 当前日线选用通达信，午间选用东方财富并允许新浪备用。以下是在现有完整 TOML 中选择来源的字段示例，其余必填字段仍保留：
 
 ```toml
@@ -65,6 +71,8 @@ fallback_source = "sina"  # none 表示失败后不尝试其他来源
 `research.strategy` 保存日线计算配置，更改 TOML 后重启服务。网页[策略中心](research-strategy.md)管理数据库中的 Markdown 研究文档。
 
 ## 升级自定义配置
+
+已有 v7 自定义文件若缺少 `[research.data.sources.hithink]`，请复制 [app.toml](../../configs/app.toml) 中的完整同名分组。保留 `research.version = 7`，无需创建或填写密钥即可启动。
 
 从 v6 升级研究配置时，将 `[research.rules]` 改为 `[research.strategy]`，保留原参数并设置 `research.version = 7`。更早版本以当前完整示例为模板迁入仍适用的值。停服后更新自定义文件，以新版服务入口校验并启动。
 

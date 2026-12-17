@@ -21,12 +21,14 @@ from app.errors import CollectionError
 from app.infra.database import create_database_engine
 from app.models import DailyBar, MarketVersion, ResearchReport
 from app.providers.market import MarketDataProvider
+from app.providers.volume_price import MinuteSources
 from app.resources import get_market_provider
 from app.resources import get_settings as http_settings
 from app.schemas import MarketImport
 from app.schemas.research import IndicatorContract
 from app.schemas.research_targets import ResearchTargetInput
 from app.schemas.workflow import AnalysisInput
+from app.services.volume_price import collect_window
 from migrations.operations import migration_config, upgrade_database
 from tests.helpers import read_config, save_config
 from tests.research_helpers import MONDAY
@@ -88,6 +90,50 @@ async def test_indicator_upgrade_invalidates_context_without_refetching(reusable
     }
     assert (await services.workflow.prepare_context(now=MONDAY))["context_cache"]["reused"] is True
     provider.daily.assert_not_awaited()
+
+
+async def test_unused_hithink_settings_preserve_context_and_minute_evidence(
+    reusable, study, settings, monkeypatch, tmp_path
+):
+    services, provider = reusable
+    day = MONDAY.date()
+    now = MONDAY.replace(hour=10, minute=30)
+
+    async def synthetic_minutes(symbol, days, times, **kwargs):
+        return {
+            "source": "synthetic",
+            "fetched_at": now.isoformat(),
+            "sessions": {
+                date: {
+                    minute: dict(open=1, high=1, low=1, close=1, volume=100, amount=100)
+                    for minute in times
+                }
+                for date in days
+            },
+            "auctions": {date: {"volume": 0, "amount": 0} for date in days},
+        }
+
+    tdx = AsyncMock(side_effect=synthetic_minutes)
+    eastmoney = AsyncMock(side_effect=synthetic_minutes)
+    monkeypatch.setattr(MinuteSources, "tdx", tdx)
+    monkeypatch.setattr(MinuteSources, "eastmoney", eastmoney)
+    first = await services.workflow.prepare_context(now=now)
+    original = await collect_window(settings, first, "515880", day, "intraday", "10:30", now=now)
+    assert original["status"] == "ready"
+
+    changed = settings.model_copy(deep=True)
+    hithink = changed.research.data.sources.hithink
+    hithink.enabled = not hithink.enabled
+    hithink.credentials_file = str(tmp_path / "synthetic.credentials.toml")
+    workflow = create_services(study, changed, market_provider=provider).workflow
+    second = await workflow.prepare_context(now=now)
+    assert second["context_version"] == first["context_version"]
+    assert second["context_cache"]["reused"]
+    reused = await collect_window(changed, second, "515880", day, "intraday", "10:30", now=now)
+    assert reused["cache_hit"]
+    assert reused["evidence_sha256"] == original["evidence_sha256"]
+    tdx.assert_awaited_once()
+    eastmoney.assert_awaited_once()
 
 
 async def test_valid_daily_data_is_reused_without_a_provider_call(reusable):

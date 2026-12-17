@@ -864,9 +864,7 @@ async def collect_window(
         history_days=days[:-1],
         rule_revisions=hashes,
         context_version=context["context_version"],
-        provider_settings_digest=content_hash(
-            settings.research.data.sources.model_dump(mode="json")
-        ),
+        provider_settings_digest=content_hash(settings.research.data.sources.fingerprint_payload()),
     )
     archive_slot = slot
     if slot == "close" and for_metrics:
