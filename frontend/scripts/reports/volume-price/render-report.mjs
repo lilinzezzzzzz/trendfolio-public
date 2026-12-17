@@ -1,11 +1,10 @@
-import { execFile } from 'node:child_process';
 import { readFile, realpath } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
 import { writeReport } from '../write-report.mjs';
 import { applyEvidence } from './evidence.mjs';
+import { publishClose } from './publish-close.mjs';
 
 const sessions = ['intraday', 'midday', 'close'];
 const distReportDir = fileURLToPath(new URL('../../../dist-report/', import.meta.url));
@@ -26,38 +25,6 @@ function escapeHtmlAttr(value) {
     .replaceAll('>', '&gt;');
 }
 
-// Python 标准库的 flock 与采集器共享进程锁，只在最终发布时进入临界区。
-const publishScript = fileURLToPath(new URL('./publish_close.py', import.meta.url));
-const backend = fileURLToPath(new URL('../../../../backend/', import.meta.url));
-const run = promisify(execFile);
-
-export async function publishClose(source, output, { mainHash, extraHash, snapshot }) {
-  try {
-    await run('uv', [
-      'run',
-      '--no-cache',
-      '--offline',
-      '--no-sync',
-      '--frozen',
-      '--project',
-      backend,
-      'python',
-      '-I',
-      '-S',
-      publishScript,
-      source,
-      output,
-      mainHash,
-      extraHash,
-      snapshot,
-    ]);
-  } catch (error) {
-    throw new Error(error.stderr?.trim() || '日终报告发布失败，请检查 uv 和项目 Python 环境。', {
-      cause: error,
-    });
-  }
-}
-
 async function writeReactOfflineReport(
   data,
   destination,
@@ -69,8 +36,6 @@ async function writeReactOfflineReport(
 
   let styleBlock;
   let scriptBlock;
-  // 目录别名的层级可能不同，外链要以实际归档位置为基准。
-  const destDir = inline ? null : await realpath(dirname(destination));
   try {
     if (inline) {
       const [css, script] = await Promise.all([
@@ -83,6 +48,7 @@ async function writeReactOfflineReport(
       scriptBlock = `    <script>\n${safeScript}\n    </script>`;
     } else {
       const [cssPath, scriptPath] = await Promise.all([realpath(cssFile), realpath(scriptFile)]);
+      const destDir = dirname(destination);
       const cssHref = escapeHtmlAttr(toRelativeHref(destDir, cssPath));
       const scriptHref = escapeHtmlAttr(toRelativeHref(destDir, scriptPath));
       styleBlock = `    <link rel="stylesheet" href="${cssHref}" />`;
@@ -139,8 +105,15 @@ export async function renderReportFile(inputPath, outputPath, options = {}) {
     }
   }
 
-  const publication = await applyEvidence(data, dirname(outputPath));
-  await writeReactOfflineReport(data, outputPath, publication, options);
+  const filename = basename(outputPath);
+  if (!filename || outputPath.endsWith(sep) || filename === '.' || filename === '..') {
+    throw new Error('输出路径必须指定报告文件名。');
+  }
+  // 在 join 折叠 .. 之前由文件系统解析父目录，保留末尾文件名供原子替换。
+  const directory = await realpath(dirname(outputPath));
+  const destination = join(directory, filename);
+  const publication = await applyEvidence(data, directory);
+  await writeReactOfflineReport(data, destination, publication, options);
   return data;
 }
 

@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 import { renderReportFile as renderTrend } from './reports/trend-forecast/render-report.mjs';
 import { applyEvidence } from './reports/volume-price/evidence.mjs';
-import { publishClose, renderReportFile } from './reports/volume-price/render-report.mjs';
+import { publishClose } from './reports/volume-price/publish-close.mjs';
+import { renderReportFile } from './reports/volume-price/render-report.mjs';
 
 const CONTEXT_VERSION = 'a'.repeat(64);
 
@@ -90,16 +91,25 @@ async function prepareDirs(fixture) {
   writeFileSync(join(fixture.distDir, 'volume-price-report.iife.js'), fixture.script, 'utf8');
 }
 
-test('量价报告命令从前端脚本目录定位默认构建产物', async (context) => {
+async function reportProject(context) {
   const fixture = createFixtureDir(context);
   const project = join(fixture.dir, 'nested', 'repo');
   fixture.distDir = join(project, 'frontend', 'dist-report');
   fixture.workDir = join(project, 'work');
   await prepareDirs(fixture);
-  const renderer = 'frontend/scripts/reports/volume-price/render-report.mjs';
   await cp(new URL('./reports/', import.meta.url), join(project, 'frontend/scripts/reports'), {
     recursive: true,
   });
+  return {
+    ...fixture,
+    project,
+    renderer: 'frontend/scripts/reports/volume-price/render-report.mjs',
+  };
+}
+
+test('量价报告命令从前端脚本目录定位默认构建产物', async (context) => {
+  const fixture = await reportProject(context);
+  const { project, renderer } = fixture;
   // 用不同深度的目录别名启动，报告从实际归档位置打开时也必须能加载资源。
   const alias = join(fixture.dir, 'project');
   await symlink(project, alias, 'dir');
@@ -117,6 +127,95 @@ test('量价报告命令从前端脚本目录定位默认构建产物', async (c
   const html = readFileSync(join(fixture.workDir, 'report.html'), 'utf8');
   assert.ok(html.includes('href="../frontend/dist-report/volume-price-report.css"'));
   assert.ok(html.includes('src="../frontend/dist-report/volume-price-report.iife.js"'));
+});
+
+async function closeReportProject(context) {
+  const fixture = await reportProject(context);
+  await symlink(
+    fileURLToPath(new URL('../../backend/', import.meta.url)),
+    join(fixture.project, 'backend'),
+    'dir',
+  );
+  return fixture;
+}
+
+test('日终入口切换到后端目录前固定外部工作目录的相对路径', async (context) => {
+  const { project, renderer, workDir } = await closeReportProject(context);
+  const archive = join(workDir, '日终 报告');
+  await mkdir(archive);
+  const evidence = buildEvidence({
+    slot: 'close',
+    cutoff: '15:00',
+    minutes: ['09:31', '14:57', '15:00'],
+  });
+  writeJson(join(archive, 'evidence.json'), evidence);
+  writeJson(join(workDir, 'input.json'), {
+    symbol: evidence.binding.symbol,
+    name: '合成测试ETF',
+    session: 'close',
+    tradeDate: evidence.binding.trade_date,
+    cutoff: '15:00',
+    contextVersion: CONTEXT_VERSION,
+    evidenceRequestId: evidence.request_id,
+  });
+  execFileSync(process.execPath, [join(project, renderer), 'input.json', '日终 报告/report.html'], {
+    cwd: workDir,
+  });
+  const report = extractEmbeddedJson(readFileSync(join(archive, 'report.html'), 'utf8'));
+  const snapshot = join(archive, 'evidence', report.evidenceSnapshot, 'evidence.json');
+  assert.deepEqual(readFileSync(snapshot), readFileSync(join(archive, 'evidence.json')));
+});
+
+test('符号链接后的 .. 按真实父目录读取证据、加锁和替换日终报告', async (context) => {
+  const { project, renderer, workDir } = await closeReportProject(context);
+  const archive = join(workDir, '真实 归档');
+  await mkdir(join(archive, 'nested'), { recursive: true });
+  await symlink(join(archive, 'nested'), join(workDir, 'alias'), 'dir');
+  const evidence = buildEvidence({
+    slot: 'close',
+    cutoff: '15:00',
+    minutes: ['09:31', '14:57', '15:00'],
+  });
+  for (const [directory, id] of [
+    [workDir, 'other'],
+    [archive, 'target'],
+  ]) {
+    writeJson(join(directory, 'evidence.json'), { ...evidence, request_id: id });
+    writeFileSync(join(directory, 'report.html'), id);
+  }
+  writeJson(join(workDir, 'input.json'), {
+    symbol: evidence.binding.symbol,
+    name: '合成测试ETF',
+    session: 'close',
+    tradeDate: evidence.binding.trade_date,
+    cutoff: '15:00',
+    contextVersion: CONTEXT_VERSION,
+  });
+  const untouched = readdirSync(workDir).sort();
+  // 必须原样传递 ..，测试本身不能先用 path.join 折叠路径。
+  for (const args of [[], ['--inline']]) {
+    execFileSync(
+      process.execPath,
+      [join(project, renderer), ...args, 'input.json', 'alias/../report.html'],
+      {
+        cwd: workDir,
+      },
+    );
+    assert.equal(readFileSync(join(workDir, 'report.html'), 'utf8'), 'other');
+    assert.deepEqual(readdirSync(workDir).sort(), untouched);
+    const html = readFileSync(join(archive, 'report.html'), 'utf8');
+    const report = extractEmbeddedJson(html);
+    assert.equal(report.evidenceRequestId, 'target');
+    assert.ok(readdirSync(archive).includes('.archive.lock'));
+    const copy = join(archive, 'evidence', report.evidenceSnapshot, 'evidence.json');
+    assert.deepEqual(readFileSync(copy), readFileSync(join(archive, 'evidence.json')));
+    if (args.length === 0) {
+      assert.ok(html.includes('href="../../frontend/dist-report/volume-price-report.css"'));
+      assert.ok(html.includes('src="../../frontend/dist-report/volume-price-report.iife.js"'));
+    } else {
+      assert.ok(html.includes('window.__ok = 1;'));
+    }
+  }
 });
 
 test('趋势报告命令从前端源码目录内联模板资源', async (context) => {
@@ -679,6 +778,28 @@ test('日终重采后，旧报告引用的主证据与补充附件仍为原始�
   const second = extractEmbeddedJson(readFileSync(output, 'utf8'));
   assert.notEqual(second.evidenceSnapshot, first.evidenceSnapshot);
   assert.deepEqual(readFileSync(join(snapshots, 'evidence.json')), originals[0]);
+});
+
+test('日终发布只解析父目录，替换报告链接时不改写链接指向的文件', async (context) => {
+  const fixture = await closeArchive(context);
+  const other = join(fixture.workDir, 'other.html');
+  writeFileSync(other, 'keep');
+  await symlink(other, fixture.output);
+  await fixture.render();
+  assert.equal(readFileSync(other, 'utf8'), 'keep');
+  const report = extractEmbeddedJson(readFileSync(fixture.output, 'utf8'));
+  assert.equal(report.evidenceRequestId, 'first');
+});
+
+test('输出路径缺少文件名时，不进入证据读取和发布流程', async (context) => {
+  const fixture = await closeArchive(context);
+  writeFileSync(fixture.main, 'invalid JSON');
+  for (const suffix of ['/', '/.', '/..']) {
+    await assert.rejects(
+      renderReportFile(fixture.input, fixture.workDir + suffix, { distDir: fixture.distDir }),
+      /报告文件名/,
+    );
+  }
 });
 
 test('过期或缺失的指定请求不能替换新日终报告，CLI 返回失败', async (context) => {

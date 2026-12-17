@@ -2,7 +2,6 @@
 
 SHELL := /bin/sh
 PNPM ?= pnpm
-PYTHON_SOURCES := . ../frontend/scripts/reports/volume-price/publish_close.py
 
 .PHONY: help setup setup-backend setup-frontend doctor dev-config dev-api dev-web \
 	api-types api-types-check db-check db-upgrade db-backup migrate seed \
@@ -77,16 +76,16 @@ build: ## 执行前端 TypeScript 类型检查与生产构建
 
 lint: ## 检查 Shell 语法、后端 Ruff 与前端 ESLint/TypeScript
 	sh -n entrypoints/service.sh
-	uv run --directory backend ruff check --config pyproject.toml $(PYTHON_SOURCES)
+	uv run --directory backend ruff check --config pyproject.toml .
 	$(PNPM) --dir frontend lint
 	$(PNPM) --dir frontend typecheck
 
 format: ## 格式化后端 Python 与前端/Markdown 文件
-	uv run --directory backend ruff format --config pyproject.toml $(PYTHON_SOURCES)
+	uv run --directory backend ruff format --config pyproject.toml .
 	$(PNPM) --dir frontend format
 
 format-check: ## 检查后端 Python 与前端/Markdown 格式
-	uv run --directory backend ruff format --check --config pyproject.toml $(PYTHON_SOURCES)
+	uv run --directory backend ruff format --check --config pyproject.toml .
 	$(PNPM) --dir frontend format:check
 
 test: ## 运行后端 pytest 与前端单元测试
