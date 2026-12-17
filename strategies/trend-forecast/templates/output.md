@@ -1,13 +1,13 @@
 # 趋势研究 HTML 报告
 
-先按[预测正文](forecast.md)或[验证正文](review.md)整理研究内容，再填写 JSON 生成[HTML 报告](report.html)。两种用途沿用[同目录样式](report.css)，输出为可离线打开的单个文件。
+先按[预测正文](forecast.md)或[验证正文](review.md)整理研究内容，再填写 JSON。[生成脚本](../../../frontend/scripts/reports/trend-forecast/render-report.mjs)将[页面模板](../../../frontend/src/features/trend-forecast-report/report.html)、样式和脚本内联成单个离线文件，无需构建量价报告。
 
 ## 生成与留档
 
 按本次笔记的 `request_id` 新建 `private/trend-forecast/<标的代码>/<request_id>/`。在项目根目录运行下方命令，`report_data` 为本次 JSON 的路径，`report_dir` 为已建立的报告目录。生成脚本只创建新文件。
 
 ```bash
-node strategies/trend-forecast/templates/render-report.mjs "$report_data" "$report_dir/report.html"
+node frontend/scripts/reports/trend-forecast/render-report.mjs "$report_data" "$report_dir/report.html"
 ```
 
 在浏览器打开报告，核对期限、情景或复核判定、证据版本及资料来源。通过 `note` 留档，正文写入报告和证据相对于项目根的路径。预测保存为 `analysis`，验证保存为 `review`，可定位原记录时引用原预测。对话中给出结论和 HTML 链接。[笔记留档](../../../docs/guides/agent-workflow.md#研究笔记与待执行计划)

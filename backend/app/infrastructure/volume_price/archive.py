@@ -1,5 +1,6 @@
 """主量价证据和按绑定指纹复用的索引。调用方在同一把锁内完成查询、采集和保存。"""
 
+import hashlib
 import json
 from collections.abc import Iterator
 from contextlib import AbstractAsyncContextManager
@@ -7,7 +8,8 @@ from pathlib import Path
 from uuid import UUID
 
 from app.infrastructure.files import FileStorage
-from app.utils.hashing import json_sha256
+from app.infrastructure.volume_price.rules import CollectionRules
+from app.utils.hashing import file_sha256, json_sha256
 
 
 class WindowArchive:
@@ -27,6 +29,9 @@ class WindowArchive:
         self.daily = binding["slot"] == "close" and binding.get("archive") != "by_request"
 
     def lock(self) -> AbstractAsyncContextManager[None]:
+        # 常规日终与补充附件、报告发布共用目录锁，不按版本拆锁。
+        if self.daily:
+            return self.storage.lock(self.records / "close" / ".archive.lock")
         return self.storage.lock(self.index_path.with_suffix(".lock"))
 
     def _path(self, identifier: str) -> Path:
@@ -67,6 +72,32 @@ class WindowArchive:
             )
         return path
 
+    def freeze_rules(self, rules: CollectionRules, request_id: str, evidence_sha256: str) -> dict:
+        """缓存命中时也绑定本次规则。历史快照按内容寻址，不随主证据更新。"""
+        snapshot = {
+            "request_id": request_id,
+            "evidence_sha256": evidence_sha256,
+            "collection_version": self.binding["collection_version"],
+            **rules.snapshot(),
+        }
+        digest = json_sha256(snapshot)
+        directory = self._path(request_id).parent
+        path = directory / "rules" / f"{digest}.json"
+        if not path.resolve().is_relative_to(directory.resolve()):
+            raise ValueError("量价规则快照路径无效")
+        if path.exists():
+            if json_sha256(self.storage.read_json(path)) != digest:
+                raise ValueError("量价规则快照校验失败")
+        else:
+            self.storage.write_json(path, snapshot)
+        return {
+            "file": str(path),
+            "sha256": file_sha256(path),
+            "collection_version": snapshot["collection_version"],
+            "strategy_version": snapshot["strategy_version"],
+            "template_version": snapshot["template_version"],
+        }
+
 
 def frozen_contexts(directory: Path) -> Iterator[tuple[str, dict]]:
     for path in (directory / "contexts").glob("*.json"):
@@ -96,7 +127,22 @@ class SupplementalArchive:
 
     def __init__(self, storage: FileStorage, evidence_path: Path) -> None:
         self.storage = storage
+        self.evidence_path = evidence_path
         self.path = evidence_path.parent / "supplemental-evidence.json"
+
+    def lock(self) -> AbstractAsyncContextManager[None]:
+        return self.storage.lock(self.path.parent / ".archive.lock")
+
+    def verify_main(self, request_id: str, expected_sha256: str) -> None:
+        try:
+            raw = self.evidence_path.read_bytes()
+        except FileNotFoundError as exc:
+            raise ValueError("主证据已不存在，请重新采集") from exc
+        if (
+            hashlib.sha256(raw).hexdigest() != expected_sha256
+            or json.loads(raw)["request_id"] != request_id
+        ):
+            raise ValueError("主证据已变化，不能复用或写入本次补充附件")
 
     def lookup(self, request_id: str) -> dict | None:
         if not self.path.is_file():

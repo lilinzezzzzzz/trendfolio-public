@@ -23,6 +23,7 @@ from app.domain.volume_price import (
 from app.domain.volume_windows import classify_volume_ratio
 from app.infrastructure.files import FileStorage
 from app.infrastructure.volume_price import rules as collection_rules
+from app.infrastructure.volume_price.intraday_archive import supplemental_inputs
 from app.infrastructure.volume_price.minute_cache import MinuteCache
 from app.providers.volume_price import MinuteSources
 from app.providers.volume_price_supplemental import (
@@ -37,6 +38,101 @@ from app.services.volume_price_supplemental import collect_supplemental
 DAY = date(2026, 11, 27)
 NOW = datetime(2026, 11, 27, 15, 45, tzinfo=SHANGHAI)
 DAYS = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", DAY.isoformat()]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "index_code", "changes"),
+    [
+        ("515880", "931160", ["2026-02-03", "2026-07-06"]),
+        ("588170", "950125", ["2026-07-06"]),
+    ],
+)
+@pytest.mark.parametrize("slot", ["intraday", "midday", "close"])
+def test_frozen_rules_match_instrument_and_slot(symbol, index_code, changes, slot):
+    root = collection_rules.RULES
+    rules = collection_rules.load_rules(root, symbol, slot)
+    assert rules.index == f"2.{index_code}"
+    assert rules.basis_changes == changes
+    assert not rules.allow_peer_fallback
+    assert rules.peers == []
+    expected = {
+        f"instruments/{symbol}.md",
+        f"indices/{index_code}.md",
+        "README.md",
+        "data/collection.md",
+        "data/evidence.md",
+        "data/indicators.md",
+        "templates/output.md",
+        f"templates/{slot}.md",
+    }
+    if slot == "intraday":
+        expected.update({"signals.md", "signal-evidence.md", "signal-lifecycle.md", "replay.md"})
+    texts = {name: (root / name).read_text() for name in expected}
+    scripts = collection_rules.REPORT_SCRIPTS
+    for path in [
+        scripts / "write-report.mjs",
+        *(scripts / "volume-price").glob("*.mjs"),
+        scripts / "volume-price/publish_close.py",
+    ]:
+        texts[f"frontend/scripts/reports/{path.relative_to(scripts)}"] = path.read_text()
+    assert rules.texts == texts
+
+
+def test_report_source_changes_only_template_version(tmp_path, monkeypatch):
+    scripts = shutil.copytree(collection_rules.REPORT_SCRIPTS, tmp_path / "reports")
+    monkeypatch.setattr(collection_rules, "REPORT_SCRIPTS", scripts)
+
+    def load():
+        return collection_rules.load_rules(collection_rules.RULES, "588170", "intraday")
+
+    original = load()
+    (scripts / "trend-forecast/render-report.mjs").write_text("// unrelated")
+    assert load().snapshot() == original.snapshot()
+    for name in ("volume-price/evidence.mjs", "write-report.mjs", "volume-price/publish_close.py"):
+        before = load()
+        (scripts / name).write_text("// updated")
+        after = load()
+        assert after.collection_inputs() == before.collection_inputs()
+        assert after.snapshot()["strategy_version"] == before.snapshot()["strategy_version"]
+        assert after.snapshot()["template_version"] != before.snapshot()["template_version"]
+
+
+def test_index_peers_require_instrument_permission(tmp_path):
+    root = shutil.copytree(collection_rules.RULES, tmp_path / "rules")
+    instrument = root / "instruments/588170.md"
+    instrument.write_text('```toml\nindex_code = "950125"\nallow_peer_fallback = true\n```\n')
+    index = root / "indices/950125.md"
+    index.write_text('```toml\npeer_etfs = ["588170", "588710"]\n```\n')
+    assert collection_rules.load_rules(root, "588170", "close").peers == ["1.588710"]
+    index.write_text("```toml\npeer_etfs = [588710]\n```\n")
+    with pytest.raises(ValueError, match="peer_etfs"):
+        collection_rules.load_rules(root, "588170", "close")
+
+
+def test_instrument_distinguishes_unknown_and_invalid_share_basis(tmp_path):
+    assert collection_rules.load_instrument(tmp_path, "588170").basis_changes is None
+    path = tmp_path / "instruments/588170.md"
+    path.parent.mkdir()
+    path.write_text("```toml\nshare_basis_changes = []\n```\n")
+    assert collection_rules.load_instrument(tmp_path, "588170").basis_changes == []
+    path.write_text("```toml\nshare_basis_changes = [2026-07-06]\n```\n")
+    with pytest.raises(ValueError, match="share_basis_changes"):
+        collection_rules.load_instrument(tmp_path, "588170")
+
+
+def read_rule_snapshot(receipt: dict) -> dict:
+    ref = receipt["rule_snapshot"]
+    raw = Path(ref["file"]).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == ref["sha256"]
+    snapshot = json.loads(raw)
+    assert snapshot["request_id"] == receipt["request_id"]
+    assert snapshot["evidence_sha256"] == receipt["evidence_sha256"]
+    for key in ("collection_version", "strategy_version", "template_version"):
+        assert snapshot[key] == ref[key]
+    assert snapshot["rule_revisions"] == {
+        name: hashlib.sha256(text.encode()).hexdigest() for name, text in snapshot["rules"].items()
+    }
+    return snapshot
 
 
 def midday_request() -> VolumeRequest:
@@ -174,8 +270,10 @@ def test_price_comparison_uses_continuous_close_and_preserves_available_day():
 
 
 async def test_concurrent_collection_freezes_once_and_validates_reuse(
-    configured_settings, monkeypatch
+    configured_settings, monkeypatch, tmp_path
 ):
+    root = shutil.copytree(collection_rules.RULES, tmp_path / "rules")
+    monkeypatch.setattr(collection_rules, "RULES", root)
     context = {
         "context_version": "f" * 64,
         "research_targets": [{"symbol": "588170"}],
@@ -211,7 +309,9 @@ async def test_concurrent_collection_freezes_once_and_validates_reuse(
     async def collect():
         return await WindowCollector(configured_settings, context, midday_request()).collect()
 
-    first, second = await asyncio.gather(collect(), collect())
+    earlier = WindowCollector(configured_settings, context, midday_request())
+    (root / "templates/midday.md").write_text("新版午间模板")
+    first, second = await asyncio.gather(earlier.collect(), collect())
     assert {first["cache_hit"], second["cache_hit"]} == {False, True}
     assert sorted(attempts) == ["2.950125", "tdx:588170"]
     assert first["results"] == second["results"]
@@ -232,16 +332,24 @@ async def test_concurrent_collection_freezes_once_and_validates_reuse(
     assert saved["data_gate"]["comparison_gaps"] == []
     assert saved["binding"]["context_version"] == "f" * 64
     assert saved["binding"]["history_days"] == [DAYS[-2]]
-    for name in ("market-data.md", "templates/midday.md"):
-        assert saved["rules"][name] == (collection_rules.RULES / name).read_text()
-    assert "templates/intraday-signals.md" not in saved["rules"]
+    snapshot = read_rule_snapshot(first)
+    updated = read_rule_snapshot(second)
+    assert snapshot["strategy_version"] == updated["strategy_version"]
+    assert snapshot["template_version"] != updated["template_version"]
+    assert updated["rules"]["templates/midday.md"] == "新版午间模板"
+    assert snapshot["rules"]["templates/midday.md"] != "新版午间模板"
+    assert saved["binding"]["collection_version"] == snapshot["collection_version"]
+    assert "rules" not in saved and "rule_revisions" not in saved["binding"]
+    for name in ("data/evidence.md", "templates/midday.md"):
+        assert updated["rules"][name] == (root / name).read_text()
+    assert "templates/intraday.md" not in snapshot["rules"]
     saved["request_id"] = "synthetic-corruption"
     path.write_text(json.dumps(saved))
     with pytest.raises(ValueError, match="校验失败"):
         await collect()
 
 
-async def test_intraday_replay_binds_signal_rules_and_reuses_only_matching_versions(
+async def test_intraday_freezes_new_rules_without_recollecting_market_data(
     configured_settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rules = shutil.copytree(collection_rules.RULES, tmp_path / "rules")
@@ -264,36 +372,61 @@ async def test_intraday_replay_binds_signal_rules_and_reuses_only_matching_versi
 
     request = VolumeRequest(symbol="588170", day=DAY, slot="intraday", cutoff="11:04", now=NOW)
 
-    async def collect() -> Path:
+    async def collect() -> dict:
         result = await WindowCollector(configured_settings, context, request).collect()
         assert result["status"] == "ready"
-        return Path(result["evidence_file"])
+        return result
 
     first = await collect()
-    original = first.read_bytes()
-    saved = json.loads(original)
-    for name in (
-        "market-data.md",
-        "templates/output.md",
-        "intraday-signals.md",
-        "templates/intraday-signals.md",
-        "signal-evidence.md",
-        "replay.md",
-    ):
-        source = (rules / name).read_text()
-        assert saved["rules"][name] == source
-        assert (
-            saved["binding"]["rule_revisions"][name] == hashlib.sha256(source.encode()).hexdigest()
-        )
+    original = Path(first["evidence_file"]).read_bytes()
+    snapshot = read_rule_snapshot(first)
+    assert snapshot["rules"]["signal-lifecycle.md"] == (rules / "signal-lifecycle.md").read_text()
+    examples = list((rules / "examples").glob("*.md"))
+    assert examples
+    for example in examples:
+        example.write_text("更新示例不改变判断规则")
+    assert (await collect())["rule_snapshot"] == first["rule_snapshot"]
 
-    (rules / "examples.md").write_text("更新示例不改变判断规则")
-    (rules / "templates/intraday-signals-example.md").write_text("更新排版示例")
-    assert await collect() == first
-    (rules / "intraday-signals.md").write_text("更新判断规则")
+    (rules / "signal-lifecycle.md").write_text("更新判断规则")
     second = await collect()
-    assert second != first
-    assert first.read_bytes() == original
-    assert json.loads(second.read_text())["rules"]["intraday-signals.md"] == "更新判断规则"
+    judgment = read_rule_snapshot(second)
+    assert judgment["rules"]["signal-lifecycle.md"] == "更新判断规则"
+    assert judgment["strategy_version"] != snapshot["strategy_version"]
+    assert judgment["template_version"] == snapshot["template_version"]
+
+    (rules / "templates/intraday.md").write_text("更新排版")
+    third = await collect()
+    template = read_rule_snapshot(third)
+    assert template["rules"]["templates/intraday.md"] == "更新排版"
+    assert template["strategy_version"] == judgment["strategy_version"]
+    assert template["template_version"] != judgment["template_version"]
+
+    instrument = rules / "instruments/588170.md"
+    original_text = instrument.read_text()
+    instrument.write_text(original_text + "\n补充标的说明\n")
+    fourth = await collect()
+    for result in (second, third, fourth):
+        assert result["cache_hit"]
+        assert result["request_id"] == first["request_id"]
+        assert result["evidence_sha256"] == first["evidence_sha256"]
+        assert result["rule_snapshot"]["collection_version"] == snapshot["collection_version"]
+    assert read_rule_snapshot(fourth)["rules"]["instruments/588170.md"] == instrument.read_text()
+
+    instrument.write_text(original_text.replace("2026-07-06", "2026-07-07"))
+    changed = await collect()
+    assert not changed["cache_hit"]
+    assert changed["request_id"] != first["request_id"]
+    assert changed["rule_snapshot"]["collection_version"] != snapshot["collection_version"]
+    assert Path(first["evidence_file"]).read_bytes() == original
+    assert read_rule_snapshot(first) == snapshot
+    assert read_rule_snapshot(second) == judgment
+    assert MinuteSources.tdx.await_count == 2
+
+    damaged = Path(changed["rule_snapshot"]["file"])
+    damaged.write_text("{}")
+    with pytest.raises(ValueError, match="规则快照校验失败"):
+        await collect()
+    assert damaged.read_text() == "{}"
 
 
 @pytest.mark.parametrize("index_failure", ["request", "missing_minute"])
@@ -618,6 +751,12 @@ def test_parse_tencent_quote_extracts_iopv_spread_and_after_hours():
     assert parsed["after_hours_amount_cny"] == pytest.approx(28190938.0)
 
 
+def write_main_evidence(path: Path, evidence: dict) -> str:
+    raw = json.dumps(evidence).encode()
+    path.write_bytes(raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
 async def test_collect_supplemental_degrades_gracefully_on_partial_failure(
     configured_settings, monkeypatch, tmp_path
 ):
@@ -651,7 +790,6 @@ async def test_collect_supplemental_degrades_gracefully_on_partial_failure(
     monkeypatch.setattr(SupplementalSources, "fetch_exchange_disclosures", partial_disclosures)
 
     ev_path = tmp_path / "evidence.json"
-    ev_path.write_text("{}")
     evidence = {
         "request_id": "synthetic-req-1",
         "binding": {
@@ -663,7 +801,8 @@ async def test_collect_supplemental_degrades_gracefully_on_partial_failure(
         },
         "data_gate": {"previous_session": DAYS[-2]},
     }
-    res = await collect_supplemental(configured_settings, evidence, ev_path)
+    digest = write_main_evidence(ev_path, evidence)
+    res = await collect_supplemental(configured_settings, evidence, ev_path, evidence_sha256=digest)
     assert res["status"] == "partial"
     assert Path(res["supplemental_file"]).is_file()
     assert "tdx_ticks" in res["available_sections"]
@@ -729,7 +868,6 @@ async def test_supplemental_enforces_cutoff_and_prevents_lookahead_bias(
 
     ev_path = tmp_path / "midday" / "evidence.json"
     ev_path.parent.mkdir()
-    ev_path.write_text("{}")
     evidence = {
         "request_id": "synthetic-midday",
         "evidence_mode": "当时采集",
@@ -742,7 +880,8 @@ async def test_supplemental_enforces_cutoff_and_prevents_lookahead_bias(
         },
         "data_gate": {"previous_session": DAYS[-2]},
     }
-    res = await collect_supplemental(configured_settings, evidence, ev_path)
+    digest = write_main_evidence(ev_path, evidence)
+    res = await collect_supplemental(configured_settings, evidence, ev_path, evidence_sha256=digest)
     assert seen_max_date == DAYS[-2]
     saved = json.loads(Path(res["supplemental_file"]).read_text())
     assert saved["order_flow_daily"]["klines"] == [f"{DAYS[-2]},100"]
@@ -763,9 +902,11 @@ async def test_supplemental_enforces_cutoff_and_prevents_lookahead_bias(
     monkeypatch.setattr(SupplementalSources, "fetch_quote_snapshot", should_not_call_quote)
     ev_path2 = tmp_path / "hist" / "evidence.json"
     ev_path2.parent.mkdir()
-    ev_path2.write_text("{}")
     hist_evidence = {**evidence, "evidence_mode": "事后重建"}
-    res_hist = await collect_supplemental(configured_settings, hist_evidence, ev_path2)
+    digest = write_main_evidence(ev_path2, hist_evidence)
+    res_hist = await collect_supplemental(
+        configured_settings, hist_evidence, ev_path2, evidence_sha256=digest
+    )
     assert quote_called == 0
     saved_hist = json.loads(Path(res_hist["supplemental_file"]).read_text())
     assert saved_hist["quote_snapshot"]["status"] == "after_cutoff"
@@ -803,8 +944,10 @@ async def test_replay_reuses_metric_ticks_only_for_ready_windows(
     flow = AsyncMock(return_value={"klines": [f"{DAYS[-1]} 09:35,100,20,30,40,60"]})
     monkeypatch.setattr(SupplementalSources, "fetch_order_flow_intraday", flow)
 
+    path = tmp_path / "evidence.json"
+    digest = write_main_evidence(path, evidence)
     result = await collect_supplemental(
-        configured_settings, evidence, tmp_path / "evidence.json", metric_ticks=ticks
+        configured_settings, evidence, path, evidence_sha256=digest, metric_ticks=ticks
     )
     flow.assert_awaited_once_with("1.588170", DAYS[-1], cutoff_minute="09:35")
     assert result["available_sections"] == ["tdx_ticks", "order_flow_intraday"]
@@ -852,7 +995,6 @@ async def test_collect_supplemental_reuses_existing_frozen_file_without_overwrit
     monkeypatch.setattr(SupplementalSources, "fetch_exchange_disclosures", ok_disclosures)
 
     ev_path = tmp_path / "evidence.json"
-    ev_path.write_text("{}")
     evidence = {
         "request_id": "synthetic-immutable",
         "evidence_mode": "当时采集",
@@ -865,15 +1007,26 @@ async def test_collect_supplemental_reuses_existing_frozen_file_without_overwrit
         },
         "data_gate": {"previous_session": DAYS[-2]},
     }
-    first = await collect_supplemental(configured_settings, evidence, ev_path, refresh=False)
+    digest = write_main_evidence(ev_path, evidence)
+    first = await collect_supplemental(
+        configured_settings, evidence, ev_path, evidence_sha256=digest, refresh=False
+    )
     assert first["cache_hit"] is False
     assert first["status"] == "ready"
     assert calls == 1
     original_bytes = Path(first["supplemental_file"]).read_bytes()
 
-    second = await collect_supplemental(configured_settings, evidence, ev_path, refresh=False)
+    second = await collect_supplemental(
+        configured_settings, evidence, ev_path, evidence_sha256=digest, refresh=False
+    )
     assert second["cache_hit"] is True
     assert second["supplemental_sha256"] == first["supplemental_sha256"]
+    assert calls == 1
+    assert Path(second["supplemental_file"]).read_bytes() == original_bytes
+
+    write_main_evidence(ev_path, {**evidence, "changed": True})
+    with pytest.raises(ValueError, match="主证据"):
+        await collect_supplemental(configured_settings, evidence, ev_path, evidence_sha256=digest)
     assert calls == 1
     assert Path(second["supplemental_file"]).read_bytes() == original_bytes
 
@@ -1025,7 +1178,6 @@ async def test_supplemental_recent_windows_flow_and_tick_deltas(
     monkeypatch.setattr(SupplementalSources, "fetch_quote_snapshot", ok_quote)
 
     ev_path = tmp_path / "evidence.json"
-    ev_path.write_text("{}")
     evidence = {
         "request_id": "synthetic-recent-sup",
         "evidence_mode": "当时采集",
@@ -1045,7 +1197,8 @@ async def test_supplemental_recent_windows_flow_and_tick_deltas(
         },
         "data_gate": {"previous_session": DAYS[-2]},
     }
-    res = await collect_supplemental(configured_settings, evidence, ev_path)
+    digest = write_main_evidence(ev_path, evidence)
+    res = await collect_supplemental(configured_settings, evidence, ev_path, evidence_sha256=digest)
     assert seen_recent_windows == {"15m": ("13:06", "13:20"), "5m": ("13:16", "13:20")}
     rw = res["recent_windows"]
     # Eastmoney deltas: 15m (13:20-13:05) main +200/super +150; 5m (13:20-13:15) -300/-250
@@ -1220,12 +1373,14 @@ def test_compute_session_breakdown_and_tdx_by_session_price_distribution():
 
     recs = [
         SimpleNamespace(time="10:10:00", price=1.01, vol=300, bs_flag=0),
+        # 1.02 元档成交额更高，1.01 元档成交份数更多。峰值价按份数确定。
+        SimpleNamespace(time="10:11:00", price=1.02, vol=299, bs_flag=1),
         SimpleNamespace(time="14:10:00", price=1.02, vol=400, bs_flag=1),
     ]
     tick_sum = summarize_tdx_ticks(recs)
-    assert tick_sum["by_session"]["morning"]["price_distribution"]["poc_price"] == pytest.approx(
-        1.01
-    )
+    morning = tick_sum["by_session"]["morning"]["price_distribution"]
+    assert morning["poc_price"] == pytest.approx(1.01)
+    assert morning["poc_ratio_pct"] == pytest.approx(50.08)
     assert tick_sum["by_session"]["afternoon"]["price_distribution"]["poc_price"] == pytest.approx(
         1.02
     )
@@ -1278,7 +1433,6 @@ async def test_collect_supplemental_close_builds_session_breakdown_flow_and_tick
     monkeypatch.setattr(SupplementalSources, "fetch_exchange_disclosures", ok_disc)
 
     ev_path = tmp_path / "evidence.json"
-    ev_path.write_text("{}")
     evidence = {
         "request_id": "synthetic-close-sb",
         "evidence_mode": "当时采集",
@@ -1299,7 +1453,8 @@ async def test_collect_supplemental_close_builds_session_breakdown_flow_and_tick
         },
         "data_gate": {"previous_session": DAYS[-2]},
     }
-    res = await collect_supplemental(configured_settings, evidence, ev_path)
+    digest = write_main_evidence(ev_path, evidence)
+    res = await collect_supplemental(configured_settings, evidence, ev_path, evidence_sha256=digest)
     sb = res["session_breakdown"]
     assert sb["morning"]["order_flow"]["main_cny"] == pytest.approx(500.0)
     assert sb["afternoon"]["order_flow"]["main_cny"] == pytest.approx(-200.0)
@@ -1348,8 +1503,14 @@ async def test_close_slot_keeps_single_directory_and_updates_in_place(
     second_path = Path(second["evidence_file"])
     assert first_path == second_path
     assert first_path.parent.name == "close"
-    rules = json.loads(second_path.read_text())["rules"]
-    assert {"market-data.md", "post-close.md", "templates/close.md"} <= rules.keys()
+    first_rules = read_rule_snapshot(first)
+    current_rules = read_rule_snapshot(second)
+    assert first_rules["template_version"] == current_rules["template_version"]
+    assert first["rule_snapshot"]["file"] != second["rule_snapshot"]["file"]
+    with pytest.raises(ValueError, match="主证据"):
+        supplemental_inputs(first, False, "close")
+    rules = current_rules["rules"]
+    assert {"data/evidence.md", "data/indicators.md", "templates/close.md"} <= rules.keys()
     assert "templates/midday.md" not in rules
     assert first["request_id"] != second["request_id"]
     day_dirs = [p.name for p in first_path.parent.parent.iterdir() if p.is_dir()]
@@ -1381,3 +1542,53 @@ async def test_close_slot_keeps_single_directory_and_updates_in_place(
     refreshed = await WindowCollector(configured_settings, context, request).collect()
     assert not refreshed["cache_hit"]
     assert refreshed["context_version"] == context["context_version"]
+
+
+async def test_close_late_supplement_cannot_replace_refreshed_attachment(
+    configured_settings, monkeypatch
+):
+    from app.services.intraday import PreparedCollection
+    from app.services.volume_price_supplemental import SupplementalCollector
+
+    context = {
+        "context_version": "f" * 64,
+        "research_targets": [{"symbol": "588170"}],
+        "calendar": {"sessions": DAYS},
+        "market_evidence_file": "synthetic.json",
+    }
+    request = VolumeRequest(symbol="588170", day=DAY, slot="close", now=NOW, supplemental=True)
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def minutes(self, code, days, times, **kwargs):
+        return synthetic_data(days, times)
+
+    async def delayed(self, *args, **kwargs):
+        if not started.is_set():
+            started.set()
+            await resume.wait()
+        return {**self.payload, "gaps": []}
+
+    monkeypatch.setattr(MinuteSources, "tdx", minutes)
+    monkeypatch.setattr(MinuteSources, "eastmoney", minutes)
+    monkeypatch.setattr(SupplementalCollector, "collect", delayed)
+
+    async def collect(options):
+        prepared = PreparedCollection(options, context, None)
+        result, _ = await prepared.collect(configured_settings, replay=False)
+        return result
+
+    older = asyncio.create_task(collect(request))
+    try:
+        async with asyncio.timeout(5):
+            await started.wait()
+            newest = await collect(replace(request, refresh=True))
+    finally:
+        resume.set()
+    with pytest.raises(ValueError, match="主证据"):
+        await older
+    attachment = Path(newest["supplemental"]["supplemental_file"]).read_bytes()
+    assert hashlib.sha256(attachment).hexdigest() == newest["supplemental"]["supplemental_sha256"]
+    assert json.loads(attachment)["evidence_request_id"] == newest["request_id"]
+    reused = await collect(request)
+    assert reused["cache_hit"] and reused["supplemental"]["cache_hit"]
+    assert reused["request_id"] == newest["request_id"]

@@ -96,12 +96,12 @@ sh backend/entrypoints/research.sh sync --force
 ### 手动证据与历史文件
 
 - 用户或 Agent 可按次留存另行取得的分时证据、公告和复盘附件，在研究笔记中记录来源、适用时点及实际路径。即使同放在 `evidence/`，手动命名的附件也通过笔记引用读取，`market_evidence_file` 专用于程序生成并校验的行情证据。
-- 量价采集 CLI 在 `private/volume-price/` 下按标的、交易日和请求归档，常规日终更新 `close/`。扩展指标附件独立绑定主证据指纹。盘中信号和回放规则随主证据冻结，Agent 保存笔记时引用实际路径。[量价策略本地留档](../guides/agent-workflow.md#量价策略本地留档)
+- 量价采集 CLI 在 `private/volume-price/` 下按标的、交易日和请求归档，常规日终更新 `close/`，已发布报告引用 `evidence/<证据摘要>/` 中的不可变副本。扩展指标附件独立绑定主证据指纹。判断规则和模板原文在主证据旁的 `rules/` 目录按内容冻结。相同的主证据可关联不同快照，Agent 在笔记中引用实际使用的主文件及快照。[量价策略本地留档](../guides/agent-workflow.md#量价策略本地留档)
 - 工作流根目录里手动保存的草稿是独立文件。需要把结论或计划纳入研究历史时，通过 `note` 命令或笔记 API 入库。
 - `path-migrations.json` 用于定位研究历史中引用的旧绝对路径。`automation/` 如有留存，属于旧定时工作流的本地历史目录。参见[历史路径查找](../guides/agent-workflow.md)和[手动工作流边界](../guides/agent-workflow.md#存储与界面)。
 
 ### 盘中研究的实现边界
 
-应用午间快照提供报价时点的价格。用户请求量价复盘后，Agent 调用[量价采集 CLI](../../strategies/volume-price/market-data.md#手动采集一个时段)取得连续分钟线、上一交易日同一时段量比和同窗对照行情。回执中的 `evidence_file` 指向冻结的分钟证据，其中的 `market_evidence_file` 指向所绑定上下文的日线与交易日历。分钟数据来源和有效性检查见[盘中数据与读取来源](../../strategies/volume-price/market-data.md#盘中数据与读取来源)。
+应用午间快照提供报价时点的价格。用户请求量价复盘后，Agent 调用[量价采集 CLI](../../strategies/volume-price/data/collection.md#手动采集一个时段)取得连续分钟线、上一交易日同一时段量比和同窗对照行情。回执中的 `evidence_file` 指向冻结的分钟证据，其中的 `market_evidence_file` 指向所绑定上下文的日线与交易日历。分钟数据来源和有效性检查见[盘中数据与读取来源](../../strategies/volume-price/data/collection.md#手动采集一个时段)。
 
 新闻、公告等补充证据由 Agent 按研究问题核实，并记录实际来源与披露时间。上下文中的笔记及上游文字只作为研究输入。

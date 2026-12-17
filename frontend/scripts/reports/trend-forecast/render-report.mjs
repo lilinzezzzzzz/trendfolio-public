@@ -1,7 +1,10 @@
 import { readFile } from 'node:fs/promises';
-import { writeHtmlReport } from '../../_shared/write-html-report.mjs';
+import { writeReport } from '../write-report.mjs';
 
-const [inputPath, outputPath, ...extraArgs] = process.argv.slice(2);
+const templateUrl = new URL(
+  '../../../src/features/trend-forecast-report/report.html',
+  import.meta.url,
+);
 const hasText = (value) => typeof value === 'string' && value.trim().length > 0;
 
 function requireText(record, fields, prefix = '') {
@@ -100,14 +103,40 @@ function validate(data) {
   if (data.model) requireText(data.model, ['name', 'version', 'window', 'result'], 'model.');
 }
 
-try {
-  if (!inputPath || !outputPath || extraArgs.length) {
-    throw new Error('用法：node render-report.mjs <报告数据 JSON> <输出 HTML>');
-  }
+export async function renderReportFile(inputPath, outputPath) {
   const data = JSON.parse(await readFile(inputPath, 'utf8'));
   validate(data);
-  await writeHtmlReport(new URL('./report.html', import.meta.url), data, outputPath);
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+  const template = await readFile(templateUrl, 'utf8');
+  const stylesheet = /<link rel="stylesheet" href="([^"]+)" \/>/;
+  const cssPath = template.match(stylesheet)?.[1];
+  if (!cssPath) throw new Error('HTML 模板缺少报告样式表。');
+  const [css, script] = await Promise.all([
+    readFile(new URL(cssPath, templateUrl), 'utf8'),
+    readFile(new URL('./report.js', templateUrl), 'utf8'),
+  ]);
+  const safeCss = css.replace(/<\/style/gi, '<\\/style');
+  const safeScript = script.replace(/<\/script/gi, '<\\/script');
+  const payload = JSON.stringify(data, null, 2).replaceAll('<', '\\u003c');
+  const html = template
+    .replace(stylesheet, () => `<style>\n${safeCss}</style>`)
+    .replace(
+      /(<script type="application\/json" id="report-data">)[\s\S]*?(<\/script>)/,
+      (_, start, end) => `${start}\n${payload}\n${end}`,
+    )
+    .replace('<script src="./report.js"></script>', () => `<script>\n${safeScript}</script>`);
+
+  await writeReport(outputPath, html);
+}
+
+if (import.meta.main) {
+  const [inputPath, outputPath, ...extraArgs] = process.argv.slice(2);
+  try {
+    if (!inputPath || !outputPath || extraArgs.length) {
+      throw new Error('用法：node render-report.mjs <报告数据 JSON> <输出 HTML>');
+    }
+    await renderReportFile(inputPath, outputPath);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

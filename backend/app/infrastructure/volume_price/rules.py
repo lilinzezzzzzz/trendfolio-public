@@ -1,4 +1,4 @@
-"""按标的与时段冻结采集规则，确保映射与存档正文使用同一份输入。"""
+"""从同一份标的和指数资料提取采集参数，分别标识研究规则与报告模板。"""
 
 import hashlib
 import re
@@ -9,11 +9,20 @@ from pathlib import Path
 
 from app.config import PROJECT_ROOT
 from app.providers.volume_price import etf_secid
+from app.utils.hashing import json_sha256
 
 RULES = PROJECT_ROOT / "strategies/volume-price"
+REPORT_SCRIPTS = PROJECT_ROOT / "frontend/scripts/reports"
+VOLUME_REPORT_FILES = (
+    "write-report.mjs",
+    "volume-price/render-report.mjs",
+    "volume-price/chart.mjs",
+    "volume-price/evidence.mjs",
+    "volume-price/publish_close.py",
+)
 
 
-def collection_profile(path: Path) -> tuple[dict, str]:
+def _collection_profile(path: Path) -> tuple[dict, str]:
     if not path.is_file():
         return {}, ""
     text = path.read_text()
@@ -24,69 +33,129 @@ def collection_profile(path: Path) -> tuple[dict, str]:
 
 
 @dataclass(frozen=True, slots=True)
+class InstrumentProfile:
+    index_code: str | None
+    allow_peer_fallback: bool
+    basis_changes: list[str] | None
+    text: str
+
+
+def load_instrument(root: Path, symbol: str) -> InstrumentProfile:
+    profile, text = _collection_profile(root / "instruments" / f"{symbol}.md")
+    index_code = profile.get("index_code")
+    if index_code is not None and (
+        not isinstance(index_code, str) or not re.fullmatch(r"[0-9]{6}", index_code)
+    ):
+        raise ValueError("标的资料中的指数代码无效")
+    allow_peer_fallback = profile.get("allow_peer_fallback", True)
+    if not isinstance(allow_peer_fallback, bool):
+        raise ValueError("标的资料的 allow_peer_fallback 须为布尔值")
+    changes = profile.get("share_basis_changes")
+    if changes is not None:
+        if not isinstance(changes, list) or not all(isinstance(d, str) for d in changes):
+            raise ValueError("标的资料的 share_basis_changes 须为日期字符串列表")
+        changes = [date.fromisoformat(d).isoformat() for d in changes]
+    return InstrumentProfile(index_code, allow_peer_fallback, changes, text)
+
+
+@dataclass(frozen=True, slots=True)
 class CollectionRules:
+    index_code: str | None
     index: str | None
     peers: list[str]
     allow_peer_fallback: bool
     basis_changes: list[str] | None
     texts: dict[str, str]
 
-    def revisions(self) -> dict[str, str]:
+    def collection_inputs(self) -> dict:
+        # 备选顺序影响选源，份额变更仅按日期判断是否跨界。
         return {
+            "index_code": self.index_code,
+            "index_secid": self.index,
+            "allow_peer_fallback": self.allow_peer_fallback,
+            "peer_secids": self.peers,
+            "share_basis_changes": (
+                sorted(set(self.basis_changes)) if self.basis_changes is not None else None
+            ),
+        }
+
+    def snapshot(self) -> dict:
+        revisions = {
             name: hashlib.sha256(text.encode()).hexdigest() for name, text in self.texts.items()
+        }
+        strategy, templates = {}, {}
+        for name, digest in revisions.items():
+            group = (
+                templates
+                if name.startswith(("templates/", "frontend/scripts/reports/"))
+                else strategy
+            )
+            group[name] = digest
+        return {
+            "strategy_version": json_sha256(strategy),
+            "template_version": json_sha256(templates),
+            "rule_revisions": revisions,
+            "rules": self.texts,
         }
 
 
 def load_rules(root: Path, symbol: str, slot: str) -> CollectionRules:
-    profile, instrument_rule = collection_profile(root / "instruments" / f"{symbol}.md")
-    index_code = profile.get("index_code")
-    allow_peer_fallback = profile.get("allow_peer_fallback", True)
-    if not isinstance(allow_peer_fallback, bool):
-        raise ValueError("标的资料的 allow_peer_fallback 须为布尔值")
+    instrument = load_instrument(root, symbol)
+    index_code = instrument.index_code
     index, peers = None, []
     rules: dict[str, str] = {}
-    if instrument_rule:
-        rules[f"instruments/{symbol}.md"] = instrument_rule
+    if instrument.text:
+        rules[f"instruments/{symbol}.md"] = instrument.text
     if index_code is not None:
-        if not isinstance(index_code, str) or not re.fullmatch(r"[0-9]{6}", index_code):
-            raise ValueError("标的资料中的指数代码无效")
-        sector, index_rule = collection_profile(root / "sectors" / f"{index_code}.md")
+        index_path = f"indices/{index_code}.md"
+        profile, index_rule = _collection_profile(root / index_path)
         if index_rule:
-            rules[f"sectors/{index_code}.md"] = index_rule
-        index = sector.get("eastmoney_secid")
+            rules[index_path] = index_rule
+        index = profile.get("eastmoney_secid")
         if index is not None and (
             not isinstance(index, str) or not re.fullmatch(r"[0-9]+\." + index_code, index)
         ):
             raise ValueError("指数行情标识与标的映射不一致")
-        if allow_peer_fallback:
-            peers = [etf_secid(s) for s in sector.get("peer_etfs", []) if s != symbol]
-    changes = profile.get("share_basis_changes")
-    if changes is not None:
-        changes = [date.fromisoformat(s).isoformat() for s in changes]
-    rule_names = ["README.md", "market-data.md", "templates/output.md"]
+        if instrument.allow_peer_fallback:
+            codes = profile.get("peer_etfs", [])
+            if not isinstance(codes, list) or not all(isinstance(code, str) for code in codes):
+                raise ValueError("指数资料的 peer_etfs 须为 ETF 代码字符串列表")
+            peers = [etf_secid(code) for code in codes if code != symbol]
+    rule_names = [
+        "README.md",
+        "data/collection.md",
+        "data/evidence.md",
+        "data/indicators.md",
+        "templates/output.md",
+    ]
     if slot == "intraday":
         # 盘中判断和历史回放共用同一套规则。教学样例不参与证据版本计算。
         rule_names.extend(
             [
-                "intraday-signals.md",
+                "signals.md",
+                "signal-lifecycle.md",
                 "signal-evidence.md",
-                "templates/intraday-signals.md",
+                "templates/intraday.md",
                 "replay.md",
             ]
         )
     elif slot == "midday":
         rule_names.append("templates/midday.md")
     elif slot == "close":
-        rule_names.extend(["post-close.md", "templates/close.md"])
+        rule_names.append("templates/close.md")
     else:
         raise ValueError("未知的量价采集时段")
     for name in rule_names:
         rules[name] = (root / name).read_text()
+    # 只冻结量价入口实际使用的源码，不读取趋势报告、构建产物或本地报告数据。
+    for name in VOLUME_REPORT_FILES:
+        rules[f"frontend/scripts/reports/{name}"] = (REPORT_SCRIPTS / name).read_text()
 
     return CollectionRules(
+        index_code=index_code,
         index=index,
         peers=peers,
-        allow_peer_fallback=allow_peer_fallback,
-        basis_changes=changes,
+        allow_peer_fallback=instrument.allow_peer_fallback,
+        basis_changes=instrument.basis_changes,
         texts=rules,
     )

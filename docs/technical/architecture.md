@@ -24,7 +24,7 @@ FastAPI (127.0.0.1:8000)
   └── SQLAlchemy → SQLite / Alembic 迁移
 ```
 
-量价采集由用户通过网页或 CLI 手动触发。[采集服务](../../backend/app/services/volume_price.py)从 `strategies/volume-price/` 读取映射和规则原文，按标的、交易日、时段与上下文版本冻结分钟证据。Agent 据此填写报告模板并保存笔记。趋势预测使用同一套冻结行情与笔记机制，预测和验证各有自己的依据版本。[研究策略](../../strategies/README.md) · [存储与边界](research-context.md#存储与边界)
+量价采集由用户通过网页或 CLI 手动触发。[采集服务](../../backend/app/services/volume_price.py)从 `strategies/volume-price/` 读取映射和规则原文，按标的、交易日、时段、上下文与采集版本冻结分钟证据。判断规则和报告模板按[独立版本](../../strategies/volume-price/data/collection.md#采集与研究版本)保存，Agent 在笔记中引用本次快照。趋势预测使用同一套冻结行情与笔记机制，预测和验证各有自己的依据版本。[研究策略](../../strategies/README.md) · [存储与边界](research-context.md#存储与边界)
 
 ## 后端目录与职责
 
@@ -65,6 +65,14 @@ E2E 按应用、趋势、标的、策略、对话、设置、本地记录和页�
 Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/global.css` 管理共享主题，组件专用字号和字体由 CSS Modules 管理。`frontend/src/config.ts` 管理浏览器请求及查询策略。Vite 开发服务器读取独立 TOML，生产构建和后端启动只需共享的后端配置。详见[前后端配置拆分](configuration.md#前后端配置拆分)和[第三方许可](../../frontend/THIRD_PARTY_LICENSES.md)。
 
 重新构建后，已打开的标签页可能仍引用旧资源。HTML 使用 `Cache-Control: no-cache`。页面模块加载失败时，[页面恢复逻辑](../../frontend/src/lib/page-recovery.ts)核对最新入口，确认版本变化后，在同一会话内对同一新版入口最多自动刷新一次并保留地址。未能自动恢复时，错误页提供手动重新加载入口。
+
+### 离线研究报告
+
+`strategies/` 维护研究方法和 Markdown 输出约定。`frontend/scripts/reports/` 下的两个 Node 入口负责生成 HTML，均以脚本所在位置定位资源，以调用者的工作目录解析输入和输出参数。
+
+- [量价入口](../../frontend/scripts/reports/volume-price/render-report.mjs)先[核对主证据及附件](../../frontend/scripts/reports/volume-price/evidence.mjs)，再按[指数对照策略](../../frontend/scripts/reports/volume-price/chart.mjs)准备图表。页面由 [React 报告](../../frontend/src/features/volume-price-report/main.tsx)渲染，使用 `frontend/dist-report/` 的样式和脚本，支持相对路径外链及 `--inline` 单文件模式。[量价命令和输入](../../strategies/volume-price/templates/output.md#生成-html-报告)
+- [趋势入口](../../frontend/scripts/reports/trend-forecast/render-report.mjs)校验预测或复核数据，将[静态页面](../../frontend/src/features/trend-forecast-report/report.html)、样式和浏览器脚本合并为离线 HTML。[趋势命令和输入](../../strategies/trend-forecast/templates/output.md#生成与留档)
+- [写入逻辑](../../frontend/scripts/reports/write-report.mjs)在目标目录生成临时文件。仅匹配到主证据的量价日终允许替换已有报告。[日终发布脚本](../../frontend/scripts/reports/volume-price/publish_close.py)通过 `uv run --offline --no-sync` 使用后端项目 Python，在[归档锁](service-layer.md#日终报告发布)内复核文件、保存副本并原子替换。其余报告只创建新文件。
 
 ## 本地验证
 

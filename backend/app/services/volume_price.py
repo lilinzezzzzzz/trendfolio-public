@@ -18,7 +18,7 @@ from app.providers.volume_price import MinuteSources, etf_secid, market_client
 from app.services.volume_price_sources import benchmark_minutes, target_minutes
 from app.utils.hashing import file_sha256, json_sha256
 
-FORMAT = "minute-collection-v3"
+FORMAT = "minute-collection-v4"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -129,6 +129,15 @@ class WindowCollector:
         self.settings = settings.research.data
         self.for_metrics = request.for_metrics
         self.storage = FileStorage(settings.research.storage_path(), settings.research.storage)
+        self.collection_rules = self.rules.collection_inputs()
+        provider_digest = json_sha256(self.settings.sources.fingerprint_payload())
+        collection_version = json_sha256(
+            {
+                "format": FORMAT,
+                "provider_settings_digest": provider_digest,
+                "collection_rules": self.collection_rules,
+            }
+        )
         self.binding = {
             "format": FORMAT,
             "symbol": symbol,
@@ -136,11 +145,9 @@ class WindowCollector:
             "slot": slot,
             "cutoff": stamp.isoformat(),
             "history_days": self.days[:-1],
-            "rule_revisions": self.rules.revisions(),
+            "collection_version": collection_version,
             "context_version": context["context_version"],
-            "provider_settings_digest": json_sha256(
-                settings.research.data.sources.fingerprint_payload()
-            ),
+            "provider_settings_digest": provider_digest,
         }
         if slot == "close" and self.for_metrics:
             self.binding["archive"] = "by_request"
@@ -148,14 +155,19 @@ class WindowCollector:
 
     async def collect(self) -> dict:
         async with self.archive.lock():
-            if not self.refresh:
-                cached = self.archive.lookup()
-                if cached is not None:
-                    evidence, path = cached
-                    return receipt(evidence, path, True, {}, self.started)
-            evidence = await self._fetch_evidence()
-            path = self.archive.save(evidence)
-            return receipt(evidence, path, False, evidence["source_attempts"], self.started)
+            cached = None if self.refresh else self.archive.lookup()
+            if cached is None:
+                evidence = await self._fetch_evidence()
+                path = self.archive.save(evidence)
+                requests = evidence["source_attempts"]
+            else:
+                evidence, path = cached
+                requests = {}
+            result = receipt(evidence, path, cached is not None, requests, self.started)
+            result["rule_snapshot"] = self.archive.freeze_rules(
+                self.rules, result["request_id"], result["evidence_sha256"]
+            )
+            return result
 
     async def _fetch_evidence(self) -> dict:
         async with market_client(self.settings) as client:
@@ -278,7 +290,7 @@ class WindowCollector:
                 "target_gaps": issues,
                 "comparison_gaps": comparison_issues,
             },
-            "rules": self.rules.texts,
+            "collection_rules": self.collection_rules,
         }
 
 

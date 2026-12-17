@@ -70,7 +70,7 @@ sh backend/entrypoints/research.sh analyze --slot close --offline --request-id r
 
 完整资料复用、准备与导出契约见 [本地数据复用](../technical/research-context.md)。
 
-1. 当前分析从项目根运行 `make context` 或 `sh backend/entrypoints/research.sh prepare`，按本次返回的 `frozen_path` 读取冻结包，核对包内 `context_version` 与返回值一致。历史复盘优先读取目标时点的冻结包，按[版本选择与历史复盘口径](../../strategies/volume-price/market-data.md#上下文版本选择)处理缺口。确认规则版本及各标的资料状态。目录可配置，滚动 `current_context.json` 可被其他准备任务更新。本地检查不联网，重复准备复用同一版本。
+1. 当前分析从项目根运行 `make context` 或 `sh backend/entrypoints/research.sh prepare`，按本次返回的 `frozen_path` 读取冻结包，核对包内 `context_version` 与返回值一致。历史复盘优先读取目标时点的冻结包，按[版本选择与历史复盘口径](../../strategies/volume-price/data/collection.md#上下文版本选择)处理缺口。确认规则版本及各标的资料状态。目录可配置，滚动 `current_context.json` 可被其他准备任务更新。本地检查不联网，重复准备复用同一版本。
 2. 按 `research_targets` 确认范围，读取 `material_inventory` 的日期、来源、批次和复用状态。需要时用 `prepare --fetch-missing` 补取；区分补取、日历核对、等待和其他核实事项。
 3. 冻结包保留精简摘要，完整行情按该包的 `market_evidence_file` 读取。历史来源不会被新批次覆盖。Agent 直接读取本地版本与证据，网页不再提供上下文预览或导出。
 4. 阅读 `recent_notes` 索引、`last_ready_report` 行情摘要和 `context_changes`；按需通过 `note_file` 查阅对应研究观点，旧记录按原适用范围与时间核对，不当作当前结论。规则条件来自共享指标口径，不替代 Agent 的解释与核实。
@@ -101,9 +101,9 @@ sh backend/entrypoints/research.sh analyze --slot close --offline --request-id r
 
 ## 量价策略三时段研究
 
-Agent 按[三时段拆分](../../strategies/volume-price/README.md#三时段拆分)与[执行顺序](../../strategies/volume-price/README.md#执行顺序)选择交付。盘中默认运行 `volume-price --slot intraday --intraday-metrics --supplemental`，按[盘中策略](../../strategies/volume-price/intraday-signals.md)判断低吸、追涨、高抛，另列风险与关键位。明确只看指标时按所问字段交付。午间、盘后默认纯指标，按需另做[信号回放](../../strategies/volume-price/replay.md)。
+Agent 按[三时段拆分](../../strategies/volume-price/README.md#三时段拆分)与[执行顺序](../../strategies/volume-price/README.md#执行顺序)选择交付。盘中默认运行 `volume-price --slot intraday --intraday-metrics --supplemental`，按[盘中策略](../../strategies/volume-price/signals.md)判断低吸、追涨、高抛，另列风险与关键位。明确只看指标时按所问字段交付。午间、盘后默认纯指标，按需另做[信号回放](../../strategies/volume-price/replay.md)。
 
-一次采齐目标时段所需附件。按[回执与附件](../../strategies/volume-price/market-data.md#回执与附件)分别查验主证据、历史同窗与补充来源。单项缺口不影响其他已核实的结果。按需生成[离线指标报告](../../strategies/volume-price/templates/output.md#生成-html-报告)，信号及偏离依据写入对话或笔记。前述 `make premarket/midday/close` 仍生成各自的规则报告。
+一次采齐目标时段所需附件。按[回执与附件](../../strategies/volume-price/data/collection.md#回执与附件)分别查验主证据、历史同窗与补充来源。单项缺口不影响其他已核实的结果。按需生成[离线指标报告](../../strategies/volume-price/templates/output.md#生成-html-报告)，信号及偏离依据写入对话或笔记。前述 `make premarket/midday/close` 仍生成各自的规则报告。
 
 如需承接此前的量价解释，通过笔记索引读取同标的的相关记录，区分原记录及本次补充的证据。按[本地留档](#量价策略本地留档)保存本次记录。
 
@@ -119,14 +119,14 @@ sh backend/entrypoints/research.sh volume-price --symbol <ETF代码> --date <YYY
 
 - 只需历史同窗成交量时把开关改为 `--historical-volume`。两个开关都不传时沿用原两日采集。读取 `results.historical_volume` 的 `5m`、`15m`、`30m`、`60m`、`since_open`。每窗按份逐日求和，`periods.5d` 和 `periods.20d` 分别给出有效数、缺口、中位数、倍数与分位（并列样本计一半）。短窗不跨午休，累计量扣除竞价。缺日或份额变更不可比时不补位。
 - `--intraday-metrics` 另给出 `metrics.motion`、`phases`、`flows` 和 `profiles`。用前一分钟收价或半场首分钟开价计算涨跌基点，分别除以分钟数和成交额（亿元）得到速度与每亿元涨跌。相邻等长窗速度差除以窗长得到加速度。最近三段主动买卖额按通达信聚合分笔标签估算，从截止向前切分互不重叠的 5 分钟窗。买占比为买额占买卖额之和的百分比。
-- 每次更新按[高抛复核顺序](../../strategies/volume-price/intraday-signals.md#每次更新复核高抛)检查上次截止后是否出现过候选。用 `metrics.trend.path` 和 `metrics.trend.high_retests` 对照[分钟方向与再攻](../../strategies/volume-price/signal-evidence.md#分钟方向与再攻对照)，记录间隔内的窗口结局及实际提示时间。仍由用户手动触发。
-- `--intraday-metrics` 还提供 [ETF 份额与换手率](../../strategies/volume-price/market-data.md#换手率的份额基准)。读取 `metrics.turnover.as_of.windows.since_open.current.turnover_pct` 和同窗 `periods.5d`、`periods.20d`。仅有 `retrospective` 读数时，须标明事后估算。
+- 每次更新按[高抛复核顺序](../../strategies/volume-price/signals.md#每次更新复核高抛)检查上次截止后是否出现过候选。用 `metrics.trend.path` 和 `metrics.trend.high_retests` 对照[分钟方向与再攻](../../strategies/volume-price/signal-evidence.md#分钟方向与再攻对照)，记录间隔内的窗口结局及实际提示时间。仍由用户手动触发。
+- `--intraday-metrics` 还提供 [ETF 份额与换手率](../../strategies/volume-price/data/indicators.md#换手率的份额基准)。读取 `metrics.turnover.as_of.windows.since_open.current.turnover_pct` 和同窗 `periods.5d`、`periods.20d`。仅有 `retrospective` 读数时，须标明事后估算。
 - 已有波段记录时同时传入 `--swing-start` 和 `--swing-confirmed-at`，自动启用完整指标。两者均用北京时间 `YYYY-MM-DDTHH:MM`。起点包含该标签对应的整根分钟线，确认时点不能早于起点或晚于截止。最多 60 个交易日。缺少已确认起点时省略两项，不推断波段。API 对应可选字段为 `swing_start` 和 `swing_confirmed_at`。
 - 连续量能从半场开盘分段。以前三窗成交量中位数为基准，相对量达到 1.30 倍或降至 0.70 倍时固定基准，同向连续三窗才标持续。高量回落仍用原基准，回到常量连续三窗后重建基准。缺失或成交不足中断计数。阈值用于描述，不构成交易信号。
 - 历史分价按前 5 / 20 个交易日的全天连续竞价成交份数合并，给出成交峰值价和 70% 密集区。要求同一通达信节点、份额可比、同批未复权和前复权日线价格一致，且含竞价的常规时段总量与冻结日线相符。沪市 2026-07-06 之前的旧分笔时段暂不纳入。历史分钟补采限 32 页，分笔每天限 8 页、最多 21 天，分笔采集限 60 秒并受配置超时约束。首次可能较慢，完整历史日可复用。
 - `quote_replay` 单列当天已存的腾讯快照，含实际报价时间、取得时间、五档、IOPV 和折溢价。未覆盖的时间点不可用，不插值。其他时点的回放独立于所选截止分钟。没有常驻采集。
 
-主证据和退出码沿用[手动采集口径](../../strategies/volume-price/market-data.md#手动采集一个时段)。单独核对 `metrics.status`、`metrics.cache_hit`、`metrics.evidence_file` 与 `metrics.evidence_sha256`。附件在当日目录下的 `metrics/<独立编号>/`，绑定主文件指纹、交易日历、上下文、来源和规则。启用扩展的日终采集按请求独立归档，保留原 `close/`。网页通过 `GET /api/v1/market/{symbol}/intraday?trade_date=YYYY-MM-DD` 读取已存完整模式报告和真实快照，通过 `POST /api/v1/market/{symbol}/intraday/collect` 按需采集，传入 `trade_date`、可选的 `cutoff` 与 `refresh`。
+主证据和退出码沿用[手动采集口径](../../strategies/volume-price/data/collection.md#手动采集一个时段)。单独核对 `metrics.status`、`metrics.cache_hit`、`metrics.evidence_file` 与 `metrics.evidence_sha256`。附件在当日目录下的 `metrics/<独立编号>/`，绑定主文件指纹、交易日历、上下文、来源和规则。启用扩展的日终采集按请求独立归档，保留原 `close/`。网页通过 `GET /api/v1/market/{symbol}/intraday?trade_date=YYYY-MM-DD` 读取已存完整模式报告和真实快照，通过 `POST /api/v1/market/{symbol}/intraday/collect` 按需采集，传入 `trade_date`、可选的 `cutoff` 与 `refresh`。
 
 ## 研究笔记与待执行计划
 
@@ -144,7 +144,7 @@ Agent 可将下列合成复盘示例保存到 `private/`。按下方留档规则
   "category": "review",
   "author": "agent",
   "context_version": "0000000000000000000000000000000000000000000000000000000000000000",
-  "body": "目标交易日及截止时点：<实际日期和时点>。证据模式：<目标时点冻结或事后重建>。结论及资料缺口：<实际内容>。附件：private/volume-price/<标的代码>/<交易日>/<request_id>/evidence.json。"
+  "body": "<实际交易日及截止时点>，<目标时点冻结或事后重建>。<结论及资料缺口>。主证据 <相对路径及 SHA-256>，规则快照 <相对路径及 SHA-256>，采集版本 <collection_version>，判断版本 <strategy_version>，模板版本 <template_version>。"
 }
 ```
 
@@ -165,9 +165,15 @@ private/volume-price/<标的代码>/<YYYY-MM-DD>/close/          # 常规日终�
   report.html
   evidence.json
   supplemental-evidence.json   # 使用 --supplemental 或手工补查时生成
+  rules/<摘要>.json            # 盘中、午间及扩展日终也在主证据旁保存规则快照
+  evidence/<证据摘要>/         # 已发布日终报告绑定的证据副本
+    evidence.json
+    supplemental-evidence.json   # 仅在附件与主证据匹配时保存
 ```
 
-CLI 冻结的 `evidence.json` 保存分析时段、证据截止与生成时间、依据版本、`market_evidence_file`、规则原文与哈希，以及实际取得的分钟线、可比样本和采集缺口。Agent 按[资料闸门](../../strategies/volume-price/market-data.md#资料闸门)复核，并将主动买卖、份额、两融等补充证据另存为附件，在报告或笔记中引用。保留冻结文件原文及指纹。补充资料注明来源、适用时间、取得时间和时区，行情另记复权口径、适用批次、量能单位及换算系数。
+CLI 冻结的 `evidence.json` 保存分析时段、证据截止与生成时间、依据版本、`market_evidence_file`、生效的采集参数与采集版本，以及实际取得的分钟线、可比样本和采集缺口。Agent 按[资料闸门](../../strategies/volume-price/data/evidence.md#资料闸门)复核，并将主动买卖、份额、两融等补充证据另存为附件，在报告或笔记中引用。保留冻结文件原文及指纹。补充资料注明来源、适用时间、取得时间和时区，行情另记复权口径、适用批次、量能单位及换算系数。
+
+CLI 回执的 [`rule_snapshot`](../../strategies/volume-price/data/collection.md#采集与研究版本) 指向独立冻结的规则原文。将 `file` 转为项目相对路径，连同 `sha256`、`collection_version`、`strategy_version`、`template_version` 记入笔记正文。核对快照的 `request_id` 和 `evidence_sha256` 与原主证据对应。生成[日终报告](../../strategies/volume-price/templates/output.md#日终报告与证据副本)时将主请求标识填入 `evidenceRequestId`。笔记引用报告页脚指向的证据副本和文件指纹。规则快照与报告证据副本分别寻址，摘要不能互换。旧报告未保留副本且主文件已替换时，找不到匹配的原件须注明原行情无法复核。
 
 相同笔记重试沿用原请求标识和内容。常规日终在 `close/` 原地更新，扩展日终以回执为准。复用已有证据撰写新结论时为新笔记生成新的 `request_id`，引用原主证据与实际采用的指标附件，不改写旧判断。
 
@@ -201,7 +207,7 @@ bash backend/entrypoints/research.sh holdings private/confirmed-holdings.json --
 
 - 日线：由 `research.data.daily.source` 选择通达信 `tdx`（当前来源）或东方财富 `eastmoney`，分别保存 raw 与 qfq，重取完整窗口以避免复权批次混用。通达信 MAC 返回原生前复权数据，成交量为股，来源记录包含节点和客户端版本。账户估值使用 raw；盘前与午间只使用上一已收盘交易日的日线。
 - 应用午间快照：主备来源由 `research.data.intraday` 选择，接口和连接由 `research.data.sources` 配置，默认使用 AKShare `fund_etf_hist_min_em` 的未复权一分钟数据，失败或过期时尝试新浪报价；也可将新浪设为主来源，显式选择东方财富备用或禁用备用。具体字段及合法组合见[配置约定](../technical/configuration.md#行情数据源与接口)。一分钟数据的时间是 `minute_bar_end`；新浪报价时间是 `provider_quote_time`，不能称为真实成交发生时间或最终日线。两个来源都须有当天有效时间戳，旧报价不会通过午间校验。[AKShare 分时文档](https://akshare.akfamily.xyz/data/fund/fund_public.html)
-- 分时研究。Agent 通过[量价采集 CLI](../../strategies/volume-price/market-data.md#手动采集一个时段)取证，按[时段与请求](../../strategies/volume-price/README.md#三时段拆分)输出。应用午间快照仅覆盖其报价时点。
+- 分时研究。Agent 通过[量价采集 CLI](../../strategies/volume-price/data/collection.md#手动采集一个时段)取证，按[时段与请求](../../strategies/volume-price/README.md#三时段拆分)输出。应用午间快照仅覆盖其报价时点。
 - 日历：首次缺少可用日历时，使用已核实的 [上交所2026年度休市公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml)，内置日历资源保存在 `backend/app/resources/exchange_calendar_2026.json`。它明确扣除公告休市区间，调休周末仍休市；不采用单纯工作日推断。已有且覆盖当前日期的导入日历会保留。年度文件只覆盖2026年，2027年和临时停市需要核实后更新，不自动延长覆盖。
 - 程序检查日期、完整性、来源和价格关系，不能单靠接口请求成功证明上游价格绝对正确。行情失败保留原数据，报告携带采集错误，不静默提升旧缓存的可信度。
 
