@@ -312,6 +312,41 @@ test('均线开关重绘图表且切换标的保持正确口径', async ({ page,
   expect(chart.trend.indicator_contract.ma_windows).toEqual([5, 10, 20, 30, 60]);
 });
 
+test('自定义短期均线默认显示，中期命中固定周期时保留原开关和默认值', async ({ page, request }) => {
+  const path = '/api/v1/market/515880/research';
+  const snapshot: components['schemas']['ResearchSnapshot'] = await (
+    await request.get(path)
+  ).json();
+  const { trend, bars } = snapshot;
+  trend.strategy_parameters.fast_ma_window = 7;
+  trend.strategy_parameters.slow_ma_window = 60;
+  trend.metrics.strategy_fast_ma = 1.23456;
+  for (const bar of bars) {
+    bar.strategy_fast_ma = 1.23456;
+    bar.strategy_slow_ma = bar.ma60;
+  }
+  const previous = bars.at(-2);
+  const latest = bars.at(-1);
+  if (!previous || !latest) throw new Error('缺少合成日线');
+  previous.close = '2.00';
+  latest.close = '1.90';
+  await page.route('**' + path, (route) => route.fulfill({ json: snapshot }));
+  await page.goto('/targets/515880');
+  const group = page.getByRole('group', { name: '显示参考线' });
+  const custom = group.getByRole('checkbox', { name: 'MA7（规则短期）' });
+  await expect(custom).toBeChecked();
+  await expect(group.getByRole('checkbox', { name: /^MA60/ })).toHaveCount(1);
+  await expect(group.getByRole('checkbox', { name: 'MA60', exact: true })).not.toBeChecked();
+  await expect(page.getByText('1.2346', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: '当前趋势状态' }).getByText('-5.00%', { exact: true }),
+  ).toBeVisible();
+  await custom.press('Space');
+  await expect(custom).not.toBeChecked();
+  await page.getByText('均线与价格口径', { exact: true }).click();
+  await expect(page.getByText(/默认显示 MA5\/MA10\/MA20，MA30\/MA60 可按需开启/)).toBeVisible();
+});
+
 test('本地趋势预测手动生成三个周期，版本或标的变化后清除结果', async ({ page, request }) => {
   const calls: string[] = [];
   const writes: string[] = [];

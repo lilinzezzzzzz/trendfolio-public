@@ -4,23 +4,22 @@ import { useMemo, useState } from 'react';
 import type { KeyLevel, ResearchSnapshot, Trend } from '@/api/types';
 import { DataTable, type Column } from '@/components/data-table';
 import { EmptyState } from '@/components/query-state';
-import { Chart, type ChartZoomRequest } from '@/features/trends/components/chart';
-import {
-  getMovingAverageLines,
-  createPriceChartOptions,
-  createVolumeChartOptions,
-  type MAName,
-} from '@/features/trends/components/chart-options';
-import { marketTimestamp } from '@/lib/format';
+import { Chart, type ChartZoomRequest } from '@/components/charts/chart';
+import { formatSignedPercent, marketTimestamp } from '@/lib/format';
 
+import { getMovingAverageLines, standardMovingAverages, type MovingAverageLine } from '../daily';
+import { formatDailyPrice, formatDailyQuantity } from '../format';
+import { createPriceChartOptions, createVolumeChartOptions } from './chart-options';
 import styles from './market-evidence.module.css';
 
-const numberFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
-const price = (value: number | null) => (value == null ? '样本不足' : value.toFixed(4));
-const percent = (value: number | null) =>
-  value == null ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
-const quantity = (value: number | null) =>
-  value == null ? '样本不足' : numberFormat.format(value);
+const defaultLines = standardMovingAverages
+  .filter((line) => line.defaultVisible)
+  .map((line) => line.label)
+  .join('/');
+const optionalLines = standardMovingAverages
+  .filter((line) => !line.defaultVisible)
+  .map((line) => line.label)
+  .join('/');
 
 const RANGE_PRESETS = [
   { key: '1m', label: '近1月', bars: 22 },
@@ -38,13 +37,9 @@ function metric(trend: Trend, key: string): number | null {
 }
 
 export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
-  const [visibleMA, setVisibleMA] = useState<Partial<Record<MAName, boolean>>>({
-    ma5: true,
-    ma10: true,
-    ma20: true,
-    ma30: false,
-    ma60: false,
-  });
+  const [visibility, setVisibility] = useState<Partial<Record<MovingAverageLine['key'], boolean>>>(
+    {},
+  );
   const [showLevels, setShowLevels] = useState(true);
   const [rangeState, setRangeState] = useState<{
     revision: string;
@@ -55,7 +50,14 @@ export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
   const zoomRequest = rangeState.revision === snapshot.revision ? rangeState.zoom : null;
 
   const parameters = snapshot.trend.strategy_parameters;
-  const maLines = useMemo(() => getMovingAverageLines(parameters), [parameters]);
+  const maLines = useMemo(
+    () =>
+      getMovingAverageLines(parameters).map((line) => ({
+        ...line,
+        visible: visibility[line.key] ?? line.defaultVisible,
+      })),
+    [parameters, visibility],
+  );
   const rows = snapshot.bars;
   const trend = snapshot.trend;
   const keyLevels = trend.key_levels;
@@ -63,11 +65,11 @@ export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
     () =>
       createPriceChartOptions(
         rows,
-        maLines.filter((line) => visibleMA[line.key] ?? true),
+        maLines.filter((line) => line.visible),
         keyLevels,
         showLevels,
       ),
-    [rows, keyLevels, visibleMA, showLevels, maLines],
+    [rows, keyLevels, showLevels, maLines],
   );
   const volumeOption = useMemo(() => createVolumeChartOptions(rows), [rows]);
 
@@ -105,27 +107,31 @@ export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
       title: '区间最高价',
       cell: (row) => (
         <span className="cell-nowrap">
-          <strong>{price(row.high)}</strong>
+          <strong>{formatDailyPrice(row.high)}</strong>
           <small className="cell-note">{row.high_date ?? '—'}</small>
         </span>
       ),
     },
     {
       title: '距最高价',
-      cell: (row) => <span className="cell-nowrap emphasis">{percent(row.distance_high_pct)}</span>,
+      cell: (row) => (
+        <span className="cell-nowrap emphasis">{formatSignedPercent(row.distance_high_pct)}</span>
+      ),
     },
     {
       title: '区间最低价',
       cell: (row) => (
         <span className="cell-nowrap">
-          <strong>{price(row.low)}</strong>
+          <strong>{formatDailyPrice(row.low)}</strong>
           <small className="cell-note">{row.low_date ?? '—'}</small>
         </span>
       ),
     },
     {
       title: '距最低价',
-      cell: (row) => <span className="cell-nowrap emphasis">{percent(row.distance_low_pct)}</span>,
+      cell: (row) => (
+        <span className="cell-nowrap emphasis">{formatSignedPercent(row.distance_low_pct)}</span>
+      ),
     },
   ];
   const status = trend.market_status;
@@ -151,9 +157,9 @@ export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
                   {maLines.map((line) => (
                     <Checkbox
                       key={line.key}
-                      checked={visibleMA[line.key] ?? true}
+                      checked={line.visible}
                       onChange={(event) =>
-                        setVisibleMA((current) => ({
+                        setVisibility((current) => ({
                           ...current,
                           [line.key]: event.target.checked,
                         }))
@@ -215,15 +221,16 @@ export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
                     aria-hidden
                   />
                   <span>{line.label}</span>
-                  <strong className="emphasis">{price(metric(trend, line.key))}</strong>
+                  <strong className="emphasis">{formatDailyPrice(metric(trend, line.key))}</strong>
                 </span>
               ))}
             </div>
             <details className="disclosure meta">
               <summary>均线与价格口径</summary>
               <p>
-                默认显示 MA5/MA10/MA20，MA30/MA60 可按需开启；下方副图同步展示当日涨跌着色的成交量与
-                20 日均量。趋势分类使用 MA{parameters.fast_ma_window}/MA{parameters.slow_ma_window}
+                默认显示 {defaultLines}，{optionalLines}{' '}
+                可按需开启。下方副图同步展示当日涨跌着色的成交量与 20 日均量。趋势分类使用 MA
+                {parameters.fast_ma_window}/MA{parameters.slow_ma_window}
                 ；样本不足时不绘制对应均线。图中虚线为截至 {trend.data_as_of ?? '所示日期'}{' '}
                 的20日区间，随窗口更新。
               </p>
@@ -242,12 +249,12 @@ export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
             <div className={styles.tickerStrip}>
               <span className={styles.tickerItem}>
                 <span>最近已收盘日成交量</span>
-                <strong className="emphasis">{quantity(metric(trend, 'volume'))}</strong>
+                <strong className="emphasis">{formatDailyQuantity(metric(trend, 'volume'))}</strong>
               </span>
               <span className={styles.tickerItem}>
                 <span>此前20日均量</span>
                 <strong className="emphasis">
-                  {quantity(metric(trend, 'volume_mean20_prior'))}
+                  {formatDailyQuantity(metric(trend, 'volume_mean20_prior'))}
                 </strong>
               </span>
               <span className={styles.tickerItem}>

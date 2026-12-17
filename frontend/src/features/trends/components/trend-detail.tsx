@@ -10,7 +10,10 @@ import { Intraday } from '@/features/trends/components/intraday';
 import { MarketEvidence } from '@/features/trends/components/market-evidence';
 import { TargetResearch } from '@/features/trends/components/target-research';
 import { TrendForecast } from '@/features/trends/components/trend-forecast';
-import { direction, marketTimestamp } from '@/lib/format';
+import { direction, formatSignedPercent, marketTimestamp, numberToneClass } from '@/lib/format';
+
+import { dailyChangeRatio } from '../daily';
+import { directionToneClass, formatDailyPrice } from '../format';
 
 import badgeStyles from './trend-badge.module.css';
 import styles from './trend-detail.module.css';
@@ -19,12 +22,6 @@ function stateTone(state: string): 'up' | 'down' | 'flat' {
   if (state === 'uptrend') return 'up';
   if (state === 'downtrend') return 'down';
   return 'flat';
-}
-
-function directionToneClass(value: string): string {
-  if (value === 'up') return 'tone-up';
-  if (value === 'down') return 'tone-down';
-  return 'tone-flat';
 }
 
 export default function TrendDetail({
@@ -56,20 +53,7 @@ export default function TrendDetail({
   const previousBar = snapshot.bars.at(-2);
   const latestClose = latestBar ? Number(latestBar.close) : null;
   const previousClose = previousBar ? Number(previousBar.close) : null;
-  const dailyChangePct =
-    latestClose != null &&
-    previousClose != null &&
-    previousClose > 0 &&
-    Number.isFinite(latestClose) &&
-    Number.isFinite(previousClose)
-      ? ((latestClose - previousClose) / previousClose) * 100
-      : null;
-  const dailyTone =
-    dailyChangePct == null || dailyChangePct === 0
-      ? 'tone-flat'
-      : dailyChangePct > 0
-        ? 'tone-up'
-        : 'tone-down';
+  const change = dailyChangeRatio(latestClose, previousClose);
 
   const localForecast = (
     <TrendForecast
@@ -100,13 +84,10 @@ export default function TrendDetail({
           <div className={styles.kpiTile}>
             <span className={styles.kpiLabel}>最新前复权收盘</span>
             <div className={styles.kpiValue}>
-              <span>
-                {latestClose != null && Number.isFinite(latestClose) ? latestClose.toFixed(4) : '—'}
-              </span>
-              {dailyChangePct != null && (
-                <span className={`${styles.kpiDelta} ${dailyTone}`}>
-                  {dailyChangePct > 0 ? '+' : ''}
-                  {dailyChangePct.toFixed(2)}%
+              <span>{formatDailyPrice(latestClose, '—')}</span>
+              {change != null && (
+                <span className={`${styles.kpiDelta} ${numberToneClass(change)}`}>
+                  {formatSignedPercent(change * 100)}
                 </span>
               )}
             </div>

@@ -1,15 +1,9 @@
 import type { EChartsOption, LineSeriesOption } from 'echarts';
 
-import type { KeyLevel, ResearchSnapshot, StrategyParameters } from '@/api/types';
-
-export type MAName =
-  'ma5' | 'ma10' | 'ma20' | 'ma30' | 'ma60' | 'strategy_fast_ma' | 'strategy_slow_ma';
-
-export interface MovingAverageLine {
-  key: MAName;
-  label: string;
-  color: string;
-}
+import type { KeyLevel, ResearchSnapshot } from '@/api/types';
+import { escapeHtml } from '@/lib/html';
+import { dailyChangeRatio, type MovingAverageLine } from '../daily';
+import { formatDailyPrice, formatDailyQuantity } from '../format';
 
 const COLOR_UP = '#d43838';
 const COLOR_DOWN = '#0f8a6d';
@@ -20,14 +14,6 @@ const COLOR_SPLIT = '#edf2f7';
 const COLOR_LABEL = '#64748b';
 const COLOR_POINTER = '#94a3b8';
 
-const MA_LINES: MovingAverageLine[] = [
-  { key: 'ma5', label: 'MA5', color: '#8b5cf6' },
-  { key: 'ma10', label: 'MA10', color: '#d97706' },
-  { key: 'ma20', label: 'MA20', color: '#2563eb' },
-  { key: 'ma30', label: 'MA30', color: '#db2777' },
-  { key: 'ma60', label: 'MA60', color: '#0d9488' },
-];
-
 const DAILY_CHANGE_FORMAT = new Intl.NumberFormat('zh-CN', {
   style: 'percent',
   signDisplay: 'exceptZero',
@@ -35,21 +21,11 @@ const DAILY_CHANGE_FORMAT = new Intl.NumberFormat('zh-CN', {
   maximumFractionDigits: 2,
 });
 
-const NUMBER_FORMAT = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
-
 function formatCompactVolume(value: number): string {
   const abs = Math.abs(value);
   if (abs >= 1e8) return `${(value / 1e8).toFixed(2)}亿`;
   if (abs >= 1e4) return `${(value / 1e4).toFixed(0)}万`;
-  return NUMBER_FORMAT.format(value);
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+  return formatDailyQuantity(value, '—');
 }
 
 function isUpBar(bars: ResearchSnapshot['bars'], index: number): boolean {
@@ -95,25 +71,6 @@ const TOOLTIP_SURFACE = {
   extraCssText:
     'border-radius: 10px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10); backdrop-filter: blur(6px); font-variant-numeric: tabular-nums;',
 };
-
-export function getMovingAverageLines(parameters: StrategyParameters): MovingAverageLine[] {
-  const extra: MovingAverageLine[] = [];
-  if (parameters) {
-    if (![5, 10, 20, 30, 60].includes(parameters.fast_ma_window))
-      extra.push({
-        key: 'strategy_fast_ma',
-        label: `MA${parameters.fast_ma_window}（规则短期）`,
-        color: '#7c3aed',
-      });
-    if (![5, 10, 20, 30, 60].includes(parameters.slow_ma_window))
-      extra.push({
-        key: 'strategy_slow_ma',
-        label: `MA${parameters.slow_ma_window}（规则中期）`,
-        color: '#0891b2',
-      });
-  }
-  return [...MA_LINES, ...extra];
-}
 
 export function createPriceChartOptions(
   bars: ResearchSnapshot['bars'],
@@ -174,16 +131,10 @@ export function createPriceChartOptions(
         const high = Number(bar.high);
         const volume = Number(bar.volume);
         const prevClose = Number(bars[index - 1]?.close);
-        const change = prevClose > 0 ? (close - prevClose) / prevClose : Number.NaN;
-        const hasChange = prevClose > 0 && Number.isFinite(change);
-        const changeText = hasChange ? DAILY_CHANGE_FORMAT.format(change) : '—';
-        const changeColor = !hasChange
-          ? COLOR_LABEL
-          : change > 0
-            ? COLOR_UP
-            : change < 0
-              ? COLOR_DOWN
-              : COLOR_LABEL;
+        const change = dailyChangeRatio(close, prevClose);
+        const changeText = change == null ? '—' : DAILY_CHANGE_FORMAT.format(change);
+        const changeColor =
+          change == null || change === 0 ? COLOR_LABEL : change > 0 ? COLOR_UP : COLOR_DOWN;
 
         const row = (label: string, value: string, color?: string, dot?: string) =>
           `<div style="display:flex;justify-content:space-between;align-items:center;gap:18px;line-height:1.7">` +
@@ -199,7 +150,7 @@ export function createPriceChartOptions(
           .map((line) => {
             const val = bar[line.key];
             if (typeof val !== 'number' || !Number.isFinite(val)) return '';
-            return row(line.label, val.toFixed(4), '#0f172a', line.color);
+            return row(line.label, formatDailyPrice(val, '—'), '#0f172a', line.color);
           })
           .filter(Boolean)
           .join('');
@@ -207,12 +158,12 @@ export function createPriceChartOptions(
         return (
           `<div style="min-width:176px">` +
           `<div style="font-weight:700;color:#0f172a;margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid #edf2f7">${escapeHtml(bar.trade_date)}</div>` +
-          row('开盘价', open.toFixed(4)) +
-          row('收盘价', close.toFixed(4), changeColor) +
-          row('最高价', high.toFixed(4)) +
-          row('最低价', low.toFixed(4)) +
+          row('开盘价', formatDailyPrice(open, '—')) +
+          row('收盘价', formatDailyPrice(close, '—'), changeColor) +
+          row('最高价', formatDailyPrice(high, '—')) +
+          row('最低价', formatDailyPrice(low, '—')) +
           row('涨跌幅', changeText, changeColor) +
-          row('成交量', Number.isFinite(volume) ? NUMBER_FORMAT.format(volume) : '—') +
+          row('成交量', formatDailyQuantity(volume, '—')) +
           (maRows
             ? `<div style="margin-top:5px;padding-top:5px;border-top:1px solid #edf2f7">${maRows}</div>`
             : '') +
@@ -309,7 +260,7 @@ export function createPriceChartOptions(
           precision: 4,
           lineStyle: { type: 'dashed', color: '#64748b', width: 1 },
           label: {
-            formatter: (params) => `${params.name} ${Number(params.value).toFixed(4)}`,
+            formatter: (params) => `${params.name} ${formatDailyPrice(Number(params.value), '—')}`,
             position: 'insideStartTop',
             fontSize: 10,
             color: '#475569',
@@ -381,12 +332,8 @@ export function createVolumeChartOptions(bars: ResearchSnapshot['bars']): EChart
         return (
           `<div style="min-width:176px">` +
           `<div style="font-weight:700;color:#0f172a;margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid #edf2f7">${escapeHtml(bar.trade_date)}</div>` +
-          row(
-            '日成交量',
-            Number.isFinite(vol) ? NUMBER_FORMAT.format(vol) : '—',
-            up ? COLOR_UP : COLOR_DOWN,
-          ) +
-          row('此前20日均量', typeof mean === 'number' ? NUMBER_FORMAT.format(mean) : '样本不足') +
+          row('日成交量', formatDailyQuantity(vol, '—'), up ? COLOR_UP : COLOR_DOWN) +
+          row('此前20日均量', formatDailyQuantity(mean)) +
           row('相对均量', ratio == null ? '—' : `${ratio.toFixed(2)}倍`) +
           `</div>`
         );

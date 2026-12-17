@@ -1,21 +1,7 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier.startsWith('@/api/'))
-      return next(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context);
-    if (
-      context.parentURL?.endsWith('.ts') &&
-      specifier.startsWith('.') &&
-      !specifier.endsWith('.ts')
-    ) {
-      return next(`${specifier}.ts`, context);
-    }
-    return next(specifier, context);
-  },
-});
+import './register-test-typescript.mjs';
 
 globalThis.__APPLICATION_INFO__ = { title: 'Trendfolio', version: '0.1.0' };
 

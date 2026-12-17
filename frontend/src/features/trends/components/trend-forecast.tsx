@@ -8,11 +8,11 @@ import type { ResearchSnapshot, TrendForecast as Forecast } from '@/api/types';
 import { Section } from '@/components/content-section';
 import { Feedback } from '@/components/feedback-message';
 import { Failure } from '@/components/query-state';
+import { formatSignedPercent } from '@/lib/format';
+
+import { directionToneClass, forecastDirectionLabels } from '../format';
 import badgeStyles from './trend-badge.module.css';
 import styles from './trend-forecast.module.css';
-
-const signed = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
-const labels = { up: '偏上行', down: '偏下行', flat: '偏平稳' };
 
 function RangeIndicator({
   low,
@@ -107,8 +107,7 @@ export function TrendForecast({
           <div className="forecast-grid">
             {result.horizons.map((item) => {
               const tone = item.direction;
-              const valueTone =
-                tone === 'up' ? 'tone-up' : tone === 'down' ? 'tone-down' : 'tone-flat';
+              const valueTone = directionToneClass(tone);
               const hasRange = item.reference_low_pct != null && item.reference_high_pct != null;
               return (
                 <article
@@ -120,12 +119,12 @@ export function TrendForecast({
                   <div className="section-heading">
                     <h3 className={styles.title}>未来 {item.horizon_days} 个交易日</h3>
                     <span className={badgeStyles.badge} data-tone={tone}>
-                      {labels[item.direction]}
+                      {forecastDirectionLabels[tone]}
                     </span>
                   </div>
                   <div className={styles.metricBlock}>
                     <p className={`${styles.value} ${valueTone}`}>
-                      {signed(item.projected_return_pct)}
+                      {formatSignedPercent(item.projected_return_pct)}
                     </p>
                     <p className="meta">预期涨跌幅</p>
                   </div>
@@ -134,7 +133,7 @@ export function TrendForecast({
                     <dd>
                       {!hasRange
                         ? '历史样本不足'
-                        : `${signed(item.reference_low_pct!)} ～ ${signed(item.reference_high_pct!)}`}
+                        : `${formatSignedPercent(item.reference_low_pct!)} ～ ${formatSignedPercent(item.reference_high_pct!)}`}
                     </dd>
                     {hasRange && (
                       <RangeIndicator

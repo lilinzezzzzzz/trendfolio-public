@@ -1,15 +1,8 @@
 import type { EChartsOption } from 'echarts';
 
+import { escapeHtml } from '@/lib/html';
 import { formatSignedPercent, isFiniteNumber } from './format';
 import type { ReportChartData } from './types';
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 export function buildReportChartOption(chart: ReportChartData): EChartsOption | null {
   const seriesNames = chart.series ?? [];
@@ -133,7 +126,7 @@ export function buildReportChartOption(chart: ReportChartData): EChartsOption | 
       axisLabel: {
         color: '#64748b',
         fontSize: 11,
-        formatter: (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(2)}%`,
+        formatter: (value: number) => formatSignedPercent(value),
       },
       splitLine: { lineStyle: { color: '#eef2f6' } },
     },

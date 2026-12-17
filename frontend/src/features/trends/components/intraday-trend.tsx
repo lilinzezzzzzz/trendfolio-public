@@ -2,15 +2,13 @@ import type { EChartsOption } from 'echarts';
 import { useMemo, useState } from 'react';
 import type { IntradayReport } from '@/api/intraday';
 import { DataTable } from '@/components/data-table';
-import { Chart } from './chart';
-import { fmt, range, yi } from './intraday-format';
+import { Chart } from '@/components/charts/chart';
+import { fmt, pct, price, range, ratio, yi } from './intraday-format';
 import styles from './intraday.module.css';
 
 type Trend = NonNullable<IntradayReport['trend']>;
 type Period = Trend['periods'][string];
 type PriceRow = Period & { label: string };
-const pct = (v?: number | null) => fmt(v, 2, '%');
-const price = (v?: number | null) => fmt(v, 3);
 const change = (row: Period) => pct(row.change_bp == null ? null : row.change_bp / 100);
 
 function priceChart(path: Trend['path']): EChartsOption {
@@ -173,7 +171,7 @@ function SessionPath({ trend, day }: { trend: Trend; day: Period }) {
             columns={[
               { title: '窗口', rowHeader: true, cell: range },
               { title: '成交量（亿份）', cell: (r) => yi(r.volume_shares) },
-              { title: '环比', cell: (r) => fmt(r.local_ratio, 2, '×') },
+              { title: '环比', cell: (r) => ratio(r.local_ratio) },
               { title: '涨跌（基点）', cell: (r) => fmt(r.change_bp) },
               { title: '收价', cell: (r) => price(r.close) },
               { title: '当时累计 VWAP', cell: (r) => fmt(r.vwap, 5) },
@@ -239,12 +237,11 @@ function PriceTable({ rows }: { rows: PriceRow[] }) {
         },
         {
           title: '环比前窗',
-          cell: (r) => r.local_gap ?? [fmt(r.local_ratio, 2, '×'), r.local_label].join(' '),
+          cell: (r) => r.local_gap ?? [ratio(r.local_ratio), r.local_label].join(' '),
         },
         {
           title: '昨日同窗',
-          cell: (r) =>
-            r.yesterday_gap ?? [fmt(r.yesterday_ratio, 2, '×'), r.yesterday_label].join(' '),
+          cell: (r) => r.yesterday_gap ?? [ratio(r.yesterday_ratio), r.yesterday_label].join(' '),
         },
       ]}
     />

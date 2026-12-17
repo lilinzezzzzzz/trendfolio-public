@@ -26,6 +26,7 @@ import { useTargetAgentTask } from '@/features/chat/use-project-agent-task';
 import { marketTimestamp } from '@/lib/format';
 import type { components } from '@/types/api.generated';
 
+import { forecastDirectionLabels } from '../format';
 import badgeStyles from './trend-badge.module.css';
 import styles from './target-research.module.css';
 
@@ -39,8 +40,6 @@ const statusLabels = {
   cancelled: '研究已取消',
   interrupted: '研究已中断',
 };
-
-const directions = { up: '偏上行', down: '偏下行', flat: '偏平稳' };
 
 function EvidenceReview({ evidence }: { evidence: TargetResearchEvidence }) {
   const lastBar = evidence.qfq.at(-1);
@@ -106,7 +105,7 @@ function ScenarioCard({
       <div className="section-heading">
         <h4>{title}</h4>
         <span className={badgeStyles.badge} data-tone={scenario.direction}>
-          {directions[scenario.direction]}
+          {forecastDirectionLabels[scenario.direction]}
         </span>
       </div>
       <dl className={styles.scenarioMeta}>

@@ -4,7 +4,7 @@ import type { IntradayArchive, IntradayReport } from '@/api/intraday';
 import { DataTable } from '@/components/data-table';
 import { marketTimestamp } from '@/lib/format';
 
-import { fmt, range, yi } from './intraday-format';
+import { fmt, pct, price, range, ratio, yi } from './intraday-format';
 import { TrendOverview } from './intraday-trend';
 import styles from './intraday.module.css';
 
@@ -15,7 +15,7 @@ function Distribution({ period, size }: { period?: Period; size: number }) {
   return (
     <>
       <strong>
-        {fmt(period.relative_volume, 2, '×')} · {fmt(period.percentile_pct, 1, '%')}
+        {ratio(period.relative_volume)} · {fmt(period.percentile_pct, 1, '%')}
       </strong>
       <div className="meta">
         {period.valid_count}/{size} 日 · 中位 {yi(period.median_volume_shares)} ·{' '}
@@ -127,7 +127,7 @@ export function Metrics({ report }: { report: IntradayReport }) {
       <h4>连续量能 · 半场开盘起每 5 分钟</h4>
       <p>
         {latest
-          ? `${range(latest)} · ${latest.reason ?? latest.level ?? '前三窗基准不足'}${latest.high_pullback ? ' · 高量缩量' : ''} · 基准 ${yi(latest.baseline_shares)} 亿份 · 相对基准 ${fmt(latest.baseline_ratio, 2, '×')}`
+          ? `${range(latest)} · ${latest.reason ?? latest.level ?? '前三窗基准不足'}${latest.high_pullback ? ' · 高量缩量' : ''} · 基准 ${yi(latest.baseline_shares)} 亿份 · 相对基准 ${ratio(latest.baseline_ratio)}`
           : '本半场尚无完整 5 分钟窗'}
       </p>
       {latest && (
@@ -143,15 +143,15 @@ export function Metrics({ report }: { report: IntradayReport }) {
               { title: '亿份', cell: (r) => yi(r.volume_shares) },
               {
                 title: '环比',
-                cell: (r) => [fmt(r.local_ratio, 2, '×'), r.local_label, r.sequence].join(' '),
+                cell: (r) => [ratio(r.local_ratio), r.local_label, r.sequence].join(' '),
               },
               {
                 title: '较昨日',
                 cell: (r) =>
-                  r.yesterday_gap ?? [fmt(r.yesterday_ratio, 2, '×'), r.yesterday_label].join(' '),
+                  r.yesterday_gap ?? [ratio(r.yesterday_ratio), r.yesterday_label].join(' '),
               },
               { title: '基准（亿份）', cell: (r) => yi(r.baseline_shares) },
-              { title: '相对基准', cell: (r) => fmt(r.baseline_ratio, 2, '×') },
+              { title: '相对基准', cell: (r) => ratio(r.baseline_ratio) },
               {
                 title: '水平',
                 cell: (r) =>
@@ -178,7 +178,7 @@ export function Metrics({ report }: { report: IntradayReport }) {
           { title: '5 分钟窗', cell: range, rowHeader: true },
           { title: '主动买', cell: (r) => yi(r.buy_cny) },
           { title: '主动卖', cell: (r) => yi(r.sell_cny) },
-          { title: '买占比', cell: (r) => r.reason ?? fmt(r.buy_ratio_pct, 2, '%') },
+          { title: '买占比', cell: (r) => r.reason ?? pct(r.buy_ratio_pct) },
           { title: '净额', cell: (r) => yi(r.net_amount_cny) },
         ]}
       />
@@ -196,11 +196,11 @@ export function Metrics({ report }: { report: IntradayReport }) {
             <span>
               70% 密集区
               {p.value_area_low != null
-                ? fmt(p.value_area_low, 3) + '–' + fmt(p.value_area_high, 3) + ' 元'
+                ? price(p.value_area_low) + '–' + price(p.value_area_high) + ' 元'
                 : '待核实'}
             </span>
             <span className="meta">
-              {p.sessions[0]} 至 {p.sessions.at(-1)} · 覆盖 {fmt(p.value_area_coverage_pct, 2, '%')}
+              {p.sessions[0]} 至 {p.sessions.at(-1)} · 覆盖 {pct(p.value_area_coverage_pct)}
             </span>
             {p.sessions.length < p.days && <span>交易日历不足 {p.days} 日</span>}
             {Object.keys(p.gaps).length > 0 && (
@@ -282,7 +282,7 @@ function OrderBook({ point }: { point: IntradayArchive['quotes'][number] }) {
           </span>
         </div>
         <div className={styles.tile}>
-          <strong>委比 {fmt(point.order_book_imbalance_pct, 2, '%')}</strong>
+          <strong>委比 {pct(point.order_book_imbalance_pct)}</strong>
           <span>
             买盘 {fmt(point.bid_total_lots, 0, ' 手')} · 卖盘 {fmt(point.ask_total_lots, 0, ' 手')}
           </span>
@@ -296,9 +296,9 @@ function OrderBook({ point }: { point: IntradayArchive['quotes'][number] }) {
         showFooter={false}
         columns={[
           { title: '档位', accessor: 'level', rowHeader: true },
-          { title: '买价', cell: (r) => fmt(r.bid?.price, 3) },
+          { title: '买价', cell: (r) => price(r.bid?.price) },
           { title: '买量（手）', cell: (r) => fmt(r.bid?.lots, 0) },
-          { title: '卖价', cell: (r) => fmt(r.ask?.price, 3) },
+          { title: '卖价', cell: (r) => price(r.ask?.price) },
           { title: '卖量（手）', cell: (r) => fmt(r.ask?.lots, 0) },
         ]}
       />

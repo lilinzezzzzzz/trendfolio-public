@@ -1,5 +1,7 @@
 import type { TagColor } from '@douyinfe/semi-ui/lib/es/tag';
 
+import { formatSignedPercent as signedPercent } from '@/lib/format';
+
 import type { ReportTone, VolumeRatioThresholds } from './types';
 
 export const SESSION_LABELS = {
@@ -13,9 +15,7 @@ export function isFiniteNumber(value: unknown): value is number {
 }
 
 export function formatSignedPercent(value: number | null | undefined): string {
-  if (!isFiniteNumber(value)) return '待核实';
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
+  return signedPercent(value, '待核实');
 }
 
 export function formatPrice(value: number | null | undefined): string {
@@ -43,15 +43,15 @@ export function formatShares(value: number | null | undefined): string {
 export function formatCnySigned(value: number | null | undefined): string {
   if (!isFiniteNumber(value)) return '待核实';
   const sign = value > 0 ? '+' : value < 0 ? '-' : '';
-  const abs = Math.abs(value);
-  if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)} 亿`;
-  if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(0)} 万`;
-  return `${sign}${Math.round(abs)} 元`;
+  return sign + formatCnyMagnitude(Math.abs(value));
 }
 
 export function formatCnyUnsigned(value: number | null | undefined): string {
   if (!isFiniteNumber(value)) return '待核实';
-  const abs = Math.abs(value);
+  return formatCnyMagnitude(Math.abs(value));
+}
+
+function formatCnyMagnitude(abs: number): string {
   if (abs >= 1e8) return `${(abs / 1e8).toFixed(2)} 亿`;
   if (abs >= 1e4) return `${(abs / 1e4).toFixed(0)} 万`;
   return `${Math.round(abs)} 元`;

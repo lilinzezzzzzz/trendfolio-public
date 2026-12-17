@@ -3,7 +3,8 @@ import { Banner, Tag } from '@douyinfe/semi-ui';
 
 import { Section } from '@/components/content-section';
 import { DataTable, type Column } from '@/components/data-table';
-import { Chart } from '@/features/trends/components/chart';
+import { Chart } from '@/components/charts/chart';
+import { numberToneClass } from '@/lib/format';
 
 import { buildReportChartOption } from './chart-option';
 import {
@@ -78,11 +79,6 @@ interface LeverageRow {
   key: string;
   name: string;
   item: LeverageItem;
-}
-
-function toneTextClass(value: number | null | undefined): string {
-  if (!isFiniteNumber(value) || value === 0) return 'tone-flat';
-  return value > 0 ? 'tone-up' : 'tone-down';
 }
 
 function metricToneClass(tone?: ReportTone): string | undefined {
@@ -171,7 +167,7 @@ function buildIndicatorColumns(includeLocal: boolean): Column<IndicatorRow>[] {
                   {item.trend}
                 </Tag>
               )}
-              <span className={toneTextClass(item.return_pct)}>
+              <span className={numberToneClass(item.return_pct)}>
                 {formatSignedPercent(item.return_pct)}
               </span>
             </span>
@@ -282,7 +278,7 @@ function buildIndicatorColumns(includeLocal: boolean): Column<IndicatorRow>[] {
           if (isFiniteNumber(tdxNet)) subParts.push(`TDX ${formatCnySigned(tdxNet)}`);
           return (
             <div>
-              <span className={`${styles.cellPrimary} ${toneTextClass(mainCny)}`}>
+              <span className={`${styles.cellPrimary} ${numberToneClass(mainCny)}`}>
                 {`主力 ${formatCnySigned(mainCny)}`}
               </span>
               {subParts.length > 0 && (
@@ -293,7 +289,7 @@ function buildIndicatorColumns(includeLocal: boolean): Column<IndicatorRow>[] {
         }
         if (isFiniteNumber(tdxNet)) {
           return (
-            <span className={`${styles.cellPrimary} ${toneTextClass(tdxNet)}`}>
+            <span className={`${styles.cellPrimary} ${numberToneClass(tdxNet)}`}>
               {`TDX ${formatCnySigned(tdxNet)}`}
             </span>
           );
