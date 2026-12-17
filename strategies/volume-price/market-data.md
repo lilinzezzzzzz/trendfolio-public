@@ -70,7 +70,7 @@ sh backend/entrypoints/research.sh volume-price --symbol <ETF代码> --date <YYY
 
 - **上一交易日分钟行情。** 优先复用本地留存的同源原始行情，按需从相同接口补取。按冻结交易日历确定上一交易日，核对实际返回日期、同一时段和[成交充分性](#资料闸门)。[AKShare ETF 分时接口](https://akshare.akfamily.xyz/data/fund/fund_public.html)
 
-应用午间入口按配置保存单点快照。东方财富快照取当日上午返回的最新分钟收价，新浪快照取报价时点的价格。单点快照只覆盖该时点，连续窗口的量价需要由完整分钟行情核对。[应用来源配置](../../../docs/technical/configuration.md#行情数据源与接口) · [午间缓存和盘中取数边界](../../../docs/technical/research-context.md#盘中研究的实现边界)
+应用午间入口按配置保存单点快照。东方财富快照取当日上午返回的最新分钟收价，新浪快照取报价时点的价格。单点快照只覆盖该时点，连续窗口的量价需要由完整分钟行情核对。[应用来源配置](../../docs/technical/configuration.md#行情数据源与接口) · [午间缓存和盘中取数边界](../../docs/technical/research-context.md#盘中研究的实现边界)
 
 ### 午间复盘取数
 
@@ -100,7 +100,7 @@ sh backend/entrypoints/research.sh volume-price --symbol <ETF代码> --date <YYY
 
 按交易所、标的和适用日期核对北京时间交易时段。分钟窗口统一按分钟结束时间取左开右闭，使用判断时已经可得且确认完成的分钟线。开盘和收盘集合竞价单列，连续竞价的量能比较和成交均价剔除竞价成交与午休。数据源若无法分离竞价或无法核实分钟是否完成，将受影响窗口标为「待核实」，并按资料闸门判断能否使用其余窗口。记录来源、实际覆盖区间、获取时间、时区、复权口径、量能原单位及每单位对应的份数。交易时段按当期交易所规则核对。[上交所交易规则](https://www.sse.com.cn/lawandrules/sselawsrules2025/stocks/exchange/c/c_20260424_10816482.shtml) · [深交所交易规则](https://www.szse.cn/lawrules/rule/trade/current/t20260424_620190.html)
 
-盘中价位与收价统一用 raw。引用日线支撑或压力时，从冻结资料中读取对应交易日的 raw 价格，记录日期和价位依据。遇已生效的分红、拆分或折算，核对生效日和价格的可比性。缺少可比价位时，将相关比较记为「待核实」。qfq 周线、均线及波段结构用于趋势背景。[项目数据口径](../../../docs/technical/data-contract.md)
+盘中价位与收价统一用 raw。引用日线支撑或压力时，从冻结资料中读取对应交易日的 raw 价格，记录日期和价位依据。遇已生效的分红、拆分或折算，核对生效日和价格的可比性。缺少可比价位时，将相关比较记为「待核实」。qfq 周线、均线及波段结构用于趋势背景。[项目数据口径](../../docs/technical/data-contract.md)
 
 | 用途                               | 比较价格                                                                                                                          |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -110,7 +110,7 @@ sh backend/entrypoints/research.sh volume-price --symbol <ETF代码> --date <YYY
 
 ### 资料闸门
 
-- **日历与日线。** 当前分析匹配该标的的 `material_inventory.materials[]`，要求 `state == "reusable"` 且 `analysis_ready`、`calendar_ready` 均为真。另要求 `trends[].market_status.status == "ready"`，且 `data_as_of` 覆盖 `expected_session`。历史复盘按[目标证据截止](#历史复盘的证据截止)核对目标日覆盖和最后可用交易日。两种情形均核对 raw 和 qfq 的适用日、样本完整性、来源及采集批次，两套日线的日期、来源和批次须一致。当日收盘价从北京时间 15:15 起核验，全天量额按[独立口径](#收盘价与全天量额)核对。[日线指标与数据状态](../../../docs/technical/trend-analysis.md#状态含义)
+- **日历与日线。** 当前分析匹配该标的的 `material_inventory.materials[]`，要求 `state == "reusable"` 且 `analysis_ready`、`calendar_ready` 均为真。另要求 `trends[].market_status.status == "ready"`，且 `data_as_of` 覆盖 `expected_session`。历史复盘按[目标证据截止](#历史复盘的证据截止)核对目标日覆盖和最后可用交易日。两种情形均核对 raw 和 qfq 的适用日、样本完整性、来源及采集批次，两套日线的日期、来源和批次须一致。当日收盘价从北京时间 15:15 起核验，全天量额按[独立口径](#收盘价与全天量额)核对。[日线指标与数据状态](../../docs/technical/trend-analysis.md#状态含义)
 - **分钟与关键价位。** 先写明所需的覆盖区间，核对原始分钟行情，记录起止、时段及缺失分钟。快照只提供对应时点的价格。指标字段见[盘中指标口径](#盘中指标查询)与[盘后纯指标规范](post-close.md)。
 - **窗口成交充分性。** 对用于判断的每个分时窗口登记分钟数、正成交分钟数、零成交分钟占比和成交额。试行底线为成交额大于零、至少两分钟有成交且零成交分钟不超过一半。只有逐笔数据才可数成交笔数。标的另有最低成交额或最大相对买卖价差要求时，须在观察前冻结数值及依据；相对价差取同刻买卖价差除以中间价。有报价时记录价差，若已设限但无法核实，或任一门槛未过，该窗口待核实。上一交易日的同窗使用同样门槛。 单分钟高低收可用于标记首次破位或收复时点。单分钟主动成交只作辅助，不能作为独立的[自然阶段](signal-evidence.md#自然阶段的选取)确认交易信号。
 - **资料缺口。** 日历、日线或分钟证据有缺口时，将受影响的比较或走势判断标为「待核实」，注明具体范围及影响。上一交易日同窗不完整或不可比、局部基准不适用或资金证据缺失时，分别标明对应项。已独立核实的价格、成交与已收盘结构可按其证据范围报告。
@@ -191,13 +191,13 @@ sh backend/entrypoints/research.sh volume-price --symbol <ETF代码> --date <YYY
 
 - **成交份数。** 当日累计量直接读 `metrics.trend.periods.since_open.volume_shares`。历史同窗取 `results.historical_volume` 或附件 `report.windows` 中相应窗口的 `samples[交易日].volume_shares`，逐日检查 `reason` 与覆盖。统一使用连续竞价，剔除开盘、收盘集合竞价及盘后成交。不得用含竞价的日线全天量填补缺段。
 - **份额记录。** `fund_shares.observations[统计日]` 按版本保留交易所、原值、单位、换算后份数、披露时间（未知时为空）和取得时间。缺口见 `fund_shares.gaps`。日终补充附件仍可查 `exchange_disclosures.fund_shares`。统计日不能证明实际披露时间。
-- **读取换手率。** 两套结果均在 `windows.since_open` 和同半场 `5m`、`15m`、`30m`、`60m` 中提供 `current`、`samples` 及 `periods.5d`、`periods.20d`。换手率 `turnover_pct` 和中位数 `median_turnover_pct` 按百分数输出，倍数与分位分别为 `relative_turnover` 和 `percentile_pct`。按[采集参数](../../../docs/guides/agent-workflow.md#盘中量价与历史回看)传入波段起点和确认时点后，读取 `swing.segments` 与 `swing.turnover_pct`。首分钟开价至末分钟收价的涨跌幅单列为 `change_pct`。
+- **读取换手率。** 两套结果均在 `windows.since_open` 和同半场 `5m`、`15m`、`30m`、`60m` 中提供 `current`、`samples` 及 `periods.5d`、`periods.20d`。换手率 `turnover_pct` 和中位数 `median_turnover_pct` 按百分数输出，倍数与分位分别为 `relative_turnover` 和 `percentile_pct`。按[采集参数](../../docs/guides/agent-workflow.md#盘中量价与历史回看)传入波段起点和确认时点后，读取 `swing.segments` 与 `swing.turnover_pct`。首分钟开价至末分钟收价的涨跌幅单列为 `change_pct`。
 - **波段明细。** 仅在[起点与确认时间](signal-evidence.md#波段阶段与切换)都能核实时传入，满足 `start ≤ confirmed_at ≤ end`。按交易日核对 `swing.segments` 中的 `start_minute`、`end_minute`、`minute_count`、`volume_shares`、`denominator` 和 `turnover_pct`。起止分钟均计入。每个交易日的 `as_of` 分母按该日所覆盖的末分钟选取，估算逐日取前一交易日份额。核对 `swing.gaps` 后再做[跨日分段比较](signal-evidence.md#跨日分段比较)。
 - **截止与缺口。** 不用观察日最终份额或更晚统计日的份额回填盘中。份额变化较大时降低换手率权重。两套均无有效值、分母非正、单位不明、跨拆分或折算不可比、成交量未通过[资料闸门](#资料闸门)时，受影响项标「待核实」，沿用可比成交量判断。估算不能补齐缺失分钟或未形成的窗口。
 
 ### 日线放量与缩量
 
-优先读取对应交易日的 `volume_ratio20`。其口径为该日最终全天成交量除以此前 20 个已收盘交易日同口径的平均全天成交量。按[收盘价与全天量额](#收盘价与全天量额)核对分子和历史样本覆盖的交易阶段。全天量无法核实或样本不足时，全天量比记为「待核实」。分母中的均量不含该日。倍数大于 1 表示成交增加，小于 1 表示成交减少，等于 1 表示和基准持平。量价标签按变化是否明显作定性判断。[日线指标口径](../../../docs/technical/trend-analysis.md#日线指标)
+优先读取对应交易日的 `volume_ratio20`。其口径为该日最终全天成交量除以此前 20 个已收盘交易日同口径的平均全天成交量。按[收盘价与全天量额](#收盘价与全天量额)核对分子和历史样本覆盖的交易阶段。全天量无法核实或样本不足时，全天量比记为「待核实」。分母中的均量不含该日。倍数大于 1 表示成交增加，小于 1 表示成交减少，等于 1 表示和基准持平。量价标签按变化是否明显作定性判断。[日线指标口径](../../docs/technical/trend-analysis.md#日线指标)
 
 ### 分时放量与缩量
 

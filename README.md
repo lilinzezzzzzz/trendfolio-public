@@ -48,8 +48,8 @@ sh entrypoints/service.sh run      # 前台运行，Ctrl+C 停止
 
 在有权读取仓库和运行终端命令的 Codex 项目会话里，直接给出 ETF 代码和问题。
 
-- 「复盘 588170 今天上午的量价」会按[量价策略](strategies/analysis/volume-price/README.md)采集分钟行情，说明截至午间的量价变化。
-- 「预测 588170 未来一周的走势」会按[趋势预测策略](strategies/analysis/trend-forecast/README.md)记录判断和失效条件。到期后可再问「验证上周对 588170 的预测」，验证结果单独留档。
+- 「复盘 588170 今天上午的量价」会按[量价策略](strategies/volume-price/README.md)采集分钟行情，说明截至午间的量价变化。
+- 「预测 588170 未来一周的走势」会按[趋势预测策略](strategies/trend-forecast/README.md)记录判断和失效条件。到期后可再问「验证上周对 588170 的预测」，验证结果单独留档。
 
 在[本地设置](http://127.0.0.1:8000/settings)启用「本机 Codex」后，可在网页[新建或继续对话](docs/guides/agent-workflow.md#codex-对话)。网页对话使用受限文本模式。需要运行研究命令时，可在 Codex App 中打开同一会话。
 

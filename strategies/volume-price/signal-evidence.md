@@ -62,7 +62,7 @@
 
 ### 取数与截止
 
-- **日线**优先复用标的中心「趋势与预测 → 行情与指标」背后的研究快照。按[日线指标与趋势预测](../../../docs/technical/trend-analysis.md#读取与留档)读取 `bars`、`trend.key_levels` 和 `trend.market_status`。[行情与指标](../../../frontend/src/features/trends/components/market-evidence.tsx)展示已收盘前复权日线、均线、成交量及 20/60 日高低点。仅在缺少对应字段时从同批日线补取 5 日高低点。网页距高低点的百分比以最新收盘价为基准，盘中需要的是当前完整分钟收价距多日高低点的百分比，区别于 `since_open` 的日内距离。
+- **日线**优先复用标的中心「趋势与预测 → 行情与指标」背后的研究快照。按[日线指标与趋势预测](../../docs/technical/trend-analysis.md#读取与留档)读取 `bars`、`trend.key_levels` 和 `trend.market_status`。[行情与指标](../../frontend/src/features/trends/components/market-evidence.tsx)展示已收盘前复权日线、均线、成交量及 20/60 日高低点。仅在缺少对应字段时从同批日线补取 5 日高低点。网页距高低点的百分比以最新收盘价为基准，盘中需要的是当前完整分钟收价距多日高低点的百分比，区别于 `since_open` 的日内距离。
 - **历史复盘**按[历史证据截止](market-data.md#历史复盘的证据截止)绑定目标上下文，从 `market_evidence_file` 的 `daily_evidence[代码]` 读取完整序列。主上下文最近 5 条日线不足以计算 20 日指标。回看过去的窗口时，不套用今天网页上的区间线、后续修订或当日最终高低点。
 - **分钟线**按[资料闸门](market-data.md#资料闸门)核对同源未复权分钟、成交充分性和份额口径。优先复用冻结分钟及可核实缓存，按需补取缺失交易日，记录来源、取得时间与缺口。网页的此前 20 日均量是全天统计，不能代替盘中同窗中位数。仅有昨日对照时不能代表多日分布。
 

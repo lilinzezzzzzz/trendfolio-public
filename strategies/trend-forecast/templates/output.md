@@ -7,10 +7,10 @@
 按本次笔记的 `request_id` 新建 `private/trend-forecast/<标的代码>/<request_id>/`。在项目根目录运行下方命令，`report_data` 为本次 JSON 的路径，`report_dir` 为已建立的报告目录。生成脚本只创建新文件。
 
 ```bash
-node strategies/analysis/trend-forecast/templates/render-report.mjs "$report_data" "$report_dir/report.html"
+node strategies/trend-forecast/templates/render-report.mjs "$report_data" "$report_dir/report.html"
 ```
 
-在浏览器打开报告，核对期限、情景或复核判定、证据版本及资料来源。通过 `note` 留档，正文写入报告和证据相对于项目根的路径。预测保存为 `analysis`，验证保存为 `review`，可定位原记录时引用原预测。对话中给出结论和 HTML 链接。[笔记留档](../../../../docs/guides/agent-workflow.md#研究笔记与待执行计划)
+在浏览器打开报告，核对期限、情景或复核判定、证据版本及资料来源。通过 `note` 留档，正文写入报告和证据相对于项目根的路径。预测保存为 `analysis`，验证保存为 `review`，可定位原记录时引用原预测。对话中给出结论和 HTML 链接。[笔记留档](../../../docs/guides/agent-workflow.md#研究笔记与待执行计划)
 
 ## 共用字段
 

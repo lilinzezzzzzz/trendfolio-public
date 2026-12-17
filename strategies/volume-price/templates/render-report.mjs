@@ -1,5 +1,5 @@
-import { access, link, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { link, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const sessions = ['intraday', 'midday', 'close'];
@@ -9,7 +9,7 @@ const hasPrice = (price) => Number.isFinite(price) && price > 0;
 const hasCode = (label, code) =>
   code && typeof label === 'string' && label.match(/\b\d{6}\b/g)?.includes(code);
 
-const distReportDir = fileURLToPath(new URL('../../../../frontend/dist-report/', import.meta.url));
+const distReportDir = fileURLToPath(new URL('../../../frontend/dist-report/', import.meta.url));
 
 function alignedChart(data, evidence) {
   const times = evidence.expected_minutes;
@@ -86,7 +86,9 @@ function useTargetOnly(data, evidence, indexCode) {
   }
 
   const bars = evidence.target?.sessions?.[data.tradeDate] ?? {};
-  const first = times.find((minute) => hasPrice(bars[minute]?.open) && hasPrice(bars[minute]?.close));
+  const first = times.find(
+    (minute) => hasPrice(bars[minute]?.open) && hasPrice(bars[minute]?.close),
+  );
   const opening = bars[first]?.open;
   data.chart = {
     series: [data.symbol + ' ' + data.name],
@@ -276,16 +278,29 @@ async function writeReactOfflineReport(
   destination,
   { distDir = distReportDir, inline = false } = {},
 ) {
-  const cssFile = join(resolve(distDir), 'volume-price-report.css');
-  const scriptFile = join(resolve(distDir), 'volume-price-report.iife.js');
+  const cssFile = join(distDir, 'volume-price-report.css');
+  const scriptFile = join(distDir, 'volume-price-report.iife.js');
 
-  let css;
-  let script;
+  let styleBlock;
+  let scriptBlock;
+  // 目录别名的层级可能不同，外链要以实际归档位置为基准。
+  const destDir = inline ? null : await realpath(dirname(destination));
   try {
     if (inline) {
-      [css, script] = await Promise.all([readFile(cssFile, 'utf8'), readFile(scriptFile, 'utf8')]);
+      const [css, script] = await Promise.all([
+        readFile(cssFile, 'utf8'),
+        readFile(scriptFile, 'utf8'),
+      ]);
+      const safeCss = css.replace(/<\/style/gi, '<\\/style');
+      const safeScript = script.replace(/<\/script/gi, '<\\/script');
+      styleBlock = `    <style>\n${safeCss}\n    </style>`;
+      scriptBlock = `    <script>\n${safeScript}\n    </script>`;
     } else {
-      await Promise.all([access(cssFile), access(scriptFile)]);
+      const [cssPath, scriptPath] = await Promise.all([realpath(cssFile), realpath(scriptFile)]);
+      const cssHref = escapeHtmlAttr(toRelativeHref(destDir, cssPath));
+      const scriptHref = escapeHtmlAttr(toRelativeHref(destDir, scriptPath));
+      styleBlock = `    <link rel="stylesheet" href="${cssHref}" />`;
+      scriptBlock = `    <script src="${scriptHref}" onerror="document.getElementById('root').textContent='未加载前端报告产物，请先在项目根目录执行 make build 后刷新，或使用 Chrome / Edge 打开。'"></script>`;
     }
   } catch (error) {
     if (error.code === 'ENOENT') {
@@ -301,21 +316,6 @@ async function writeReactOfflineReport(
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
-
-  let styleBlock;
-  let scriptBlock;
-  if (inline) {
-    const safeCss = css.replace(/<\/style/gi, '<\\/style');
-    const safeScript = script.replace(/<\/script/gi, '<\\/script');
-    styleBlock = `    <style>\n${safeCss}\n    </style>`;
-    scriptBlock = `    <script>\n${safeScript}\n    </script>`;
-  } else {
-    const destDir = dirname(resolve(destination));
-    const cssHref = escapeHtmlAttr(toRelativeHref(destDir, cssFile));
-    const scriptHref = escapeHtmlAttr(toRelativeHref(destDir, scriptFile));
-    styleBlock = `    <link rel="stylesheet" href="${cssHref}" />`;
-    scriptBlock = `    <script src="${scriptHref}" onerror="document.getElementById('root').textContent='未加载前端报告产物，请先在项目根目录执行 make build 后刷新，或使用 Chrome / Edge 打开。'"></script>`;
-  }
 
   const html = `<!doctype html>
 <html lang="zh-CN">
@@ -370,11 +370,7 @@ export async function renderReportFile(inputPath, outputPath, options = {}) {
   return data;
 }
 
-const isDirectExecution =
-  typeof process.argv[1] === 'string' &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isDirectExecution) {
+if (import.meta.main) {
   const args = process.argv.slice(2);
   const inline = args.includes('--inline');
   const positional = args.filter((arg) => arg !== '--inline');
