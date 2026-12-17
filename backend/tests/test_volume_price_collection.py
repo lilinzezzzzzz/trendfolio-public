@@ -11,10 +11,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.config import SHANGHAI, Settings
+from app.providers.volume_price_supplemental import SupplementalSources
 from app.services import volume_price
 from app.services.volume_price import (
     collect_window,
     compare_prices_since_open,
+    compute_recent_windows,
+    compute_session_breakdown,
     summarize,
     window_minutes,
 )
@@ -54,6 +57,38 @@ def test_session_grid_and_future_minutes():
     assert end.hour == 15 and closing[-1] == "14:57" and "13:00" not in closing
     with pytest.raises(ValueError, match="尚未结束"):
         window_minutes(DAY, "midday", None, NOW.replace(hour=10), "588170")
+
+
+def test_same_afternoon_minutes_keep_distinct_price_bases_across_share_change():
+    """合成午后缺口：滚动窗从午后开盘算，午后整段从午收算。"""
+    days = DAYS[-2:]
+    _, times = window_minutes(DAY, "intraday", "13:05", NOW, "588170")
+    target = synthetic_data(days, times)
+    target["sessions"][days[-1]]["11:30"]["close"] = 0.95
+    target["sessions"][days[-1]]["13:05"]["close"] = 1.05
+    inputs = (target, None, days, times, [days[-1]])
+    rolling = compute_recent_windows(*inputs)["windows"]["5m"]
+    afternoon = compute_session_breakdown(*inputs)["segments"]["afternoon"]
+    assert rolling["p0"] == 1.0
+    assert rolling["return_pct"] == 5.0
+    assert rolling["local_label"] == "不适用"
+    assert afternoon["p0"] == 0.95
+    assert afternoon["return_pct"] == pytest.approx(10.526316)
+    for window in (rolling, afternoon):
+        assert window["status"] == "ready"
+        assert window["volume_shares"] == 500
+        assert window["previous_session_return_pct"] == 0
+        assert window["previous_session_ratio"] is None
+        assert "跨份额变更" in window["previous_session_reason"]
+
+    del target["sessions"][days[-1]]["11:30"]
+    assert compute_recent_windows(*inputs)["windows"]["5m"] == rolling
+    assert compute_session_breakdown(*inputs)["segments"]["afternoon"] == {
+        "status": "partial",
+        "start_minute": "13:01",
+        "end_minute": "13:05",
+        "reason": "时段价格分钟不齐",
+    }
 
 
 def test_previous_session_volume_uses_auction_adjusted_window():
@@ -730,6 +765,50 @@ async def test_supplemental_enforces_cutoff_and_prevents_lookahead_bias(
     assert saved_hist["quote_snapshot"]["status"] == "after_cutoff"
 
 
+async def test_replay_reuses_metric_ticks_only_for_ready_windows(
+    configured_settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """合成历史回放：不重取分笔，不使用实时报价，不拼接未形成的窗口。"""
+    evidence = {
+        "request_id": "synthetic-replay",
+        "evidence_mode": "事后重建",
+        "binding": {
+            "symbol": "588170",
+            "trade_date": DAYS[-1],
+            "slot": "intraday",
+            "cutoff": f"{DAYS[-1]}T09:35:00+08:00",
+            "context_version": "b" * 64,
+        },
+        "recent_windows": {
+            "windows": {
+                "5m": {"status": "ready", "start_minute": "09:31", "end_minute": "09:35"},
+                "15m": {"status": "insufficient_minutes"},
+            },
+        },
+    }
+    ticks = {"by_recent_window": {"5m": {"net_amount_cny": 1234.0}}}
+    for name in (
+        "fetch_tdx_ticks",
+        "fetch_quote_snapshot",
+        "fetch_order_flow_daily",
+        "fetch_exchange_disclosures",
+    ):
+        monkeypatch.setattr(SupplementalSources, name, AsyncMock(side_effect=AssertionError(name)))
+    flow = AsyncMock(return_value={"klines": [f"{DAYS[-1]} 09:35,100,20,30,40,60"]})
+    monkeypatch.setattr(SupplementalSources, "fetch_order_flow_intraday", flow)
+
+    result = await volume_price.collect_supplemental(
+        configured_settings, evidence, tmp_path / "evidence.json", metric_ticks=ticks
+    )
+    flow.assert_awaited_once_with("1.588170", DAYS[-1], cutoff_minute="09:35")
+    assert result["available_sections"] == ["tdx_ticks", "order_flow_intraday"]
+    assert result["recent_windows"].keys() == {"5m"}
+    window = result["recent_windows"]["5m"]
+    assert window["tdx_ticks"] == ticks["by_recent_window"]["5m"]
+    assert window["order_flow"]["main_cny"] == 100
+    assert window["order_flow"]["baseline_minute"] is None
+
+
 async def test_collect_supplemental_reuses_existing_frozen_file_without_overwrite(
     configured_settings, monkeypatch, tmp_path
 ):
@@ -1296,3 +1375,15 @@ async def test_close_slot_keeps_single_directory_and_updates_in_place(
     )
     assert cached["cache_hit"] is True
     assert cached["request_id"] == second["request_id"]
+
+    extended = await collect_window(
+        configured_settings, context, "588170", DAY, "close", None, now=now, for_metrics=True
+    )
+    assert Path(extended["evidence_file"]).parent.name == extended["request_id"]
+    assert hashlib.sha256(first_path.read_bytes()).hexdigest() == second["evidence_sha256"]
+    assert extended["results"] == cached["results"]
+    reused = await collect_window(
+        configured_settings, context, "588170", DAY, "close", None, now=now, for_metrics=True
+    )
+    assert reused["cache_hit"] is True
+    assert reused["request_id"] == extended["request_id"]

@@ -9,7 +9,7 @@ HTTP 业务用例通过 Service 构造函数接收依赖。Service 接收业务�
 - `ResearchTargetService` 管理独立观察列表，不改变持仓、现金、历史行情或报告。
 - `MaterialService` 检查本地资料、缓存有效性及列出缺口；`WorkflowDataService` 在资料锁内重新核对后按需采集，失败保留已有数据。
 - `MarketService` 校验并保存行情和日历；`TrendService` 组合已收盘日线、指标、可配置分类及数据质量。
-- `StrategyService` 管理数据库策略目录、编辑版本和 Markdown 修订。量价采集 CLI 调用独立的 [collect_window](../../backend/app/services/volume_price.py)，从仓库策略目录读取规则，保存分钟证据及缓存。
+- `StrategyService` 管理数据库策略目录、编辑版本和 Markdown 修订。量价采集通过 [collect_window](../../backend/app/services/volume_price.py) 绑定仓库规则与分钟证据，见[量价采集与归档](#量价采集与归档)。
 - `WorkflowService` 组织版本化研究上下文、笔记与手动三时段报告；`ReportService` 保留历史账户快照报告入口。
 - `AgentService` 保存本机 Agent 选择，绑定项目目录，并通过注入的 `AgentHarness` 读写项目会话。`CodexHarness` 承接本机 Codex 协议及会话范围校验。 [本地 Agent 适配器](codex-agent.md)
 - `AgentTaskService` 由应用 lifespan 管理，保存任务与状态事件，执行任务并处理取消。任务和兼容发送入口共用项目执行槽。 [Agent 任务契约](agent-tasks.md)
@@ -17,6 +17,15 @@ HTTP 业务用例通过 Service 构造函数接收依赖。Service 接收业务�
 - `PortfolioService` 保留本地持仓确认、估值和历史账本规则；网页不再提供持仓参考。
 
 Agent 按用户请求执行研究并留档。标的详情向 Codex 传递单标的证据的网页入口列在[接入计划第二阶段](../plans/codex-agent.md#第二阶段-标的研究与趋势预测)。
+
+## 量价采集与归档
+
+CLI 和网页共用 [collect_window](../../backend/app/services/volume_price.py)。每次调用创建一个 `WindowCollector`，绑定标的、上下文、交易日和截止分钟。日终在连续竞价窗口之外单独核对收盘集合竞价。
+
+- [采集规则](../../backend/app/services/volume_price_rules.py)读取标的与指数映射、份额变更和时段规则，同一份原文用于归档和计算指纹。
+- [证据归档](../../backend/app/infrastructure/volume_price_archive.py)按绑定指纹加锁。命中时校验索引和文件，未命中时在锁内采集并保存。仅完整证据写入复用索引，普通日终按日更新，扩展日终按请求独立保存。
+- [分钟选源](../../backend/app/services/volume_price_sources.py)分别处理标的行情与对照行情的降级。[量价计算](../../backend/app/domain/volume_price.py)共用价格和同窗比较口径，滚动窗口不跨午休，午后整段以午收为基准。
+- CLI 通过 [collect_supplemental](../../backend/app/services/volume_price_supplemental.py) 关联主请求，独立采集分笔、资金流、快照和披露。历史盘中回放跳过实时快照。
 
 ## 盘中量价指标与回看
 
