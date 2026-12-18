@@ -1,8 +1,9 @@
 import { useCallback, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-import { findActiveConversationTask, readAgentTask, submitAgentTask } from '@/api/agent';
+import { findActiveConversationTask, readAgentTask, submitAgentTask } from '@/api/agent/tasks';
 import { useAgentTask } from '@/features/agent-tasks/use-agent-task';
+import { useTaskConversationRefresh } from '@/hooks/use-task-conversation-refresh';
 
 export function useProjectAgentTask(conversationId: string | undefined, scope: string | null) {
   const [search, setSearch] = useSearchParams();
@@ -25,6 +26,7 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
     hasReference: !!routeTaskId,
     restoreTask,
   });
+  useTaskConversationRefresh(flow.task);
   const taskId = flow.task?.task_id;
   useEffect(() => {
     if (!conversationId && taskId && routeTaskId !== taskId)

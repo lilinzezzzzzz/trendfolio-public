@@ -1,7 +1,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { requestJSON } from '@/api/client';
-import { requestAgentTask } from '@/api/agent';
+import { requestAgentTask } from '@/api/agent/tasks';
 import type {
   MaterialInventory,
   MaterialUpdateResult,

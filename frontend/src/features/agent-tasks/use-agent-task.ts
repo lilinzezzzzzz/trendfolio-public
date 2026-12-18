@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { lookupAgentTask, taskIsActive, type AgentTask } from '@/api/agent';
+import { lookupAgentTask, taskIsActive, type AgentTask } from '@/api/agent/tasks';
 import { ApiError } from '@/api/client';
 import { loadReceipt, storeReceipt, type SubmissionReceipt } from './task-receipt';
 import { useTaskState, problemText } from './use-task-state';

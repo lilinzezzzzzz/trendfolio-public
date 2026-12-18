@@ -13,13 +13,10 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import remarkGfm from 'remark-gfm';
 
-import {
-  agentConnection,
-  agentConversationsKey,
-  readAgentConversation,
-  streamAgentMessage,
-  type AgentMessage,
-} from '@/api/agent';
+import { agentKeys, invalidateAgentConversations } from '@/api/agent/cache';
+import { agentConnection } from '@/api/agent/connection';
+import { readAgentConversation, streamAgentMessage } from '@/api/agent/conversations';
+import type { AgentMessage } from '@/api/agent/stream';
 import { AddButton } from '@/components/add-button';
 import { CodexAppLink } from '@/components/codex-app-link';
 import { Feedback } from '@/components/feedback-message';
@@ -111,7 +108,7 @@ function ProjectConversation({
   const pending = legacyPending || task.pending;
   const nativeId = id ?? (!task.pending ? (task.task?.conversation_id ?? undefined) : undefined);
   const history = useInfiniteQuery({
-    queryKey: ['agent-conversation', nativeId, taskScope],
+    queryKey: agentKeys.conversation(nativeId, taskScope),
     queryFn: ({ pageParam, signal }) => readAgentConversation(nativeId ?? '', pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next_cursor,
@@ -195,8 +192,7 @@ function ProjectConversation({
     } finally {
       request.current = null;
       if (mounted.current) setLegacyPending(false);
-      if (nativeId) void cache.invalidateQueries({ queryKey: ['agent-conversation', nativeId] });
-      void cache.invalidateQueries({ queryKey: agentConversationsKey });
+      invalidateAgentConversations(cache, nativeId);
     }
   }
 

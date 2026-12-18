@@ -2,7 +2,8 @@ import { Button } from '@douyinfe/semi-ui';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 
-import { agentConversationsKey, listAgentConversations } from '@/api/agent';
+import { agentKeys } from '@/api/agent/cache';
+import { listAgentConversations } from '@/api/agent/conversations';
 import { ApiError } from '@/api/client';
 import { AddButton } from '@/components/add-button';
 import { CodexAppLink } from '@/components/codex-app-link';
@@ -16,7 +17,7 @@ const newConversationAction = <AddButton label="新建对话" to="/chat/conversa
 
 export default function ProjectChatsPage() {
   const query = useInfiniteQuery({
-    queryKey: agentConversationsKey,
+    queryKey: agentKeys.conversations,
     queryFn: ({ pageParam, signal }) => listAgentConversations(pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next_cursor,

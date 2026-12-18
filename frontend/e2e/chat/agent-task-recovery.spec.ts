@@ -468,3 +468,78 @@ test('新建页追问提交结果未知时，自动和手动回查均拒绝其�
   expect(submissions).toBe(1);
   expect(unexpected).toEqual([]);
 });
+
+test('聊天任务结束后自动回读当前会话，返回列表时显示更新后的标题', async ({ page }) => {
+  await mockConnection(page);
+  let finished = false;
+  const summary = () => ({
+    id: threadId,
+    title: finished ? '已更新会话' : '原会话',
+    updated_at: completed.updated_at,
+  });
+  await page.route('**/api/v1/agent/conversations', (route) =>
+    route.fulfill({ json: { conversations: [summary()], next_cursor: null } }),
+  );
+  await page.route('**/api/v1/agent/conversations/' + threadId, (route) =>
+    route.fulfill({
+      json: {
+        conversation: summary(),
+        messages: [
+          { id: 'reply', role: 'assistant', text: finished ? '持久化新回复' : '历史回复' },
+        ],
+        next_cursor: null,
+      },
+    }),
+  );
+  await page.route('**/api/v1/agent/tasks?*', (route) =>
+    route.fulfill({ json: { tasks: [], next_cursor: null } }),
+  );
+  const submissions: TaskRequest[] = [];
+  await page.route('**/api/v1/agent/tasks', (route) => {
+    submissions.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: { ...running, conversation_id: threadId } });
+  });
+  await page.route(eventsPath, (route) => {
+    finished = true;
+    return route.fulfill({
+      contentType: 'application/jsonl',
+      body: stateLine({ ...completed, last_seq: 2 }),
+    });
+  });
+
+  await page.goto('/chat');
+  await page.getByRole('link', { name: '原会话', exact: true }).click();
+  await expect(page.getByText('历史回复')).toBeVisible();
+  await page.getByRole('textbox', { name: '消息' }).fill('合成追问');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await expect(page.getByText('持久化新回复')).toBeVisible();
+  await page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: 'Codex 对话' })
+    .click();
+  await expect(page.getByRole('link', { name: '已更新会话', exact: true })).toBeVisible();
+  expect(submissions.map((input) => input.conversation_id)).toEqual([threadId]);
+});
+
+test('任务流拒绝访问时重新核验连接，不重新提交任务', async ({ page }) => {
+  let reads = 0;
+  await page.route('**/api/v1/agent/connection', (route) => {
+    reads++;
+    return route.fulfill({
+      json: { harness: 'codex', task_scope_id: scope, task_submission_enabled: true },
+    });
+  });
+  await page.route(snapshotPath, (route) => route.fulfill({ json: running }));
+  await page.route(eventsPath, (route) =>
+    route.fulfill({ status: 403, json: { code: 'FORBIDDEN', message: '合成权限变化' } }),
+  );
+  const writes: string[] = [];
+  await page.route('**/api/v1/agent/tasks', (route) => {
+    writes.push(route.request().method());
+    return route.abort();
+  });
+  await page.goto(taskUrl);
+  await expect(page.getByText('合成权限变化')).toBeVisible();
+  await expect.poll(() => reads).toBe(2);
+  expect(writes).toEqual([]);
+});

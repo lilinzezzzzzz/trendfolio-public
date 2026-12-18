@@ -1,16 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { agentConnection } from '@/api/agent/connection';
+import type { AgentMessage } from '@/api/agent/stream';
 import {
-  agentConnection,
-  agentConversationsKey,
   cancelAgentTask,
   readAgentTask,
   subscribeAgentTask,
   taskIsActive,
-  type AgentMessage,
   type AgentTask,
-} from '@/api/agent';
+} from '@/api/agent/tasks';
 import { ApiError } from '@/api/client';
 
 const MAX_STALLED_STREAMS = 3;
@@ -139,15 +138,6 @@ export function useTaskState(scope: string | null, conversationId?: string) {
     void follow(activeTaskId);
     return () => controller.abort();
   }, [activeTaskId, adopt, cache, stream.status]);
-
-  const terminal = task && !taskIsActive(task) ? task : null;
-  useEffect(() => {
-    if (!terminal) return;
-    if (terminal.conversation_id) {
-      void cache.invalidateQueries({ queryKey: ['agent-conversation', terminal.conversation_id] });
-    }
-    void cache.invalidateQueries({ queryKey: agentConversationsKey });
-  }, [cache, terminal]);
 
   async function stop() {
     const current = latestTask.current;

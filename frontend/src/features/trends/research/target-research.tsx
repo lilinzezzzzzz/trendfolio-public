@@ -3,7 +3,8 @@ import { useMutation, useQuery, type UseMutationResult } from '@tanstack/react-q
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
-import { agentConnection, taskIsActive } from '@/api/agent';
+import { agentConnection } from '@/api/agent/connection';
+import { taskIsActive } from '@/api/agent/tasks';
 import { prepareTargetResearch, type TargetResearchEvidence } from '@/api/research';
 import { Section } from '@/components/content-section';
 import { Feedback } from '@/components/feedback-message';

@@ -3,7 +3,7 @@ import { Button, Modal } from '@douyinfe/semi-ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 
-import type { AgentTask } from '@/api/agent';
+import type { AgentTask } from '@/api/agent/tasks';
 import { ApiError } from '@/api/client';
 import {
   archiveTargetResearch,
