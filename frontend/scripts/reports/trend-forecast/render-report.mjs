@@ -1,10 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { writeReport } from '../write-report.mjs';
 
-const templateUrl = new URL(
-  '../../../src/features/trend-forecast-report/report.html',
-  import.meta.url,
-);
+const templateUrl = new URL('../../../src/reports/trend-forecast/report.html', import.meta.url);
 const hasText = (value) => typeof value === 'string' && value.trim().length > 0;
 
 function requireText(record, fields, prefix = '') {

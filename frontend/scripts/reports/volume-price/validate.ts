@@ -1,7 +1,7 @@
 import type {
   VolumePriceReportData,
   WindowMetricItem,
-} from '../../../src/features/volume-price-report/types';
+} from '../../../src/reports/volume-price/types';
 
 // Node 发布前和离线浏览器使用同一份校验。保留证据里的扩展字段，不重排或改写原数据。
 type Check = (value: unknown, path: string) => void;
