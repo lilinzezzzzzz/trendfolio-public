@@ -17,6 +17,7 @@ TEMPLATE_SCRIPTS = (
     "volume-price/render-report.mjs",
     "volume-price/chart.mjs",
     "volume-price/evidence.mjs",
+    "volume-price/validate.ts",
 )
 
 

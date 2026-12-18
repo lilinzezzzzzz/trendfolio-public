@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { ApiError, api } from '@/api/client';
+import { sendTemporaryMessage } from '@/api/chat';
+import { ApiError } from '@/api/client';
 import { AddButton } from '@/components/add-button';
 import { Feedback } from '@/components/feedback-message';
 import { codexNavigationItem } from '@/components/layout/navigation';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { ChatComposer } from '@/features/chat/chat-composer';
 import { statusToast } from '@/lib/status-toast';
-import type { components } from '@/types/api.generated';
 import styles from './chat-page.module.css';
 
-type ChatReply = components['schemas']['ChatReply'];
 type Turn = { id: number; question: string; answer: string };
 
 export default function ChatPage() {
@@ -37,11 +36,7 @@ export default function ChatPage() {
     setPending(true);
     setError('');
     try {
-      const result = await api<ChatReply>('/chat/messages', {
-        method: 'POST',
-        body: JSON.stringify({ message, conversation_id: conversationId }),
-        signal: controller.signal,
-      });
+      const result = await sendTemporaryMessage(message, conversationId, controller.signal);
       setConversationId(result.conversation_id);
       setTurns((current) => [
         ...current,

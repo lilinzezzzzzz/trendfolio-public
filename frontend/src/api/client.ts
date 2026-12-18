@@ -12,8 +12,9 @@ export type ApiPath = `/api/${string}`;
 
 export interface RequestOptions {
   readonly method?: HttpMethod;
-  readonly body?: unknown;
-  readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: object | null;
+  readonly cache?: RequestCache;
+  readonly headers?: HeadersInit;
   readonly signal?: AbortSignal;
   readonly timeoutSeconds?: number;
   readonly useSessionToken?: boolean;
@@ -98,7 +99,7 @@ function assertValidTimeout(timeoutSeconds: number | undefined): number {
   return (timeoutSeconds ?? clientConfig.request_timeout_seconds) * 1000;
 }
 
-function parseJsonResponse(response: Response, rawText: string): unknown {
+export function parseJsonResponse(response: Response, rawText: string): unknown {
   const traceId = extractTraceIdFromHeaders(response.headers);
   const requestId = response.headers.get('x-request-id')?.trim() || traceId;
   if (!rawText.trim()) {
@@ -125,32 +126,43 @@ function parseJsonResponse(response: Response, rawText: string): unknown {
   }
 }
 
-async function executeRequest<T>(
-  url: string,
+/** 使用完整 API 路径，请求体统一按 JSON 编码，响应由调用方读取。 */
+export async function readApiResponse<T>(
+  url: ApiPath,
   read: (response: Response) => Promise<T>,
   {
     useSessionToken = true,
     timeoutSeconds,
-    ...init
-  }: RequestInit & { useSessionToken?: boolean; timeoutSeconds?: number } = {},
+    method = 'GET',
+    body,
+    headers: extraHeaders,
+    signal,
+    cache,
+  }: RequestOptions = {},
 ): Promise<T> {
   const timeoutMs = assertValidTimeout(timeoutSeconds);
-  const signal = init.signal;
   if (signal?.aborted) throw signal.reason;
+
+  const serialized = body === undefined ? undefined : JSON.stringify(body);
+  const headers = new Headers(extraHeaders);
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+  if (serialized !== undefined && !headers.has('Content-Type'))
+    headers.set('Content-Type', 'application/json');
+  const token = useSessionToken ? readSessionToken() : '';
+  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
 
   const controller = new AbortController();
   const cancel = () => controller.abort(signal?.reason);
   signal?.addEventListener('abort', cancel, { once: true });
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-  const headers = new Headers(init.headers);
-  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
-  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  const token = useSessionToken ? readSessionToken() : '';
-  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
-
   try {
-    const response = await fetch(url, { ...init, headers, signal: controller.signal });
+    const response = await fetch(url, {
+      method,
+      cache,
+      body: serialized,
+      headers,
+      signal: controller.signal,
+    });
     if (!response.ok) {
       const errorBody: unknown = await response.json().catch(() => null);
       throw toApiError(response, errorBody);
@@ -170,98 +182,19 @@ async function executeRequest<T>(
   }
 }
 
-/**
- * 发起 `/api/v1` 前缀的请求并通过自定义回调读取响应体（如流式 NDJSON）。
- * 需要传入完整 `/api/...` 路径时请使用 `requestJSON` / `requestVoid` / `getJSON` / `sendJSON`。
- */
-export function readApiResponse<T>(
-  path: string,
-  read: (response: Response) => Promise<T>,
-  init: RequestInit & { useSessionToken?: boolean; timeoutSeconds?: number } = {},
-): Promise<T> {
-  return executeRequest(`/api/v1${path}`, read, init);
-}
+type JsonRequestPath<T> = [T] extends [void] ? never : ApiPath;
 
-/** 发起自动拼接 `/api/v1` 前缀的 JSON 请求。 */
-export function api<T>(
-  path: string,
-  init?: RequestInit & { useSessionToken?: boolean; timeoutSeconds?: number },
-): Promise<T> {
+/** 成功响应必须含有效 JSON，允许空响应的操作使用 requestVoid。 */
+export function requestJSON<T>(path: JsonRequestPath<T>, options: RequestOptions = {}): Promise<T> {
   return readApiResponse(
     path,
     async (response) => parseJsonResponse(response, await response.text()) as T,
-    init,
-  );
-}
-
-function performRequest<T>(
-  path: ApiPath,
-  options: RequestOptions,
-  read: (response: Response) => Promise<T>,
-): Promise<T> {
-  const {
-    method = 'GET',
-    body,
-    headers: extraHeaders,
-    signal,
-    timeoutSeconds,
-    useSessionToken = true,
-  } = options;
-  const headers = new Headers();
-  if (extraHeaders) {
-    for (const [key, value] of Object.entries(extraHeaders)) {
-      headers.set(key, value);
-    }
-  }
-  const serializedBody = body !== undefined ? JSON.stringify(body) : undefined;
-  return executeRequest(path, read, {
-    method,
-    headers,
-    body: serializedBody,
-    signal,
-    timeoutSeconds,
-    useSessionToken,
-  });
-}
-
-type JsonRequestPath<T> = [T] extends [void] ? never : ApiPath;
-
-/**
- * 发起要求返回有效 JSON 响应体的完整 `/api/...` 路径请求（不自动拼接 `/api/v1`，与 `api()` 区分）。
- * 204 No Content 或无响应体操作请使用 `requestVoid`。
- */
-export function requestJSON<T>(path: JsonRequestPath<T>, options: RequestOptions = {}): Promise<T> {
-  return performRequest(
-    path,
     options,
-    async (response) => parseJsonResponse(response, await response.text()) as T,
   );
 }
 
-/**
- * 发起允许空响应体（如 204 No Content）的完整 `/api/...` 路径请求（不自动拼接 `/api/v1`），
- * 仍支持 JSON body 序列化与统一错误解析。
- */
-export async function requestVoid(path: ApiPath, options: RequestOptions = {}): Promise<void> {
-  await performRequest(path, options, async () => undefined);
-}
-
-/** 发起完整 `/api/...` 路径的 GET JSON 请求（不自动拼接 `/api/v1`，与 `api()` 区分）。 */
-export function getJSON<T>(path: JsonRequestPath<T>, signal?: AbortSignal): Promise<T> {
-  return requestJSON<T>(path, { method: 'GET', signal });
-}
-
-/**
- * 发起返回 JSON 响应体的完整 `/api/...` 路径写请求（不自动拼接 `/api/v1`）；
- * 无响应体（如 204）的写操作请使用 `requestVoid`。
- */
-export function sendJSON<TResponse, TBody = unknown>(
-  path: JsonRequestPath<TResponse>,
-  method: Exclude<HttpMethod, 'GET'>,
-  body?: TBody,
-  options: Omit<RequestOptions, 'method' | 'body'> = {},
-): Promise<TResponse> {
-  return requestJSON<TResponse>(path, { ...options, method, body });
+export function requestVoid(path: ApiPath, options: RequestOptions = {}): Promise<void> {
+  return readApiResponse(path, async () => undefined, options);
 }
 
 export function retryQuery(failures: number, error: Error): boolean {

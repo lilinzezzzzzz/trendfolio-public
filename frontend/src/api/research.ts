@@ -1,7 +1,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
-import { api } from '@/api/client';
-import type { AgentTask } from '@/api/agent';
+import { requestJSON } from '@/api/client';
+import { requestAgentTask } from '@/api/agent';
 import type {
   MaterialInventory,
   MaterialUpdateResult,
@@ -21,29 +21,29 @@ export type TargetResearchResult = components['schemas']['TargetResearchResult']
 type TargetResearchArchiveReceipt = components['schemas']['TargetResearchArchiveReceipt'];
 
 const targetResearchPath = (symbol: string) =>
-  `/market/${encodeURIComponent(symbol)}/agent-research`;
+  `/api/v1/market/${encodeURIComponent(symbol)}/agent-research` as const;
 const targetResearchTaskPath = (symbol: string, taskId: string) =>
-  `${targetResearchPath(symbol)}/tasks/${encodeURIComponent(taskId)}`;
+  `${targetResearchPath(symbol)}/tasks/${encodeURIComponent(taskId)}` as const;
 
 export const prepareTargetResearch = (symbol: string) =>
-  api<TargetResearchEvidence>(`${targetResearchPath(symbol)}/prepare`, { method: 'POST' });
+  requestJSON<TargetResearchEvidence>(`${targetResearchPath(symbol)}/prepare`, { method: 'POST' });
 
 export const submitTargetResearch = (
   symbol: string,
   input: TargetResearchSubmission,
   signal: AbortSignal,
 ) =>
-  api<AgentTask>(`${targetResearchPath(symbol)}/tasks`, {
+  requestAgentTask(`${targetResearchPath(symbol)}/tasks`, input, {
     method: 'POST',
-    body: JSON.stringify(input),
+    body: input,
     signal,
   });
 
 export const readTargetResearch = (symbol: string, taskId: string, signal: AbortSignal) =>
-  api<TargetResearchResult>(`${targetResearchTaskPath(symbol, taskId)}/result`, { signal });
+  requestJSON<TargetResearchResult>(`${targetResearchTaskPath(symbol, taskId)}/result`, { signal });
 
 export const archiveTargetResearch = (symbol: string, taskId: string, repairExport = false) =>
-  api<TargetResearchArchiveReceipt>(
+  requestJSON<TargetResearchArchiveReceipt>(
     `${targetResearchTaskPath(symbol, taskId)}/archive${repairExport ? '?repair_export=true' : ''}`,
     { method: 'POST' },
   );
@@ -60,41 +60,46 @@ export const researchKeys = {
 export const researchQueries = {
   targets: queryOptions({
     queryKey: researchKeys.targets,
-    queryFn: ({ signal }) => api<ResearchTarget[]>('/research-targets', { signal }),
+    queryFn: ({ signal }) => requestJSON<ResearchTarget[]>('/api/v1/research-targets', { signal }),
   }),
   materials: queryOptions({
     queryKey: researchKeys.materials,
-    queryFn: ({ signal }) => api<MaterialInventory>('/workflow/materials', { signal }),
+    queryFn: ({ signal }) =>
+      requestJSON<MaterialInventory>('/api/v1/workflow/materials', { signal }),
   }),
   snapshot: (symbol: string) =>
     queryOptions({
       queryKey: researchKeys.snapshot(symbol),
       queryFn: ({ signal }) =>
-        api<ResearchSnapshot>(`/market/${encodeURIComponent(symbol)}/research`, { signal }),
+        requestJSON<ResearchSnapshot>(`/api/v1/market/${encodeURIComponent(symbol)}/research`, {
+          signal,
+        }),
       enabled: /^\d{6}$/.test(symbol),
     }),
   syncRuns: (symbol: string) =>
     queryOptions({
       queryKey: researchKeys.syncRunsFor(symbol),
       queryFn: ({ signal }) =>
-        api<SyncRun[]>(`/sync-runs?symbol=${encodeURIComponent(symbol)}`, { signal }),
+        requestJSON<SyncRun[]>(`/api/v1/sync-runs?symbol=${encodeURIComponent(symbol)}`, {
+          signal,
+        }),
     }),
 };
 
 export const addResearchTarget = (input: ResearchTargetInput) =>
-  api<ResearchTargetResult>('/research-targets', { method: 'POST', body: JSON.stringify(input) });
+  requestJSON<ResearchTargetResult>('/api/v1/research-targets', { method: 'POST', body: input });
 export const removeResearchTarget = (symbol: string) =>
-  api<ResearchTargetRemoval>(`/research-targets/${encodeURIComponent(symbol)}`, {
+  requestJSON<ResearchTargetRemoval>(`/api/v1/research-targets/${encodeURIComponent(symbol)}`, {
     method: 'DELETE',
   });
 export const prepareMaterials = (symbol: string) =>
-  api<MaterialUpdateResult>('/workflow/materials/prepare', {
+  requestJSON<MaterialUpdateResult>('/api/v1/workflow/materials/prepare', {
     method: 'POST',
-    body: JSON.stringify({ symbol }),
+    body: { symbol },
   });
 export const generateForecast = (symbol: string, revision: string) =>
-  api<TrendForecast>(
-    `/market/${encodeURIComponent(symbol)}/forecast?expected_revision=${encodeURIComponent(revision)}`,
+  requestJSON<TrendForecast>(
+    `/api/v1/market/${encodeURIComponent(symbol)}/forecast?expected_revision=${encodeURIComponent(revision)}`,
     { cache: 'no-store' },
   );
 

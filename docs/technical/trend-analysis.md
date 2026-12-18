@@ -26,7 +26,7 @@
 ### 读取与留档
 
 - `GET /api/v1/market/{symbol}/research` 在一次数据库读取中返回 `trend` 和带指标的 `bars`，供趋势页使用；不触发网络采集或写入。
-- 标的详情的「趋势与预测」集中数据闸门、当前趋势摘要、手动预测与行情页签，由 `features/trends/components/market-evidence.tsx` 展示同一份研究快照。`api/research.ts` 统一快照查询键和读取接口，不在前端重算指标或混用行情批次；打开页面和图表开关不采集行情，不做周期轮询。均线开关保留当前图表实例和缩放范围；资料版本变化时重新创建图表。
+- 标的详情的「趋势与预测」集中数据闸门、当前趋势摘要、手动预测与行情页签，由 `features/trends/daily/market-evidence.tsx` 展示同一份研究快照。`api/research.ts` 统一快照查询键和读取接口，不在前端重算指标或混用行情批次；打开页面和图表开关不采集行情，不做周期轮询。均线开关保留当前图表实例和缩放范围；资料版本变化时重新创建图表。
 - `GET /api/v1/trends` 提供观察列表的趋势摘要，包括 `indicator_contract`、`key_levels`、`market_status`，以及 `metrics` 中的 MA5/10/30、距均线百分比、前 20 日均量等。
 - Agent 的 `trends` 与图表使用同一快照生成函数；`daily_evidence` 的 qfq 序列也带相同逐日指标，先对完整样本计算，再保留最近最多 120 条。
 - `make context` 刷新 `private/workflow/current_context.json`；主上下文保留最新指标与最近 5 条日线，完整证据仍以内容指纹文件留档。手动采集和分析后刷新上下文。历史报告保留当时口径，不回写。

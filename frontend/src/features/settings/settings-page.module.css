@@ -1,0 +1,27 @@
+.page {
+  max-inline-size: 760px;
+}
+
+.list,
+.row {
+  display: grid;
+  gap: 12px;
+}
+
+.row {
+  grid-template-columns: minmax(130px, 1fr) 2fr;
+  align-items: baseline;
+  padding-block: 4px;
+}
+
+.row + .row {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--tf-border);
+}
+
+@media (max-width: 767px) {
+  .row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

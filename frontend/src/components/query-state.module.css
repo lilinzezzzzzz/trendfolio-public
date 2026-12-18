@@ -1,0 +1,12 @@
+.loading,
+.empty {
+  color: var(--semi-color-text-2);
+  padding: 36px 16px;
+}
+
+.loading {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}

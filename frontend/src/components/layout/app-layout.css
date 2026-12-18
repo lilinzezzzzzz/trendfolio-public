@@ -1,0 +1,119 @@
+/* 应用外壳的类名同时供聊天页的 :has() 布局和移动导航使用。 */
+.skip-link {
+  position: fixed;
+  inset: 8px auto auto 8px;
+  z-index: 100;
+  padding: 10px 14px;
+  border-radius: var(--semi-border-radius-medium);
+  transform: translateY(-150%);
+  background: var(--semi-color-primary);
+  color: var(--semi-color-white);
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+.app-shell {
+  --app-gutter: 24px;
+  /* 宽屏上保持顶栏和内容区沿同一条内容边缘对齐。 */
+  --app-inline-padding: max(var(--app-gutter), calc((100% - 1440px) / 2 + var(--app-gutter)));
+  min-height: 100vh;
+}
+
+.app-column,
+.app-content {
+  min-inline-size: 0;
+}
+
+.app-sider {
+  background: var(--tf-surface);
+  border-inline-end: 1px solid var(--tf-border);
+}
+
+.app-sidebar {
+  position: sticky;
+  inset-block-start: 0;
+  inline-size: 216px;
+  max-block-size: 100vh;
+  overflow: auto;
+}
+
+.app-sidebar[data-collapsed='true'] {
+  inline-size: 64px;
+}
+
+.app-sidebar .semi-navigation {
+  box-sizing: border-box;
+  inline-size: 100%;
+  border: 0;
+  background: transparent;
+  padding-inline: 8px;
+}
+
+.app-sidebar[data-collapsed='true'] .semi-navigation {
+  padding-inline: 6px;
+}
+
+.app-sidebar .semi-navigation-item {
+  border-radius: var(--semi-border-radius-medium);
+  margin-block-end: 4px;
+  font-weight: 500;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.app-sidebar .semi-navigation-item-selected {
+  background: var(--semi-color-primary-light-default);
+  color: var(--semi-color-primary);
+  font-weight: 600;
+}
+
+.app-sidebar .semi-navigation-item-selected .semi-navigation-item-icon {
+  color: var(--semi-color-primary);
+}
+
+.app-header {
+  position: sticky;
+  z-index: 10;
+  inset-block-start: 0;
+  min-block-size: 60px;
+  padding-inline: var(--app-inline-padding);
+  border-block-end: 1px solid var(--tf-border);
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(10px);
+}
+
+.app-header,
+.app-header-start,
+.connection-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-header {
+  justify-content: space-between;
+}
+
+.app-content {
+  background: var(--tf-canvas);
+}
+
+.app-main {
+  box-sizing: border-box;
+  padding-block: 16px 32px;
+  padding-inline: var(--app-inline-padding);
+}
+
+.app-main:focus {
+  outline: none;
+}
+
+@media (max-width: 767px) {
+  .app-shell {
+    --app-gutter: 16px;
+  }
+}

@@ -1,3 +1,4 @@
+import styles from './feedback-message.module.css';
 import type { ReactNode } from 'react';
 import { IconInfoCircle, IconTickCircle } from '@douyinfe/semi-icons';
 import { Banner } from '@douyinfe/semi-ui';
@@ -19,13 +20,13 @@ export function Feedback({
         description={children}
         fullMode={false}
         closeIcon={null}
-        className="feedback-banner"
+        className={styles.banner}
       />
     );
   }
   const Icon = tone === 'success' ? IconTickCircle : IconInfoCircle;
   return (
-    <div role="status" className="feedback-status" data-tone={tone}>
+    <div role="status" className={styles.status} data-tone={tone}>
       <Icon aria-hidden />
       <div>
         <strong>{title}</strong>

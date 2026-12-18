@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { writeReport } from '../write-report.mjs';
 import { applyEvidence } from './evidence.mjs';
 import { publishClose } from './publish-close.mjs';
+import { validateReport } from './validate.ts';
 
-const sessions = ['intraday', 'midday', 'close'];
 const distReportDir = fileURLToPath(new URL('../../../dist-report/', import.meta.url));
 
 function toRelativeHref(fromDir, targetFile) {
@@ -96,14 +96,7 @@ ${scriptBlock}
 
 export async function renderReportFile(inputPath, outputPath, options = {}) {
   const data = JSON.parse(await readFile(inputPath, 'utf8'));
-  if (!sessions.includes(data?.session)) {
-    throw new Error('session 须为 intraday、midday 或 close。');
-  }
-  for (const field of ['symbol', 'name', 'tradeDate', 'cutoff']) {
-    if (typeof data[field] !== 'string' || !data[field].trim()) {
-      throw new Error(`请填写 ${field}。`);
-    }
-  }
+  validateReport(data, 'input');
 
   const filename = basename(outputPath);
   if (!filename || outputPath.endsWith(sep) || filename === '.' || filename === '..') {
@@ -113,6 +106,7 @@ export async function renderReportFile(inputPath, outputPath, options = {}) {
   const directory = await realpath(dirname(outputPath));
   const destination = join(directory, filename);
   const publication = await applyEvidence(data, directory);
+  validateReport(data);
   await writeReactOfflineReport(data, destination, publication, options);
   return data;
 }

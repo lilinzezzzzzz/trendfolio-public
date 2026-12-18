@@ -42,7 +42,7 @@ FastAPI (127.0.0.1:8000)
 | 纯计算与协议     | `backend/app/domain/` 负责规则与指标，`providers/` 负责外部行情协议                                                                                             |
 | 维护与迁移       | `backend/maintenance/` 执行备份、环境诊断与本地开发配置准备等维护，`backend/migrations/operations.py` 管理显式迁移操作，`development.py` 管理隔离重放与生成     |
 | 可执行入口       | `entrypoints/service.sh` 为唯一服务 Shell；API 入口、维护 CLI、研究 Shell、日终发布入口和共享启动器位于 `backend/entrypoints/`；应用模块不反向导入入口          |
-| 前端工程工具     | `frontend/scripts/` 提供公开配置桥接、类型生成、构建和隔离 E2E                                                                                                  |
+| 前端工程工具     | `frontend/scripts/tooling/` 管理配置读取和构建工具，`scripts/` 保留类型生成与 E2E 入口                                                                          |
 
 日常由单 worker FastAPI 托管构建后的 SPA。Shell 管理服务并执行原生 Uvicorn，应用 lifespan 管理数据库引擎、请求会话工厂和维护锁。请求使用应用配置，研究 CLI 使用独立会话与显式配置。依赖装配、配置快照与事务所有权见 [Service 层](service-layer.md)。
 
@@ -54,24 +54,24 @@ FastAPI (127.0.0.1:8000)
 
 `components/data-table.tsx` 使用 Semi Design 的 `Table`、`Pagination` 和空状态，列表页把页码交给 URL。窄屏表格保留列标题，并在可聚焦的表格区域内横向滚动。`Section` 组织标题与操作，`Feedback` 用 `Banner` 显示警告和错误，用状态区域提示进行中或行内状态，瞬时完成回执使用 `role="status"` 的浮层提示。添加与移出使用 `Modal`，支持键盘关闭，移出默认聚焦取消，提交中防止重复操作。本地设置提供本机 Codex 开关和项目连接检查。服务要求 API 访问令牌时，页面另显示会话令牌设置。会话令牌存于 sessionStorage，存储失败明确反馈。更新令牌取消并重置查询缓存，防止沿用旧连接数据。
 
-`features/trends/components/market-evidence.tsx` 在标的详情的「趋势与预测」中展示 K 线、均线、成交量和关键高低点，ECharts 按页签挂载并随容器调整尺寸。`api/research.ts` 的查询定义读取统一已收盘快照，趋势状态与预测共享资料版本；预测仅由按钮触发，数据、策略或观察范围变化后结果清除。标的详情通过同页页签切换「趋势与预测」和「行情资料」，后者按标的读取采集记录。策略目录 `/strategy` 按策略 ID 链接 `/strategy/:strategyId`。预览读取当前草稿，保存用 `expected_generation` 校验编辑版本，冲突时保留草稿。详情共用 `Breadcrumbs`，上层链接保留分页信息，当前项为带 aria-current 的文本。首页搜索使用 `q` 查询参数，输入采用 replace 导航。列表通过 `page` 保存页码，详情导航通过历史状态携带列表筛选和页码。React Router 按列表地址恢复滚动位置。标的详情位于 `/targets/:symbol`，`?tab=materials` 可直达行情资料。旧 `/data`、`/research` 跳转列表，`/data/:symbol` 跳转行情资料，`/?symbol=六位代码` 跳转对应标的趋势。
+`features/trends/daily/market-evidence.tsx` 在标的详情的「趋势与预测」中展示 K 线、均线、成交量和关键高低点，ECharts 按页签挂载并随容器调整尺寸。`api/research.ts` 的查询定义读取统一已收盘快照，趋势状态与预测共享资料版本；预测仅由按钮触发，数据、策略或观察范围变化后结果清除。标的详情通过同页页签切换「趋势与预测」和「行情资料」，后者按标的读取采集记录。策略目录 `/strategy` 按策略 ID 链接 `/strategy/:strategyId`。预览读取当前草稿，保存用 `expected_generation` 校验编辑版本，冲突时保留草稿。详情共用 `Breadcrumbs`，上层链接保留分页信息，当前项为带 aria-current 的文本。首页搜索使用 `q` 查询参数，输入采用 replace 导航。列表通过 `page` 保存页码，详情导航通过历史状态携带列表筛选和页码。React Router 按列表地址恢复滚动位置。标的详情位于 `/targets/:symbol`，`?tab=materials` 可直达行情资料。旧 `/data`、`/research` 跳转列表，`/data/:symbol` 跳转行情资料，`/?symbol=六位代码` 跳转对应标的趋势。
 
-前端源码按业务归拢到 `features/trends`、`data-center`、`strategies`、`chat` 和 `settings`。路由页面负责 URL 与加载／异常分支，复杂的策略编辑、规则说明、资料详情和确认弹窗由同模块组件承接。`components/layout/` 管理应用布局、导航与连接状态，共享组件承接表格分页、页面错误恢复等项目约定。新页面直接从 `@douyinfe/semi-ui` 和 `@douyinfe/semi-icons` 导入通用控件与图标，项目模块之间使用 `@/`。
+前端 `features/trends/` 按日线、盘中、本地预测和标的研究划分为 `daily/`、`intraday/`、`forecast/` 和 `research/`。`features/agent-tasks/` 管理任务回执、订阅、恢复和取消。项目对话与标的研究各自决定提交内容和回执键，只有项目对话通过 URL 恢复任务。路由页面负责 URL 与加载／异常分支，复杂的策略编辑、规则说明、资料详情和确认弹窗由同模块组件承接。`components/layout/` 管理应用布局、导航与连接状态，共享组件承接表格分页、页面错误恢复等项目约定。新页面直接从 `@douyinfe/semi-ui` 和 `@douyinfe/semi-icons` 导入通用控件与图标，项目模块之间使用 `@/`。
 
 `api/research.ts`、`api/strategies.ts` 集中共享的业务请求、查询键与查询配置。`api/types.ts` 引用生成的 OpenAPI 类型，`api/client.ts` 统一超时、取消与错误处理。研究范围或资料变化只失效研究相关缓存，策略保存刷新对应详情和策略目录；手动重新载入先独立读取，成功后才更新详情缓存，失败保留编辑器、草稿与预览；会话切换仍取消并重置全部查询。`lib/query-client.ts` 统一查询默认策略，`lib/session-token.ts` 管理既有会话存储边界。图表配置构造与 React 展示分开，图表实例在挂载／卸载时创建和释放，均线变化更新配置。
 
-E2E 按应用、趋势、标的、策略、对话、设置、本地记录和页面恢复拆分，复用 `e2e/fixtures/research-data.ts` 的合成行情准备；测试入口仍负责临时项目、构建、迁移与服务的隔离。
+前端 `tests/unit/` 覆盖客户端、图表和开发配置，`tests/reports/` 覆盖报告生成、证据校验与发布。`test:unit` 递归运行 `tests/**/*.test.mjs`。`e2e/` 按功能拆分浏览器测试，复用 `e2e/fixtures/research-data.ts` 准备合成行情。隔离入口管理临时项目、构建、迁移和测试服务。
 
-Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/global.css` 管理共享主题，组件专用字号和字体由 CSS Modules 管理。`frontend/src/config.ts` 管理浏览器请求及查询策略。Vite 开发服务器读取独立 TOML，生产构建和后端启动只需共享的后端配置。详见[前后端配置拆分](configuration.md#前后端配置拆分)和[第三方许可](../../frontend/THIRD_PARTY_LICENSES.md)。
+Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/global.css` 汇集 Web 和量价报告共用的主题变量、基础样式、Semi 覆盖和工具类。仅 Web 入口加载 `web.css` 中的应用布局与折叠面板。组件与功能样式放在各自的 CSS Module。`frontend/src/config.ts` 管理浏览器请求及查询策略。Vite 开发服务器读取独立 TOML，生产构建和后端启动只需共享的后端配置。详见[前后端配置拆分](configuration.md#前后端配置拆分)和[第三方许可](../../frontend/THIRD_PARTY_LICENSES.md)。
 
 重新构建后，已打开的标签页可能仍引用旧资源。HTML 使用 `Cache-Control: no-cache`。页面模块加载失败时，[页面恢复逻辑](../../frontend/src/lib/page-recovery.ts)核对最新入口，确认版本变化后，在同一会话内对同一新版入口最多自动刷新一次并保留地址。未能自动恢复时，错误页提供手动重新加载入口。
 
 ### 离线研究报告
 
-`strategies/` 维护研究方法和 Markdown 输出约定。`frontend/scripts/reports/` 下的两个 Node 入口负责生成 HTML，均以脚本所在位置定位资源，以调用者的工作目录解析输入和输出参数。
+离线报告源码位于 `frontend/src/reports/`，独立于 Web 应用的功能路由。`strategies/` 维护研究方法和 Markdown 输出约定。`frontend/scripts/reports/` 下的两个 Node 入口负责生成 HTML，均以脚本所在位置定位资源，以调用者的工作目录解析输入和输出参数。
 
-- [量价入口](../../frontend/scripts/reports/volume-price/render-report.mjs)先[核对主证据及附件](../../frontend/scripts/reports/volume-price/evidence.mjs)，再按[指数对照策略](../../frontend/scripts/reports/volume-price/chart.mjs)准备图表。页面由 [React 报告](../../frontend/src/features/volume-price-report/main.tsx)渲染，使用 `frontend/dist-report/` 的样式和脚本，支持相对路径外链及 `--inline` 单文件模式。[量价命令和输入](../../strategies/volume-price/templates/output.md#生成-html-报告)
-- [趋势入口](../../frontend/scripts/reports/trend-forecast/render-report.mjs)校验预测或复核数据，将[静态页面](../../frontend/src/features/trend-forecast-report/report.html)、样式和浏览器脚本合并为离线 HTML。[趋势命令和输入](../../strategies/trend-forecast/templates/output.md#生成与留档)
+- [量价入口](../../frontend/scripts/reports/volume-price/render-report.mjs)先[核对主证据及附件](../../frontend/scripts/reports/volume-price/evidence.mjs)，再按[指数对照策略](../../frontend/scripts/reports/volume-price/chart.mjs)准备图表。页面由 [React 报告](../../frontend/src/reports/volume-price/main.tsx)渲染，使用 `frontend/dist-report/` 的样式和脚本，支持相对路径外链及 `--inline` 单文件模式。[量价命令和输入](../../strategies/volume-price/templates/output.md#生成-html-报告)
+- [趋势入口](../../frontend/scripts/reports/trend-forecast/render-report.mjs)校验预测或复核数据，将[静态页面](../../frontend/src/reports/trend-forecast/report.html)、样式和浏览器脚本合并为离线 HTML。[趋势命令和输入](../../strategies/trend-forecast/templates/output.md#生成与留档)
 - [共用写入模块](../../frontend/scripts/reports/write-report.mjs)在目标目录生成临时 HTML。盘中、午间、趋势报告和未绑定主证据的手填报告只创建新文件。
 - 量价入口在读取证据前用 `realpath` 解析输出文件的父目录，保留末尾文件名。即使路径中有符号链接和 `..`，证据读取、资源外链、临时文件和最终发布也使用同一真实目录。
 - 匹配主证据的量价日终报告由 [Node 调用模块](../../frontend/scripts/reports/volume-price/publish-close.mjs)将临时文件和目标文件的绝对路径、证据摘要交给[后端 CLI](../../backend/entrypoints/publish_close.py)。[共享启动器](../../backend/entrypoints/backend.sh)离线运行 `entrypoints.publish_close`。该入口只处理参数与退出状态，不加载应用配置或访问数据库。[后端归档模块](../../backend/app/infrastructure/volume_price/report_archive.py)在[归档锁](service-layer.md#日终报告发布)内复核证据、保存副本并原子替换 HTML。
@@ -91,7 +91,7 @@ pnpm --dir frontend test:config
 pnpm --dir frontend api:types:check
 ```
 
-前端入口 `dev`、`typecheck`、`build` 和 `test:e2e` 会生成本地的 `frontend/src/types/api.generated.d.ts`，该文件由 Git 忽略。CI 安装后端和前端依赖后，调用 `typecheck` 或 `build` 即可生成。生成工具通过后端 CLI 导出 OpenAPI，无需启动网页服务。开发服务器运行期间若 API 契约变化，可运行 `pnpm --dir frontend api:types` 刷新。`format:check` 同时检查前端、根 README、`docs/` 与 `strategies/` 下的 Markdown，以及各级 `AGENTS.md`。
+前端入口 `dev`、`typecheck` 和 `build` 会生成本地的 `frontend/src/types/api.generated.d.ts`，该文件由 Git 忽略。`typecheck:only` 直接检查已有类型。`test:e2e` 在临时目录生成类型，并使用独立的 TypeScript 配置检查同一份源码。CI 安装后端和前端依赖后，调用 `typecheck` 或 `build` 即可生成。生成工具通过后端 CLI 导出 OpenAPI，无需启动网页服务。开发服务器运行期间若 API 契约变化，可运行 `pnpm --dir frontend api:types` 刷新。`format:check` 同时检查前端、根 README、`docs/` 与 `strategies/` 下的 Markdown，以及各级 `AGENTS.md`。
 
 ```bash
 pnpm --dir frontend exec playwright install chromium

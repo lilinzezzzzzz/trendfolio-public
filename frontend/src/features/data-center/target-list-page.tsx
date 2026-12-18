@@ -1,3 +1,4 @@
+import styles from './targets.module.css';
 import { Input } from '@douyinfe/semi-ui';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -135,7 +136,7 @@ function TargetList() {
                 <Link
                   to={`/targets/${row.symbol}`}
                   state={{ listSearch: location.search }}
-                  className="target-link"
+                  className={`table-link ${styles.targetLink}`}
                 >
                   <strong className={symbolStyles.code}>{row.symbol}</strong>
                   <span className="cell-note">{row.name}</span>

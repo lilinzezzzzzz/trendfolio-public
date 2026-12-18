@@ -22,7 +22,7 @@ export function TargetMaterials({
     : [];
   return (
     <>
-      <div className="material-grid">
+      <div className="card-grid">
         <Section title="数据质量" surface="card">
           <MaterialState material={material} />
           {material?.reasons.length ? (

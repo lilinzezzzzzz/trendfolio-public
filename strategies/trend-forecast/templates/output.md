@@ -1,6 +1,6 @@
 # 趋势研究 HTML 报告
 
-先按[预测正文](forecast.md)或[验证正文](review.md)整理研究内容，再填写 JSON。[生成脚本](../../../frontend/scripts/reports/trend-forecast/render-report.mjs)将[页面模板](../../../frontend/src/features/trend-forecast-report/report.html)、样式和脚本内联成单个离线文件，无需构建量价报告。
+先按[预测正文](forecast.md)或[验证正文](review.md)整理研究内容，再填写 JSON。[生成脚本](../../../frontend/scripts/reports/trend-forecast/render-report.mjs)将[页面模板](../../../frontend/src/reports/trend-forecast/report.html)、样式和脚本内联成单个离线文件，无需构建量价报告。
 
 ## 生成与留档
 

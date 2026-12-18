@@ -292,7 +292,12 @@ function ProjectConversation({
               </div>
             )
           )}
-          {pending && (
+          {task.streamProblem && (
+            <Feedback tone="error" title={task.streamProblem}>
+              <Button onClick={task.resumeStream}>重新连接任务</Button>
+            </Feedback>
+          )}
+          {pending && !task.streamProblem && (
             <Feedback
               title={
                 task.cancelling || task.task?.cancel_requested

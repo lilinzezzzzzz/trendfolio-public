@@ -6,13 +6,15 @@ import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { clearTimeout, setTimeout } from 'node:timers';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { stringify } from 'smol-toml';
-import { configFile as canonicalConfig, readProjectSettings } from './project-config.mjs';
+import {
+  configFile as canonicalConfig,
+  projectRoot,
+  readProjectSettings,
+} from './tooling/project-config.mjs';
 
 const require = createRequire(import.meta.url);
-const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
 const frontendRoot = join(projectRoot, 'frontend');
 const { values } = parseArgs({ options: { config: { type: 'string' } } });
 // 仅允许省略启动配置文件的位置参数，应用配置字段仍须完整提供。
@@ -112,10 +114,29 @@ try {
   settings.frontend_dir = join(workDir, 'dist');
   settings.frontend_clean_output = false;
   await writeFile(configFile, stringify(settings));
-  await run('pnpm', ['run', 'typecheck'], { cwd: frontendRoot });
+  // 使用隔离的声明文件检查源码与 E2E，避免改写日常开发使用的生成类型。
+  const declarations = join(workDir, 'api.generated.d.ts');
+  await run(process.execPath, [
+    join(frontendRoot, 'scripts/generate-api-types.mjs'),
+    '--output',
+    declarations,
+  ]);
+  const testTsconfig = join(workDir, 'tsconfig.json');
+  await symlink(join(frontendRoot, 'node_modules'), join(workDir, 'node_modules'), 'dir');
+  await writeFile(
+    testTsconfig,
+    JSON.stringify({
+      extends: join(frontendRoot, 'tsconfig.json'),
+      compilerOptions: {
+        paths: { '@/types/api.generated': [declarations], '@/*': [join(frontendRoot, 'src/*')] },
+      },
+      exclude: [join(frontendRoot, 'src/types/api.generated.d.ts')],
+    }),
+  );
+  await run('pnpm', ['run', 'typecheck:only', '--project', testTsconfig], { cwd: frontendRoot });
   const generatedViteConfig = join(workDir, 'vite.config.mjs');
-  const viteFactory = pathToFileURL(join(frontendRoot, 'scripts/vite-settings.mjs')).href;
-  const settingsReader = pathToFileURL(join(frontendRoot, 'scripts/project-config.mjs')).href;
+  const viteFactory = new URL('./tooling/vite-settings.mjs', import.meta.url).href;
+  const settingsReader = new URL('./tooling/project-config.mjs', import.meta.url).href;
   await writeFile(
     generatedViteConfig,
     `
@@ -213,7 +234,7 @@ export default createViteSettings(readProjectSettings(${JSON.stringify(configFil
     }),
   );
   const generatedConfig = join(workDir, 'playwright.config.mjs');
-  const testFactory = pathToFileURL(join(frontendRoot, 'scripts/playwright-settings.mjs')).href;
+  const testFactory = new URL('./tooling/playwright-settings.mjs', import.meta.url).href;
   const serviceCommand = `sh entrypoints/service.sh run --config '${configFile.replaceAll("'", "'\\''")}'`;
   await writeFile(
     generatedConfig,

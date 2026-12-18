@@ -1,0 +1,34 @@
+:root > body {
+  /* 沉稳投研主题色与语义变量，保持 Semi Design CSS 变量体系一致。 */
+  --semi-color-primary: #2554c7;
+  --semi-color-primary-hover: #1d44a8;
+  --semi-color-primary-active: #17378b;
+  --semi-color-primary-light-default: rgba(37, 84, 199, 0.09);
+  --semi-color-primary-light-hover: rgba(37, 84, 199, 0.14);
+  --semi-color-primary-light-active: rgba(37, 84, 199, 0.2);
+  --semi-color-link: #2554c7;
+  --semi-color-link-hover: #1d44a8;
+  --semi-color-focus-border: #2554c7;
+  --semi-border-radius-small: 4px;
+  --semi-border-radius-medium: 8px;
+  --semi-border-radius-large: 12px;
+
+  /* 页面画布、表面层级与 A 股涨跌语义色（红涨绿跌）。 */
+  --tf-canvas: #f4f6f9;
+  --tf-surface: var(--semi-color-bg-0);
+  --tf-surface-subtle: #f8fafc;
+  --tf-border: #e5eaf1;
+  --tf-border-strong: #cfd8e4;
+  --tf-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --tf-shadow-elevated: 0 8px 24px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.04);
+
+  --tf-up: #d43838;
+  --tf-up-bg: rgba(212, 56, 56, 0.09);
+  --tf-up-border: rgba(212, 56, 56, 0.26);
+  --tf-down: #0f8a6d;
+  --tf-down-bg: rgba(15, 138, 109, 0.09);
+  --tf-down-border: rgba(15, 138, 109, 0.26);
+  --tf-flat: #64748b;
+  --tf-flat-bg: rgba(100, 116, 139, 0.1);
+  --tf-flat-border: rgba(100, 116, 139, 0.24);
+}

@@ -1,3 +1,4 @@
+import styles from './targets.module.css';
 import { Select, Tabs, TabPane } from '@douyinfe/semi-ui';
 import { lazy, Suspense, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -12,7 +13,7 @@ import { SyncRunHistory } from '@/features/data-center/components/sync-run-histo
 import { TargetMaterials } from '@/features/data-center/components/target-materials';
 import { useMaterialUpdate } from '@/features/data-center/use-material-update';
 
-const TrendDetail = lazy(() => import('@/features/trends/components/trend-detail'));
+const TrendDetail = lazy(() => import('@/features/trends/trend-detail'));
 
 export default function TargetDetailPage() {
   const { symbol = '' } = useParams();
@@ -63,13 +64,13 @@ export default function TargetDetailPage() {
           )}
         </div>
         {showTarget && (
-          <div className="target-actions">
+          <div className={styles.actions}>
             <span id="target-picker-label" className="sr-only">
               研究标的
             </span>
             <Select
               aria-labelledby="target-picker-label"
-              className="target-select"
+              className={styles.select}
               value={symbol}
               optionList={rows.map((row) => ({
                 value: row.symbol,

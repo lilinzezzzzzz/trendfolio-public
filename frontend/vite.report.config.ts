@@ -20,7 +20,7 @@ export default defineConfig({
     cssCodeSplit: false,
     assetsInlineLimit: Number.MAX_SAFE_INTEGER,
     lib: {
-      entry: fileURLToPath(new URL('./src/features/volume-price-report/main.tsx', import.meta.url)),
+      entry: fileURLToPath(new URL('./src/reports/volume-price/main.tsx', import.meta.url)),
       name: 'TrendfolioVolumePriceReport',
       formats: ['iife'],
       fileName: () => 'volume-price-report.iife.js',

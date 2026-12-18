@@ -1,0 +1,283 @@
+import { expect, test } from '@playwright/test';
+import { seedResearchData } from '../fixtures/research-data';
+
+test.beforeAll(seedResearchData);
+
+test('标的中心列表与详情窄屏可用，只读取本地数据并保留来源口径', async ({ page }) => {
+  const forbidden: string[] = [];
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (
+      /\/workflow\/(context|reports|notes)|\/api\/v1\/reports|\/automation\/|\/api\/v1\/(portfolio|ledger)/.test(
+        request.url(),
+      )
+    )
+      forbidden.push(request.url());
+    if (request.method() !== 'GET') writes.push(request.url());
+  });
+  await page.goto('/');
+  const list = page.getByRole('region', { name: 'ETF 观察列表', exact: true });
+  await expect(list.getByRole('link', { name: /515880/ })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .toBe(true);
+  await expect(list.getByRole('columnheader', { name: '研究标的' })).toBeVisible();
+  expect(await list.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+  const update = list.getByRole('button', { name: '更新 515880', exact: true });
+  await update.scrollIntoViewIfNeeded();
+  await expect(update).toBeInViewport();
+  await expect(list.getByRole('button', { name: '移出 515880', exact: true })).toBeInViewport();
+  await list.evaluate((node) => (node.scrollLeft = 0));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: test.info().outputPath('data-list-mobile.png'), fullPage: true });
+  await page.getByRole('button', { name: '添加 ETF', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '添加 ETF', exact: true });
+  await expect(dialog.getByLabel('ETF代码', { exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByLabel('标的名称', { exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: /^取\s*消$/ })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: '确认添加', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await list.getByRole('link', { name: /515880/ }).click();
+  await page.getByRole('tab', { name: '行情资料' }).click();
+  const local = page.getByRole('region', { name: '本地行情与来源', exact: true });
+  await expect(local.getByText('synthetic-e2e-only', { exact: false }).first()).toBeVisible();
+  await expect(local.getByRole('rowheader', { name: '未复权', exact: true })).toBeVisible();
+  await expect(local.getByRole('rowheader', { name: '前复权', exact: true })).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .toBe(true);
+  await local.focus();
+  await expect(local).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => local.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+  await local.evaluate((node) => {
+    node.scrollLeft = 0;
+  });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: test.info().outputPath('data-detail-mobile.png'), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.screenshot({
+    path: test.info().outputPath('data-detail-desktop.png'),
+    fullPage: true,
+  });
+  await expect(
+    page.getByRole('button', { name: /导出|导入|快照|检查本地资料|只补齐缺口/ }),
+  ).toHaveCount(0);
+  expect(forbidden).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test('详情按地址隔离采集记录，直接访问和刷新保持当前标的', async ({ page }) => {
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'GET') writes.push(request.url());
+  });
+  await page.route(/\/api\/v1\/sync-runs(?:\?.*)?$/, (route) => {
+    const symbol = new URL(route.request().url()).searchParams.get('symbol');
+    return route.fulfill({
+      json:
+        symbol === '515880'
+          ? [
+              {
+                id: '00000000-0000-7000-8000-000000000701',
+                symbol,
+                status: 'success',
+                detail: 'synthetic-selected-record',
+                created_at: '2026-11-12T16:00:00+08:00',
+              },
+            ]
+          : [],
+    });
+  });
+  await page.goto('/data/515880');
+  await expect(page).toHaveURL(/\/targets\/515880\?tab=materials$/);
+  const runs = page.getByRole('region', { name: '最近采集记录', exact: true });
+  await expect(runs.getByText('synthetic-selected-record', { exact: true })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: '面包屑', exact: true })
+    .getByRole('link', { name: '标的中心', exact: true })
+    .click();
+  await page.getByRole('link', { name: /588170.*合成半导体测试ETF/ }).click();
+  await expect(
+    page.getByRole('heading', { name: '588170 · 合成半导体测试ETF', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('tab', { name: '行情资料' }).click();
+  await expect(runs.getByText('该 ETF 暂无采集记录', { exact: true })).toBeVisible();
+  await expect(runs.getByText('synthetic-selected-record', { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page).toHaveURL(/\/targets\/588170\?tab=materials$/);
+  await expect(
+    page.getByRole('heading', { name: '588170 · 合成半导体测试ETF', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('tab', { name: '趋势与预测' }).click();
+  await expect(page.getByRole('combobox', { name: '研究标的', exact: true })).toContainText(
+    '588170',
+  );
+  expect(writes).toEqual([]);
+});
+
+test('列表逐标的更新，详情更新复用有效行情并保留来源', async ({ page, request }) => {
+  const bars = await (await request.get('/api/v1/market/515880/bars')).json();
+  const runs = await (await request.get('/api/v1/sync-runs')).json();
+  await page.goto('/');
+  const row = page.getByRole('row').filter({ hasText: '515880' });
+  await expect(row.getByText('可用于分析', { exact: true })).toBeVisible();
+  const rowHeight = await row.evaluate((el) => el.getBoundingClientRect().height);
+  const prepared = page.waitForResponse((response) =>
+    response.url().endsWith('/workflow/materials/prepare'),
+  );
+  await page.getByRole('button', { name: '更新 515880', exact: true }).click();
+  const response = await prepared;
+  expect(response.request().postDataJSON()).toEqual({ symbol: '515880' });
+  expect(response.status()).toBe(200);
+  expect((await response.json()).collection.diagnostics[0].reused).toBe(true);
+  const receipt = '515880：已复用本地有效行情';
+  const toast = page.getByRole('status').filter({ hasText: receipt });
+  await expect(toast).toBeVisible();
+  await expect(row).not.toContainText('已复用本地有效行情');
+  expect(await row.evaluate((el) => el.getBoundingClientRect().height)).toBe(rowHeight);
+  await expect(toast.getByRole('button')).toHaveCount(0);
+  await expect(toast).toBeHidden();
+  expect(await (await request.get('/api/v1/market/515880/bars')).json()).toEqual(bars);
+  expect(await (await request.get('/api/v1/sync-runs')).json()).toEqual(runs);
+  await page.getByRole('link', { name: /515880.*合成通信测试ETF/ }).click();
+  const trend = page.getByRole('region', { name: '当前趋势状态', exact: true });
+  await expect(trend).toBeVisible();
+  const snapshotPath = '/api/v1/market/515880/research';
+  const snapshot = await (await request.get(snapshotPath)).json();
+  const updatedLabel = '合成更新后的趋势状态';
+  await page.route(`**${snapshotPath}`, (route) =>
+    route.fulfill({
+      json: { ...snapshot, trend: { ...snapshot.trend, state_label: updatedLabel } },
+    }),
+  );
+  const refreshed = page.waitForResponse((response) => response.url().endsWith(snapshotPath));
+  const update = page.getByRole('button', { name: '更新行情', exact: true });
+  await expect(update).toHaveClass(/semi-button-with-icon-only/);
+  await expect(update).toHaveText('');
+  const updateHint = page.getByRole('tooltip').filter({ hasText: '更新行情' });
+  await expect(updateHint).toBeHidden();
+  await update.hover();
+  await expect(updateHint).toBeVisible();
+  await update.click();
+  await expect(toast).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: receipt })).toHaveCount(0);
+  expect((await refreshed).status()).toBe(200);
+  await expect(trend.getByText(updatedLabel, { exact: true })).toBeVisible();
+});
+
+test('详情页发起更新后切换标的，旧请求完成不误报为当前标的回执', async ({ page, request }) => {
+  const inventory = await (await request.get('/api/v1/workflow/materials')).json();
+  expect(inventory.materials).toContainEqual(
+    expect.objectContaining({ symbol: '515880', analysis_ready: true }),
+  );
+  let releasePrepare: (() => void) | undefined;
+  const prepareHeld = new Promise<void>((resolve) => {
+    releasePrepare = resolve;
+  });
+  let prepareReceived = 0;
+  let resolveReceived!: () => void;
+  const received = new Promise<void>((resolve) => {
+    resolveReceived = resolve;
+  });
+  await page.route('**/api/v1/workflow/materials/prepare', async (route) => {
+    prepareReceived += 1;
+    resolveReceived();
+    await prepareHeld;
+    await route.fulfill({
+      json: {
+        inventory,
+        collection: {
+          errors: [],
+          diagnostics: [{ symbol: '515880', reused: true }],
+        },
+      },
+    });
+  });
+
+  try {
+    await page.goto('/targets/515880');
+    await expect(
+      page.getByRole('heading', { name: '515880 · 合成通信测试ETF', exact: true }),
+    ).toBeVisible();
+    const update = page.getByRole('button', { name: '更新行情', exact: true });
+    await update.click();
+    await received;
+    expect(prepareReceived).toBe(1);
+
+    await page.getByRole('combobox', { name: '研究标的', exact: true }).click();
+    await page.getByRole('option', { name: /^588170/ }).click();
+    await expect(page).toHaveURL(/\/targets\/588170$/);
+    await expect(
+      page.getByRole('heading', { name: '588170 · 合成半导体测试ETF', exact: true }),
+    ).toBeVisible();
+
+    const prepared = page.waitForResponse((response) =>
+      response.url().endsWith('/workflow/materials/prepare'),
+    );
+    releasePrepare?.();
+    expect((await prepared).status()).toBe(200);
+    await expect(update).toBeEnabled();
+    await expect(page.getByText('已复用本地有效行情')).toHaveCount(0);
+  } finally {
+    releasePrepare?.();
+    await page.unroute('**/api/v1/workflow/materials/prepare');
+  }
+});
+
+test('列表更新失败按行反馈，详情保留本地行情并支持手动重试', async ({ page, request }) => {
+  const inventory = await (await request.get('/api/v1/workflow/materials')).json();
+  await page.route('**/api/v1/workflow/materials/prepare', (route) =>
+    route.fulfill({
+      json: { inventory, collection: { errors: ['synthetic-provider-failure'], diagnostics: [] } },
+    }),
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: '更新 515880', exact: true }).click();
+  const first = page.getByRole('row').filter({ hasText: '515880' });
+  const second = page.getByRole('row').filter({ hasText: '588170' });
+  await expect(first.getByRole('status')).toContainText('synthetic-provider-failure');
+  await expect(second.getByRole('status')).toHaveCount(0);
+  await page.route('**/api/v1/workflow/materials/prepare', (route) =>
+    route.fulfill({
+      json: {
+        inventory,
+        collection: { errors: [], diagnostics: [{ symbol: '515880', reused: false }] },
+      },
+    }),
+  );
+  await first.getByRole('button', { name: '更新 515880', exact: true }).click();
+  const receipt = '515880：行情已更新并保存在本地';
+  await expect(page.getByRole('status').getByText(receipt, { exact: true })).toBeVisible();
+  await expect(first.getByRole('status')).toHaveCount(0);
+  await expect(first).not.toContainText('行情已更新并保存在本地');
+  await page.getByRole('link', { name: /515880.*合成通信测试ETF/ }).click();
+  await page.unroute('**/api/v1/workflow/materials/prepare');
+  let failedUpdateRequests = 0;
+  await page.route('**/api/v1/workflow/materials/prepare', (route) => {
+    failedUpdateRequests += 1;
+    return route.fulfill({
+      status: 503,
+      json: { code: 'TEST_UNAVAILABLE', message: 'synthetic-request-failure' },
+    });
+  });
+  const update = page.getByRole('button', { name: '更新行情', exact: true });
+  await update.click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'synthetic-request-failure' }),
+  ).toBeVisible();
+  await expect(page.getByText('synthetic-e2e-only', { exact: false }).first()).toBeVisible();
+  await expect(update).toBeEnabled();
+  expect(failedUpdateRequests).toBe(1);
+  await page.unroute('**/api/v1/workflow/materials/prepare');
+  await update.click();
+  await expect(page.getByRole('status').filter({ hasText: '已复用本地有效行情' })).toBeVisible();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'synthetic-request-failure' }),
+  ).toHaveCount(0);
+});

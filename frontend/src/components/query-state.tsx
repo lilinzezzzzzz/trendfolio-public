@@ -1,3 +1,4 @@
+import styles from './query-state.module.css';
 import type { ReactNode } from 'react';
 import { Button, Empty, Spin } from '@douyinfe/semi-ui';
 import { IconFolderOpen } from '@douyinfe/semi-icons';
@@ -6,7 +7,7 @@ import { Feedback } from '@/components/feedback-message';
 
 export function Loading() {
   return (
-    <div className="loading-state" role="status">
+    <div className={styles.loading} role="status">
       <Spin />
       正在读取本地数据
     </div>
@@ -43,7 +44,7 @@ export function EmptyState({ children }: { children: ReactNode }) {
     <Empty
       image={<IconFolderOpen size="extra-large" aria-hidden />}
       description={children}
-      className="empty-state"
+      className={styles.empty}
     />
   );
 }

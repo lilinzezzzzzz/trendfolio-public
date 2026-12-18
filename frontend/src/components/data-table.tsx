@@ -10,6 +10,8 @@ export interface Column<Row> {
   accessor?: keyof Row;
   cell?: (row: Row) => ReactNode;
   rowHeader?: boolean;
+  /** 仅用于宽度可控的首列，与行标题的语义独立。 */
+  sticky?: boolean;
 }
 
 function NativeTable(props: ComponentProps<'table'>) {
@@ -66,9 +68,10 @@ export function DataTable<Row extends object>({
   if (loading) return <Loading />;
 
   return (
-    <div className="data-table">
+    <div className={styles.table}>
       <div
-        className={`data-table-region ${styles.region}`}
+        className={styles.region}
+        data-sticky-first={columns[0]?.sticky}
         role="region"
         aria-label={label}
         tabIndex={0}

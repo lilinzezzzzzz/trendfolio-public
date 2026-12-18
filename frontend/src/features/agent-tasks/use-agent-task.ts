@@ -1,0 +1,201 @@
+import { useEffect, useRef, useState } from 'react';
+import { lookupAgentTask, taskIsActive, type AgentTask } from '@/api/agent';
+import { ApiError } from '@/api/client';
+import { loadReceipt, storeReceipt, type SubmissionReceipt } from './task-receipt';
+import { useTaskState, problemText } from './use-task-state';
+
+const RETRY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+type ReceiptLookupStatus = 'checking' | 'complete' | 'missing';
+type SendTask = (receipt: SubmissionReceipt, signal: AbortSignal) => Promise<AgentTask>;
+type PendingSubmission = { receipt: SubmissionReceipt; send: SendTask; startedAt: number };
+
+function definitiveRejection(problem: unknown) {
+  return (
+    problem instanceof ApiError &&
+    [400, 401, 403, 409, 422].includes(problem.status) &&
+    problem.code !== 'AGENT_TASK_SCOPE_CHANGED'
+  );
+}
+
+// 使用方按任务身份与范围挂载。重试只复用内存中的原提交，刷新后仅凭回执回查。
+export function useAgentTask({
+  scope,
+  conversationId,
+  storageKey,
+  hasReference = false,
+  restoreTask,
+}: {
+  scope: string | null;
+  conversationId?: string;
+  storageKey: string;
+  hasReference?: boolean;
+  restoreTask?: (scope: string, signal: AbortSignal) => Promise<AgentTask | undefined>;
+}) {
+  const { hasTask, adopt, clearTask, setError, isActive, ...state } = useTaskState(
+    scope,
+    conversationId,
+  );
+  const { task } = state;
+  const [receipt, setReceipt] = useState(() => loadReceipt(storageKey));
+  const [submitting, setSubmitting] = useState(false);
+  const [lookupVersion, setLookupVersion] = useState(0);
+  const [lookupStatus, setLookupStatus] = useState<ReceiptLookupStatus>('checking');
+  const [pendingInput, setPendingInput] = useState<PendingSubmission | null>(null);
+  const commands = useRef<AbortController | null>(null);
+  const receiptRef = useRef(receipt);
+  // 新建页的追问也可能已有原生会话。回查沿用提交时的绑定，不将会话或正文写入回执。
+  const receiptConversation = useRef(conversationId);
+  function saveReceipt(value: SubmissionReceipt | null) {
+    storeReceipt(storageKey, value);
+    receiptRef.current = value;
+    setReceipt(value);
+  }
+  useEffect(() => () => commands.current?.abort(), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const previous = receiptRef.current;
+    const canRestore = () =>
+      !controller.signal.aborted && !commands.current && receiptRef.current === previous;
+    async function restore() {
+      let outcome: ReceiptLookupStatus = 'complete';
+      try {
+        if (!scope || (previous && previous.task_scope_id !== scope)) return;
+        // 提交成功后写入 URL 会再次触发此 effect，已绑定的任务无需按回执重新选择。
+        if (previous && hasTask()) return;
+        const next = previous
+          ? await lookupAgentTask(previous, controller.signal, receiptConversation.current)
+          : await restoreTask?.(scope, controller.signal);
+        if (canRestore()) {
+          if (next) adopt(next);
+          else if (previous) outcome = 'missing';
+        }
+      } catch (problem) {
+        if (canRestore()) setError(problemText(problem));
+      } finally {
+        if (canRestore()) setLookupStatus(outcome);
+      }
+    }
+    void restore();
+    return () => controller.abort();
+  }, [adopt, hasTask, lookupVersion, restoreTask, scope, setError]);
+
+  async function sendRequest(input: PendingSubmission, attempt: 'initial' | 'retry') {
+    if (commands.current) return;
+    const controller = new AbortController();
+    commands.current = controller;
+    setPendingInput(input);
+    setSubmitting(true);
+    setError('');
+
+    let accepted = false;
+    let outcome: ReceiptLookupStatus = 'complete';
+    try {
+      const next = await input.send(input.receipt, controller.signal);
+      if (!controller.signal.aborted) {
+        adopt(next);
+        accepted = true;
+      }
+    } catch (problem) {
+      if (controller.signal.aborted) return;
+      if (definitiveRejection(problem)) {
+        // 重试被拒绝时，首次请求仍可能已经受理，必须保留原回执。
+        if (attempt === 'initial') {
+          setPendingInput(null);
+          try {
+            saveReceipt(null);
+          } catch {
+            setError(`${problemText(problem)} 浏览器无法清除本次回执。`);
+            return false;
+          }
+        }
+        setError(problemText(problem));
+      } else {
+        try {
+          const next = await lookupAgentTask(
+            input.receipt,
+            controller.signal,
+            receiptConversation.current,
+          );
+          if (!controller.signal.aborted) {
+            if (next) {
+              adopt(next);
+              accepted = true;
+            } else {
+              outcome = 'missing';
+            }
+          }
+        } catch (lookupError) {
+          if (!controller.signal.aborted) setError(problemText(lookupError));
+        }
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        commands.current = null;
+        setSubmitting(false);
+        setLookupStatus(outcome);
+      }
+    }
+    if (accepted) setPendingInput(null);
+    return accepted;
+  }
+
+  async function submit(send: SendTask, nativeId?: string) {
+    if (!scope || commands.current || isActive()) return false;
+    const identifiers = { task_scope_id: scope, client_request_id: crypto.randomUUID() };
+    try {
+      // 发出请求前仅持久化两个标识，原始输入只留在当前页面内存中。
+      saveReceipt(identifiers);
+    } catch {
+      setError('浏览器无法保存任务回执，请允许此标签页使用会话存储。');
+      return false;
+    }
+    receiptConversation.current = conversationId ?? nativeId;
+    clearTask();
+    return sendRequest({ receipt: identifiers, send, startedAt: Date.now() }, 'initial');
+  }
+
+  const scopeChanged = !!receipt && receipt.task_scope_id !== scope;
+  const unresolved = !task && !!(receipt || hasReference) && !submitting;
+  const input = pendingInput;
+  const canRetry =
+    unresolved &&
+    !scopeChanged &&
+    !!input &&
+    receipt?.client_request_id === input.receipt.client_request_id;
+  return {
+    ...state,
+    scopeChanged,
+    submitting,
+    unresolved,
+    restoring: !!scope && lookupStatus === 'checking',
+    receiptNotFound: lookupStatus === 'missing',
+    pending: submitting || taskIsActive(task),
+    canRetry,
+    retry: () => {
+      if (!canRetry || !input || receiptRef.current !== input.receipt || isActive()) return;
+      if (Date.now() - input.startedAt >= RETRY_WINDOW_MS) {
+        setPendingInput(null);
+        return;
+      }
+      return sendRequest(input, 'retry');
+    },
+    lookup: () => {
+      setError('');
+      setLookupStatus('checking');
+      setLookupVersion((version) => version + 1);
+    },
+    clear: () => {
+      try {
+        saveReceipt(null);
+        setPendingInput(null);
+        clearTask();
+        setLookupStatus('complete');
+        return true;
+      } catch {
+        setError('浏览器无法清除待确认回执。');
+        return false;
+      }
+    },
+    submit,
+  };
+}
