@@ -230,11 +230,14 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
   await expect(transcript).toHaveCSS('row-gap', '14px');
   await expect(transcript.getByRole('heading', { name: '合成消息标题' })).toBeAttached();
   await expect(transcript.getByRole('listitem')).toHaveText('合成列表项');
-  await expect(transcript.getByRole('table').getByRole('columnheader')).toHaveText([
+  const messageTable = transcript.getByRole('region', { name: '消息表格' });
+  await expect(messageTable).toHaveAttribute('tabindex', '0');
+  await expect(messageTable.getByRole('table').getByRole('columnheader')).toHaveText([
     '标的',
     '状态',
   ]);
   await expect(transcript.getByText('合成图像')).toBeAttached();
+  await expect(messageTable.getByRole('cell').first()).toHaveCSS('padding-block-start', '7px');
   await expect(transcript.getByRole('img')).toHaveCount(0);
   await page.getByRole('button', { name: '加载更早的消息' }).click();
   await expect(transcript.getByText('较早的合成提问')).toBeAttached();
@@ -359,4 +362,36 @@ test('窄屏长会话标题随表格滚动，时间和操作链接不被遮挡',
       ).toBe(true);
     }
   }
+});
+
+test('不同消息中的同名 Markdown 脚注指向各自的内容', async ({ page }) => {
+  const id = '00000000-0000-7000-8000-000000000018';
+  await page.route('**/api/v1/agent/connection', (route) =>
+    route.fulfill({ json: { harness: 'codex', project_directory: '/synthetic/project' } }),
+  );
+  await page.route('**/api/v1/agent/conversations/' + id, (route) =>
+    route.fulfill({
+      json: {
+        conversation: { id, title: '脚注测试', updated_at: '2026-11-23T08:00:00Z' },
+        messages: ['甲', '乙'].map((label) => ({
+          id: label,
+          role: 'assistant',
+          text: label + '的引用[^1]\n\n[^1]: ' + label + '的说明',
+        })),
+        next_cursor: null,
+      },
+    }),
+  );
+  await page.goto('/chat/conversations/' + id);
+  const refs = page.getByRole('log', { name: '消息' }).locator('sup a');
+  await expect(refs).toHaveCount(2);
+  const targets = await refs.evaluateAll((links) =>
+    links.map(
+      (link) => document.getElementById(link.getAttribute('href')?.slice(1) ?? '')?.textContent,
+    ),
+  );
+  expect(targets).toEqual([
+    expect.stringContaining('甲的说明'),
+    expect.stringContaining('乙的说明'),
+  ]);
 });

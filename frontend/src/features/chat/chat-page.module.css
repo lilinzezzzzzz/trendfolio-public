@@ -212,10 +212,7 @@
 
 .markdown {
   margin-block-start: 6px;
-  font-size: 14px;
   line-height: 1.65;
-  overflow-wrap: anywhere;
-  color: var(--semi-color-text-0);
 }
 
 .markdown > * {
@@ -224,10 +221,6 @@
 
 .markdown > :last-child {
   margin-block-end: 0;
-}
-
-.markdown :is(ol, ul) {
-  padding-inline-start: 1.5em;
 }
 
 .markdown h2 {
@@ -254,78 +247,22 @@
   .composerInput {
     font-size: 16px;
   }
-
-  .markdown {
-    font-size: 14px;
-  }
-}
-
-.markdown a {
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 .markdown :not(pre) > code {
   padding: 1px 5px;
-  border-radius: var(--semi-border-radius-small);
   background: var(--tf-surface-subtle);
   border: 1px solid var(--tf-border);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.9em;
 }
 
 .markdown pre {
-  overflow: auto;
   padding: 12px 14px;
-  border: 1px solid var(--tf-border);
-  border-radius: var(--semi-border-radius-medium);
-  background: var(--tf-surface-subtle);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 13px;
   line-height: 1.55;
-  overflow-wrap: normal;
 }
 
 .markdown blockquote {
   margin-inline: 0;
   padding: 6px 12px;
-  border-inline-start: 3px solid var(--semi-color-primary);
-  border-radius: 0 var(--semi-border-radius-medium) var(--semi-border-radius-medium) 0;
-  background: var(--tf-surface-subtle);
-  color: var(--semi-color-text-1);
-}
-
-.markdownTable {
-  overflow: auto;
-  border: 1px solid var(--tf-border);
-  border-radius: var(--semi-border-radius-medium);
-}
-
-.markdownTable table {
-  inline-size: 100%;
-  border-collapse: collapse;
-  overflow-wrap: normal;
-  font-size: 13px;
-}
-
-.markdownTable :is(td, th) {
-  padding: 7px 10px;
-  border-block-end: 1px solid var(--tf-border);
-  border-inline-end: 1px solid var(--tf-border);
-}
-
-.markdownTable :is(td, th):last-child {
-  border-inline-end: 0;
-}
-
-.markdownTable tr:last-child td {
-  border-block-end: 0;
-}
-
-.markdownTable th {
-  background: var(--tf-surface-subtle);
-  font-weight: 600;
-  text-align: start;
 }
 
 .actions {

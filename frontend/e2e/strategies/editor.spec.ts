@@ -139,7 +139,7 @@ test('双栏编辑与历史只读视图切换时保留当前草稿和导出标�
   const doc = {
     name: '合成草稿隔离',
     description: '初始说明',
-    markdown: '# 已保存初版',
+    markdown: '# 合成草稿隔离\n\n## 已保存初版',
     symbols: [],
   };
   const created = await request.post('/api/v1/strategies', {
@@ -162,6 +162,7 @@ test('双栏编辑与历史只读视图切换时保留当前草稿和导出标�
   await select.click();
   await page.getByRole('option', { name: 'v1', exact: true }).click();
   await expect(page.getByRole('heading', { name: '已保存初版' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: doc.name, exact: true })).toHaveCount(1);
   await expect(download).toHaveAttribute('download', /-1\.md$/);
   await expect(page.getByRole('button', { name: '保存策略' })).toHaveCount(0);
   await select.click();
@@ -171,4 +172,44 @@ test('双栏编辑与历史只读视图切换时保留当前草稿和导出标�
   );
   await expect(download).toHaveAttribute('download', /-draft\.md$/);
   await expect(page.getByRole('button', { name: '归档策略' })).toBeDisabled();
+});
+
+test('策略预览仅显示图片替代文本，宽表格可聚焦并在内部横向滚动', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const imageRequests: string[] = [];
+  await page.route('**/synthetic-markdown.png', (route) => {
+    imageRequests.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('/strategy/new');
+  await page
+    .getByRole('textbox', { name: 'Markdown 正文' })
+    .fill(
+      [
+        '# 合成策略预览',
+        '',
+        '![合成策略说明图](/synthetic-markdown.png)',
+        '',
+        '<img src="/synthetic-markdown.png" alt="原始图片">',
+        '',
+        '| 指标 | 备注 |',
+        '| --- | --- |',
+        '| 成交量 | ' + 'long_value'.repeat(40) + ' |',
+      ].join('\n'),
+    );
+  await page.getByRole('tab', { name: '预览', exact: true }).click();
+  const preview = page.getByRole('article');
+  await expect(preview.getByRole('heading', { level: 2, name: '合成策略预览' })).toBeVisible();
+  await expect(preview.getByText('合成策略说明图')).toBeVisible();
+  await expect(preview.locator('img')).toHaveCount(0);
+  expect(imageRequests).toEqual([]);
+  const region = preview.getByRole('region', { name: '策略表格' });
+  await expect(region.getByRole('columnheader')).toHaveText(['指标', '备注']);
+  await expect(region.getByRole('cell').first()).toHaveCSS('padding-block-start', '8px');
+  await expect(region).toHaveAttribute('tabindex', '0');
+  await region.focus();
+  await expect(region).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => region.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+  expect(await preview.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 });

@@ -24,6 +24,8 @@ import { AddButton } from '@/components/add-button';
 import { CodexAppLink } from '@/components/codex-app-link';
 import { Feedback } from '@/components/feedback-message';
 import { codexNavigationItem } from '@/components/layout/navigation';
+import markdownStyles from '@/components/markdown/markdown.module.css';
+import { MarkdownImage, MarkdownTable } from '@/components/markdown/markdown-elements';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { EmptyState, Failure, Loading } from '@/components/query-state';
 import { RefreshButton } from '@/components/refresh-button';
@@ -61,7 +63,7 @@ function ConversationMarkdown() {
 
   return (
     <MarkdownTextPrimitive
-      className={styles.markdown}
+      className={`${markdownStyles.markdown} ${styles.markdown}`}
       skipHtml
       smooth={false}
       defer
@@ -69,12 +71,8 @@ function ConversationMarkdown() {
       remarkRehypeOptions={{ clobberPrefix: footnotePrefix }}
       components={{
         h1: ({ children }) => <h2>{children}</h2>,
-        img: ({ alt }) => <span>{alt}</span>,
-        table: ({ children }) => (
-          <div className={styles.markdownTable} role="region" aria-label="消息表格" tabIndex={0}>
-            <table>{children}</table>
-          </div>
-        ),
+        img: MarkdownImage,
+        table: ({ children }) => <MarkdownTable label="消息表格">{children}</MarkdownTable>,
       }}
     />
   );
