@@ -1,4 +1,4 @@
-import { submitTargetResearch } from '@/api/research';
+import { submitTargetResearch } from '@/api/target-research';
 import { loadReceipt } from '@/features/agent-tasks/task-receipt';
 import { useAgentTask } from '@/features/agent-tasks/use-agent-task';
 import { useTaskConversationRefresh } from '@/hooks/use-task-conversation-refresh';

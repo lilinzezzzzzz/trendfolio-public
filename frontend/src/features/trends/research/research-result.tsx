@@ -5,11 +5,7 @@ import { useId, useState } from 'react';
 
 import type { AgentTask } from '@/api/agent/tasks';
 import { ApiError } from '@/api/client';
-import {
-  archiveTargetResearch,
-  readTargetResearch,
-  type TargetResearchResult,
-} from '@/api/research';
+import { archiveTargetResearch, targetResearchResultQuery } from '@/api/target-research';
 import { CodexAppLink } from '@/components/codex-app-link';
 import { Feedback } from '@/components/feedback-message';
 import { Failure, Loading } from '@/components/query-state';
@@ -31,15 +27,12 @@ export function ResearchResult({
   const [expanded, setExpanded] = useState(true);
   const detailsId = useId();
   const cache = useQueryClient();
-  const resultKey = ['target-research-result', symbol, task.task_scope_id, task.task_id] as const;
-  const result = useQuery({
-    queryKey: resultKey,
-    queryFn: ({ signal }) => readTargetResearch(symbol, task.task_id, signal),
-  });
+  const resultQuery = targetResearchResultQuery(symbol, task);
+  const result = useQuery(resultQuery);
   async function updateArchiveStatus(noteId: string | null) {
-    await cache.cancelQueries({ queryKey: resultKey, exact: true });
-    cache.setQueryData<TargetResearchResult>(
-      resultKey,
+    await cache.cancelQueries({ queryKey: resultQuery.queryKey, exact: true });
+    cache.setQueryData(
+      resultQuery.queryKey,
       (current) =>
         current && { ...current, archived_note_id: noteId, note_export_pending: noteId === null },
     );

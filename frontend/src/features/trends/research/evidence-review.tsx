@@ -1,5 +1,5 @@
 import cards from '../cards.module.css';
-import type { TargetResearchEvidence } from '@/api/research';
+import type { TargetResearchEvidence } from '@/api/target-research';
 import { marketTimestamp } from '@/lib/format';
 import styles from './target-research.module.css';
 

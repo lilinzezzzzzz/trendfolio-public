@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 
 import { agentConnection } from '@/api/agent/connection';
 import { taskIsActive } from '@/api/agent/tasks';
-import { prepareTargetResearch, type TargetResearchEvidence } from '@/api/research';
+import { prepareTargetResearch, type TargetResearchEvidence } from '@/api/target-research';
 import { Section } from '@/components/content-section';
 import { Feedback } from '@/components/feedback-message';
 import { Failure } from '@/components/query-state';

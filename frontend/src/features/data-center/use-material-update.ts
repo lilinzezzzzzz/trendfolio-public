@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import { prepareMaterials, invalidateResearchData, researchKeys } from '@/api/research';
+import { prepareMaterials, researchQueries } from '@/api/research';
+import { reconcileMaterialUpdate } from '@/api/research-cache';
 import { statusToast } from '@/lib/status-toast';
 
 export function useMaterialUpdate(detailSymbol?: string) {
@@ -18,14 +19,15 @@ export function useMaterialUpdate(detailSymbol?: string) {
   >({});
   const mutation = useMutation({
     mutationFn: prepareMaterials,
-    onMutate: (symbol) =>
+    onMutate: (symbol) => {
       setFeedback((current) => {
         const next = { ...current };
         delete next[symbol];
         return next;
-      }),
+      });
+      return cache.getQueryState(researchQueries.materials.queryKey);
+    },
     onSuccess: (result, symbol) => {
-      cache.setQueryData(researchKeys.materials, result.inventory);
       const ready = result.inventory.materials.find((row) => row.symbol === symbol)?.analysis_ready;
       const reused = result.collection.diagnostics.find((row) => row.symbol === symbol)?.reused;
       const successText = reused ? '已复用本地有效行情' : '行情已更新并保存在本地';
@@ -49,9 +51,8 @@ export function useMaterialUpdate(detailSymbol?: string) {
         ...current,
         [symbol]: { type: 'error', text: `更新失败，已有行情保留：${error.message}` },
       })),
-    onSettled: async () => {
-      await invalidateResearchData(cache);
-    },
+    onSettled: (result, _error, symbol, before) =>
+      reconcileMaterialUpdate(cache, symbol, before, result),
   });
   return { mutation, feedback };
 }
