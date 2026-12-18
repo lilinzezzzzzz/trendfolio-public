@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import './register-test-typescript.mjs';
+import '../register-test-typescript.mjs';
 
 const { createPriceChartOptions, createVolumeChartOptions } =
-  await import('../src/features/trends/daily/chart-options.ts');
+  await import('../../src/features/trends/daily/chart-options.ts');
 const { getMovingAverageLines, dailyChangeRatio } =
-  await import('../src/features/trends/daily/indicators.ts');
-const { buildReportChartOption } = await import('../src/reports/volume-price/chart-option.ts');
+  await import('../../src/features/trends/daily/indicators.ts');
+const { buildReportChartOption } = await import('../../src/reports/volume-price/chart-option.ts');
 const { formatCnySigned, formatCnyUnsigned, formatShares, formatPrice, formatSignedPercent } =
-  await import('../src/reports/volume-price/format.ts');
+  await import('../../src/reports/volume-price/format.ts');
 
 const bars = [
   {
@@ -132,10 +132,10 @@ test('离线报告有符号和无符号金额共用单位边界，份额和价�
 });
 
 const { formatDailyQuantity, formatDailyPrice, forecastDirectionLabels, directionToneClass } =
-  await import('../src/features/trends/format.ts');
+  await import('../../src/features/trends/format.ts');
 const { formatSignedPercent: signedPercent, numberToneClass } =
-  await import('../src/lib/format.ts');
-const { pct, price, ratio } = await import('../src/features/trends/intraday/intraday-format.ts');
+  await import('../../src/lib/format.ts');
+const { pct, price, ratio } = await import('../../src/features/trends/intraday/intraday-format.ts');
 
 test('日涨跌幅比率只换算一次，零涨跌、首日和无效前收均保留原语义', () => {
   for (const [close, expected, label, tone] of [
@@ -181,7 +181,7 @@ test('预测方向与日线趋势状态使用各自文案，未确定方向保�
 });
 
 const { buildRecentRows, buildSessionRows } =
-  await import('../src/reports/volume-price/indicator-rows.ts');
+  await import('../../src/reports/volume-price/indicator-rows.ts');
 
 test('滚动指标按标准窗口排序并保留扩展窗口、缺口和原始分钟', () => {
   assert.deepEqual(buildRecentRows(), []);

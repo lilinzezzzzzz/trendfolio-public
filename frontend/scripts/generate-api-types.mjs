@@ -1,11 +1,8 @@
-import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import openapiTS, { astToString } from 'openapi-typescript';
-import { configFile } from './project-config.mjs';
+import { projectRoot, readOpenApiSchema } from './tooling/project-config.mjs';
 
-const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
 const args = process.argv.slice(2);
 const check = args.includes('--check');
 const outputIndex = args.indexOf('--output');
@@ -15,25 +12,7 @@ const output =
     : resolve(projectRoot, 'frontend/src/types/api.generated.d.ts');
 
 try {
-  const schema = execFileSync(
-    'uv',
-    [
-      '--no-cache',
-      'run',
-      '--no-sync',
-      '--frozen',
-      '--directory',
-      resolve(projectRoot, 'backend'),
-      'python',
-      '-m',
-      'entrypoints.cli',
-      '--config',
-      configFile,
-      'export-openapi',
-    ],
-    { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
-  );
-  const ast = await openapiTS(JSON.parse(schema));
+  const ast = await openapiTS(readOpenApiSchema());
   const contents = '// 由 pnpm api:types 自动生成，请勿手动修改。\n' + astToString(ast);
   const current = await readFile(output, 'utf8').catch((error) => {
     if (error.code === 'ENOENT') return null;

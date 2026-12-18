@@ -1,0 +1,42 @@
+@import '../components/layout/app-layout.css';
+@import './disclosure.css';
+
+.action-link {
+  box-sizing: border-box;
+  display: inline-flex;
+  min-block-size: 32px;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 12px;
+  border: 1px solid var(--tf-border-strong);
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--tf-surface);
+  color: var(--semi-color-text-0);
+  font-weight: 600;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.action-link:hover {
+  border-color: var(--semi-color-primary);
+  background: var(--semi-color-primary-light-default);
+  color: var(--semi-color-primary);
+  text-decoration: none;
+}
+
+.page-recovery,
+.not-found-card {
+  max-inline-size: 560px;
+  margin-block-start: 24px;
+  margin-inline: auto;
+}
+
+.not-found-card {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 40px 24px;
+}

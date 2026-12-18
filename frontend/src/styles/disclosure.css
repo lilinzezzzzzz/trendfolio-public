@@ -1,0 +1,89 @@
+/* 现代风格折叠面板：隐藏原生三角，用平滑旋转的自定义 chevron + 卡片容器呈现。 */
+details {
+  min-inline-size: 0;
+}
+
+details > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--semi-color-text-0);
+  user-select: none;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details > summary::before {
+  content: '';
+  inline-size: 14px;
+  block-size: 14px;
+  flex-shrink: 0;
+  background-color: var(--semi-color-text-2);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E")
+    no-repeat center / contain;
+  rotate: -90deg;
+}
+
+details[open] > summary::before {
+  rotate: 0deg;
+}
+
+details.disclosure {
+  padding: 0;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--semi-border-radius-large);
+  background: var(--tf-surface);
+  box-shadow: var(--tf-shadow-card);
+  overflow: hidden;
+}
+
+details.disclosure > summary {
+  padding: 13px 16px;
+  background: transparent;
+}
+
+details.disclosure > summary:hover {
+  background: var(--tf-surface-subtle);
+}
+
+details.disclosure[open] > summary {
+  margin-block-end: 0;
+  border-block-end: 1px solid var(--tf-border);
+}
+
+details.disclosure > :not(summary) {
+  padding: 16px;
+}
+
+details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+details:not([open])::details-content {
+  block-size: 0;
+}
+
+details:not(.disclosure)[open] > summary {
+  margin-block-end: 8px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details > summary::before {
+    transition: rotate 0.18s ease;
+  }
+
+  details::details-content {
+    transition: block-size, content-visibility, display;
+    transition-duration: 0.22s;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+  }
+}

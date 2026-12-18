@@ -1,9 +1,10 @@
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createViteSettings, readViteDevSettings } from './vite-settings.mjs';
+import { createViteSettings, readViteDevSettings } from '../../scripts/tooling/vite-settings.mjs';
 
 const validFields = {
   host: '"127.0.0.1"',
@@ -109,4 +110,21 @@ test('build config only exposes application identification and has no dev server
   });
   assert.equal(config.server, undefined);
   assert.deepEqual(config.build, { outDir: '/synthetic-dist', emptyOutDir: false });
+});
+
+test('默认开发配置与源码别名按脚本位置定位，并保留主机白名单', () => {
+  const server = readViteDevSettings();
+  assert.equal(server.strictPort, true);
+  assert.ok(server.proxy['/api'].target.startsWith('http'));
+  const config = createViteSettings(
+    {
+      application: { title: '合成应用', version: 'test' },
+      frontend_dir: '/synthetic-dist',
+      frontend_clean_output: false,
+      allowed_hosts: ['localhost'],
+    },
+    server,
+  );
+  assert.equal(config.resolve.alias['@'], fileURLToPath(new URL('../../src', import.meta.url)));
+  assert.deepEqual(config.server.allowedHosts, ['localhost']);
 });

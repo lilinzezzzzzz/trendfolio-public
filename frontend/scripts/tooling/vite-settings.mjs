@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { parse } from 'smol-toml';
 
-const viteDevConfig = new URL('../configs/vite.toml', import.meta.url);
+const viteDevConfig = new URL('../../configs/vite.toml', import.meta.url);
 const devKeys = new Set(['host', 'port', 'proxy_target', 'strict_port', 'change_origin']);
 
 export function readViteDevSettings(file = viteDevConfig) {
@@ -55,7 +55,7 @@ export function createViteSettings(settings, devServer) {
     envDir: false,
     envPrefix: [],
     plugins: [react()],
-    resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
+    resolve: { alias: { '@': fileURLToPath(new URL('../../src', import.meta.url)) } },
     define: {
       __APPLICATION_INFO__: JSON.stringify({
         title: settings.application.title,

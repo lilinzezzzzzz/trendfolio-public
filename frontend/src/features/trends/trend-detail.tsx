@@ -1,3 +1,4 @@
+import cards from './cards.module.css';
 import { Button, Tag } from '@douyinfe/semi-ui';
 import { useQuery } from '@tanstack/react-query';
 
@@ -173,7 +174,7 @@ export default function TrendDetail({
               <li key={text}>{text}</li>
             ))}
           </ul>
-          <dl className="evidence-grid meta">
+          <dl className={`card-grid meta ${cards.evidenceGrid}`}>
             <div>
               <dt>应覆盖收盘日</dt>
               <dd>{status.expected_session ?? '日历待核实'}</dd>

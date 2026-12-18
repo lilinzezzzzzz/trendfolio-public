@@ -1,3 +1,4 @@
+import styles from './targets.module.css';
 import { Select, Tabs, TabPane } from '@douyinfe/semi-ui';
 import { lazy, Suspense, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -63,13 +64,13 @@ export default function TargetDetailPage() {
           )}
         </div>
         {showTarget && (
-          <div className="target-actions">
+          <div className={styles.actions}>
             <span id="target-picker-label" className="sr-only">
               研究标的
             </span>
             <Select
               aria-labelledby="target-picker-label"
-              className="target-select"
+              className={styles.select}
               value={symbol}
               optionList={rows.map((row) => ({
                 value: row.symbol,

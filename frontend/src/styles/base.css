@@ -1,0 +1,77 @@
+:root {
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  color: var(--semi-color-text-0);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:root > body {
+  margin: 0;
+  background: var(--tf-canvas);
+}
+
+:where(h1, h2, h3, h4, p, dl, dd, fieldset) {
+  margin: 0;
+}
+
+fieldset {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+
+h1 {
+  font-size: clamp(1.45rem, 2.5vw, 1.75rem);
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+  font-weight: 700;
+}
+
+h2 {
+  font-size: 1.15rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  color: var(--semi-color-text-0);
+}
+
+p {
+  line-height: 1.65;
+}
+
+dl {
+  min-inline-size: 0;
+}
+
+dt {
+  color: var(--semi-color-text-2);
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+dd {
+  color: var(--semi-color-text-0);
+  font-variant-numeric: tabular-nums;
+}
+
+a {
+  color: var(--semi-color-link);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+:focus-visible {
+  outline: 2px solid var(--semi-color-focus-border);
+  outline-offset: 2px;
+}

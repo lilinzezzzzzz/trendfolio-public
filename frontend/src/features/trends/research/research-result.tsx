@@ -176,7 +176,7 @@ export function ResearchResult({
             期限 {forecast.start_session} 至 {forecast.end_session} · 最后一日收盘后复核
           </p>
           <p>复核标准 · {forecast.verification}</p>
-          <div className="forecast-grid">
+          <div className="card-grid">
             <ScenarioCard
               title="基准情景"
               variant="baseline"

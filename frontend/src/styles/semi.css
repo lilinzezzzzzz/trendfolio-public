@@ -1,0 +1,29 @@
+/* 保留 tertiary outline 透明边框以匹配弹窗取消按钮，其余 outline 按钮恢复清晰描边。 */
+.semi-button.semi-button-tertiary.semi-button-outline {
+  border-color: transparent;
+}
+
+.semi-button.semi-button-outline:not(.semi-button-tertiary) {
+  border-color: var(--tf-border-strong);
+  background: var(--tf-surface);
+}
+
+.semi-button.semi-button-outline:not(.semi-button-tertiary):hover:not(:disabled) {
+  border-color: var(--semi-color-primary);
+  background: var(--semi-color-primary-light-default);
+}
+
+.content-section > .semi-tag {
+  justify-self: start;
+}
+
+.content-tabs .semi-tabs-content {
+  padding-block-start: 16px;
+}
+
+@media (max-width: 767px) {
+  .semi-input-wrapper .semi-input,
+  .semi-input-textarea-wrapper .semi-input-textarea {
+    font-size: 16px;
+  }
+}

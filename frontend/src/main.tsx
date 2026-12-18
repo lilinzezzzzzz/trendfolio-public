@@ -12,6 +12,7 @@ import { queryClient } from '@/lib/query-client';
 import { router } from '@/router';
 
 import '@/styles/global.css';
+import '@/styles/web.css';
 
 document.title = `${applicationInfo.title} · ETF波段与趋势预测`;
 

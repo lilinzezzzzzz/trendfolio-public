@@ -1,3 +1,4 @@
+import styles from './settings-page.module.css';
 import { Button, Input } from '@douyinfe/semi-ui';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -60,18 +61,18 @@ function SessionConnection() {
 
 export default function SettingsPage() {
   return (
-    <div className="page-stack settings-page">
+    <div className={`page-stack ${styles.page}`}>
       <h1 className="sr-only">本地设置</h1>
       <Breadcrumbs current="本地设置" />
       <AgentSettings />
       <SessionConnection />
       <Section title="本地配置" surface="card">
-        <dl className="settings-list">
-          <div className="settings-row">
+        <dl className={styles.list}>
+          <div className={styles.row}>
             <dt className="secondary-text">服务连接</dt>
             <dd>页面与 API 使用同一个本地服务。</dd>
           </div>
-          <div className="settings-row">
+          <div className={styles.row}>
             <dt className="secondary-text">行情与研究参数</dt>
             <dd>由本地配置文件管理，页面不覆盖连接参数。</dd>
           </div>

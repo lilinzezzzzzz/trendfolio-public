@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import type { components } from '../src/types/api.generated';
+import type { components } from '@/types/api.generated';
 
 type Task = components['schemas']['AgentTaskSnapshot'];
 type TaskRequest = components['schemas']['AgentTaskSubmission'];

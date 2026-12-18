@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { seedResearchData } from './fixtures/research-data';
+import { seedResearchData } from '../fixtures/research-data';
 
 test.beforeAll(seedResearchData);
 
@@ -53,4 +53,29 @@ test('服务要求令牌时可填写、使用和清除会话令牌', async ({ pa
   await expect(page.getByRole('button', { name: '连接失败', exact: true })).toBeVisible();
   await expect(token).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('trendfolio-token'))).toBeNull();
+});
+
+test('本地设置在窄屏垂直排列，宽屏恢复双列且不影响其他页面', async ({ page }) => {
+  await page.goto('/settings');
+  const label = page.getByText('服务连接', { exact: true });
+  const value = page.getByText('页面与 API 使用同一个本地服务。', { exact: true });
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(label).toBeVisible();
+    await expect(value).toBeVisible();
+    await expect
+      .poll(async () => {
+        const a = await label.boundingBox();
+        const b = await value.boundingBox();
+        if (!a || !b) return null;
+        return width < 768 ? b.y >= a.y + a.height && b.x === a.x : b.x >= a.x + a.width;
+      })
+      .toBe(true);
+  }
+  await page.goto('/strategy/new');
+  await expect(page.getByRole('form', { name: '新建策略' })).toHaveCSS('border-radius', '12px');
+  await expect(page.getByRole('textbox', { name: 'Markdown 正文', exact: true })).toHaveCSS(
+    'font-size',
+    '13px',
+  );
 });

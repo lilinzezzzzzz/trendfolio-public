@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { seedResearchData } from './fixtures/research-data';
+import { seedResearchData } from '../fixtures/research-data';
 
 test.beforeAll(seedResearchData);
 

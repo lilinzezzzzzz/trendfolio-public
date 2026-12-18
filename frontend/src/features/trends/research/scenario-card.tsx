@@ -1,3 +1,4 @@
+import cards from '../cards.module.css';
 import type { components } from '@/types/api.generated';
 import { forecastDirectionLabels } from '../format';
 import badgeStyles from '../trend-badge.module.css';
@@ -15,7 +16,7 @@ export function ScenarioCard({
   scenario: Scenario;
 }) {
   return (
-    <article className={`forecast-card ${styles.scenarioCard}`} data-variant={variant}>
+    <article className={`${cards.forecastCard} ${styles.scenarioCard}`} data-variant={variant}>
       <div className="section-heading">
         <h4>{title}</h4>
         <span className={badgeStyles.badge} data-tone={scenario.direction}>

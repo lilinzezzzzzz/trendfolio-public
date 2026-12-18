@@ -1,3 +1,4 @@
+import cards from '../cards.module.css';
 import { Button, Tag } from '@douyinfe/semi-ui';
 import { useMutation } from '@tanstack/react-query';
 import { IconActivity } from '@douyinfe/semi-icons';
@@ -104,7 +105,7 @@ export function TrendForecast({
           {!!result.warnings.length && (
             <Feedback tone="warning" title={result.warnings.join('；')} />
           )}
-          <div className="forecast-grid">
+          <div className="card-grid">
             {result.horizons.map((item) => {
               const tone = item.direction;
               const valueTone = directionToneClass(tone);
@@ -113,7 +114,7 @@ export function TrendForecast({
                 <article
                   key={item.horizon_days}
                   aria-label={`未来${item.horizon_days}个交易日预测`}
-                  className={`forecast-card ${styles.card}`}
+                  className={`${cards.forecastCard} ${styles.card}`}
                   data-tone={tone}
                 >
                   <div className="section-heading">
@@ -150,7 +151,7 @@ export function TrendForecast({
                   {item.mae_pct == null || item.baseline_mae_pct == null ? (
                     <p className="meta">历史检验样本不足，暂不评价预测误差。</p>
                   ) : (
-                    <div className="meta forecast-error">
+                    <div className={`meta ${styles.forecastError}`}>
                       <p>
                         历史平均误差 {item.mae_pct.toFixed(2)} 个百分点 · 不变价基线{' '}
                         {item.baseline_mae_pct.toFixed(2)} 个百分点

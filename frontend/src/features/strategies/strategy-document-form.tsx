@@ -55,10 +55,10 @@ export function StrategyDocumentForm({
     </a>
   );
   return (
-    <div className="page-stack strategy-page">
-      <header className="document-heading">
+    <div className={`page-stack ${styles.page}`}>
+      <header className={styles.heading}>
         <h1 className="sr-only">{title}</h1>
-        <div className="document-title">
+        <div className={styles.title}>
           <div className="inline-controls">
             <Breadcrumbs
               parents={[{ label: '策略中心', to: '/strategy' + listSearch }]}
@@ -82,7 +82,7 @@ export function StrategyDocumentForm({
                 </span>
                 <Select
                   aria-labelledby="strategy-version-label"
-                  className="revision-select"
+                  className={styles.revisionSelect}
                   disabled={mutation.isPending}
                   value={history ?? 0}
                   optionList={[
@@ -130,9 +130,9 @@ export function StrategyDocumentForm({
         ) : content === undefined ? (
           <Loading />
         ) : (
-          <section className="document-panel">
-            <h2 className="panel-heading">策略正文</h2>
-            <div className="panel-body">
+          <section className={styles.panel}>
+            <h2 className={styles.panelHeading}>策略正文</h2>
+            <div className={styles.panelBody}>
               <StrategyMarkdown content={content} title={title} />
             </div>
           </section>
@@ -140,14 +140,14 @@ export function StrategyDocumentForm({
       ) : (
         <form
           aria-label={title}
-          className="document-panel"
+          className={styles.panel}
           onSubmit={(event) => {
             event.preventDefault();
             if (dirty && markdown.trim() && !mutation.isPending) mutation.mutate('save');
           }}
         >
           <fieldset disabled={mutation.isPending}>
-            <div className="content-stack panel-body">
+            <div className={`content-stack ${styles.panelBody}`}>
               <div className="field">
                 <label htmlFor="strategy-name">名称</label>
                 {saved?.built_in ? (
@@ -184,7 +184,7 @@ export function StrategyDocumentForm({
             </div>
 
             <MarkdownEditor value={markdown} onChange={(markdown) => edit({ markdown })} />
-            <div className="panel-footer form-actions">
+            <div className={`${styles.panelFooter} form-actions`}>
               {saved?.built_in && (
                 <Button
                   htmlType="button"

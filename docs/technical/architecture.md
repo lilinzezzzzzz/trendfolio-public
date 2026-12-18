@@ -42,7 +42,7 @@ FastAPI (127.0.0.1:8000)
 | 纯计算与协议     | `backend/app/domain/` 负责规则与指标，`providers/` 负责外部行情协议                                                                                             |
 | 维护与迁移       | `backend/maintenance/` 执行备份、环境诊断与本地开发配置准备等维护，`backend/migrations/operations.py` 管理显式迁移操作，`development.py` 管理隔离重放与生成     |
 | 可执行入口       | `entrypoints/service.sh` 为唯一服务 Shell；API 入口、维护 CLI、研究 Shell、日终发布入口和共享启动器位于 `backend/entrypoints/`；应用模块不反向导入入口          |
-| 前端工程工具     | `frontend/scripts/` 提供公开配置桥接、类型生成、构建和隔离 E2E                                                                                                  |
+| 前端工程工具     | `frontend/scripts/tooling/` 管理配置读取和构建工具，`scripts/` 保留类型生成与 E2E 入口                                                                          |
 
 日常由单 worker FastAPI 托管构建后的 SPA。Shell 管理服务并执行原生 Uvicorn，应用 lifespan 管理数据库引擎、请求会话工厂和维护锁。请求使用应用配置，研究 CLI 使用独立会话与显式配置。依赖装配、配置快照与事务所有权见 [Service 层](service-layer.md)。
 
@@ -60,9 +60,9 @@ FastAPI (127.0.0.1:8000)
 
 `api/research.ts`、`api/strategies.ts` 集中共享的业务请求、查询键与查询配置。`api/types.ts` 引用生成的 OpenAPI 类型，`api/client.ts` 统一超时、取消与错误处理。研究范围或资料变化只失效研究相关缓存，策略保存刷新对应详情和策略目录；手动重新载入先独立读取，成功后才更新详情缓存，失败保留编辑器、草稿与预览；会话切换仍取消并重置全部查询。`lib/query-client.ts` 统一查询默认策略，`lib/session-token.ts` 管理既有会话存储边界。图表配置构造与 React 展示分开，图表实例在挂载／卸载时创建和释放，均线变化更新配置。
 
-E2E 按应用、趋势、标的、策略、对话、设置、本地记录和页面恢复拆分，复用 `e2e/fixtures/research-data.ts` 的合成行情准备；测试入口仍负责临时项目、构建、迁移与服务的隔离。
+前端 `tests/unit/` 覆盖客户端、图表和开发配置，`tests/reports/` 覆盖报告生成、证据校验与发布。`test:unit` 递归运行 `tests/**/*.test.mjs`。`e2e/` 按功能拆分浏览器测试，复用 `e2e/fixtures/research-data.ts` 准备合成行情。隔离入口管理临时项目、构建、迁移和测试服务。
 
-Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/global.css` 管理共享主题，组件专用字号和字体由 CSS Modules 管理。`frontend/src/config.ts` 管理浏览器请求及查询策略。Vite 开发服务器读取独立 TOML，生产构建和后端启动只需共享的后端配置。详见[前后端配置拆分](configuration.md#前后端配置拆分)和[第三方许可](../../frontend/THIRD_PARTY_LICENSES.md)。
+Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/global.css` 汇集 Web 和量价报告共用的主题变量、基础样式、Semi 覆盖和工具类。仅 Web 入口加载 `web.css` 中的应用布局与折叠面板。组件与功能样式放在各自的 CSS Module。`frontend/src/config.ts` 管理浏览器请求及查询策略。Vite 开发服务器读取独立 TOML，生产构建和后端启动只需共享的后端配置。详见[前后端配置拆分](configuration.md#前后端配置拆分)和[第三方许可](../../frontend/THIRD_PARTY_LICENSES.md)。
 
 重新构建后，已打开的标签页可能仍引用旧资源。HTML 使用 `Cache-Control: no-cache`。页面模块加载失败时，[页面恢复逻辑](../../frontend/src/lib/page-recovery.ts)核对最新入口，确认版本变化后，在同一会话内对同一新版入口最多自动刷新一次并保留地址。未能自动恢复时，错误页提供手动重新加载入口。
 
@@ -91,7 +91,7 @@ pnpm --dir frontend test:config
 pnpm --dir frontend api:types:check
 ```
 
-前端入口 `dev`、`typecheck`、`build` 和 `test:e2e` 会生成本地的 `frontend/src/types/api.generated.d.ts`，该文件由 Git 忽略。CI 安装后端和前端依赖后，调用 `typecheck` 或 `build` 即可生成。生成工具通过后端 CLI 导出 OpenAPI，无需启动网页服务。开发服务器运行期间若 API 契约变化，可运行 `pnpm --dir frontend api:types` 刷新。`format:check` 同时检查前端、根 README、`docs/` 与 `strategies/` 下的 Markdown，以及各级 `AGENTS.md`。
+前端入口 `dev`、`typecheck` 和 `build` 会生成本地的 `frontend/src/types/api.generated.d.ts`，该文件由 Git 忽略。`typecheck:only` 直接检查已有类型。`test:e2e` 在临时目录生成类型，并使用独立的 TypeScript 配置检查同一份源码。CI 安装后端和前端依赖后，调用 `typecheck` 或 `build` 即可生成。生成工具通过后端 CLI 导出 OpenAPI，无需启动网页服务。开发服务器运行期间若 API 契约变化，可运行 `pnpm --dir frontend api:types` 刷新。`format:check` 同时检查前端、根 README、`docs/` 与 `strategies/` 下的 Markdown，以及各级 `AGENTS.md`。
 
 ```bash
 pnpm --dir frontend exec playwright install chromium

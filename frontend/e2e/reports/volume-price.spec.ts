@@ -12,6 +12,9 @@ async function buildReportProject(testInfo: TestInfo) {
   execFileSync('pnpm', ['run', 'build:report', '--outDir', join(root, 'dist-report')], {
     stdio: 'pipe',
   });
+  const css = await readFile(join(root, 'dist-report/volume-price-report.css'), 'utf8');
+  expect(css).toContain('--tf-surface');
+  expect(css).not.toMatch(/\.app-shell\b|\.app-sidebar\b|--app-gutter|\.not-found-card\b/);
   return { root, scripts };
 }
 
@@ -128,6 +131,19 @@ test('午间和日终报告保留不同的指标、资金流、两融和证据�
   await expect(page.getByText('1.23 元', { exact: true })).toBeVisible();
   await expect(page.getByText(/早盘连续半场.*已累计 120 分钟/)).toBeVisible();
   const recent = page.getByRole('region', { name: '连续半场滚动量价指标' });
+  await expect(recent).toHaveCSS('overflow-x', 'auto');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const rowHeader = recent.getByRole('rowheader').first();
+  await expect(rowHeader).toHaveCSS('position', 'sticky');
+  const left = () => rowHeader.evaluate((cell) => cell.getBoundingClientRect().left);
+  const initialLeft = await left();
+  expect(
+    await recent.evaluate((region) => {
+      region.scrollLeft = 150;
+      return region.scrollLeft;
+    }),
+  ).toBeGreaterThan(0);
+  await expect.poll(left).toBeCloseTo(initialLeft, 0);
   for (const value of ['环比前窗', '1.60x', '0.60x', '主力 +5 万', '买占 60%', 'POC 1.230'])
     await expect(recent.getByText(value, { exact: true })).toBeVisible();
   await expect(recent.getByRole('cell', { name: /暂不可用.*合成分钟缺口/ })).toBeVisible();

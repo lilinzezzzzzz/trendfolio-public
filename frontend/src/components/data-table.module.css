@@ -1,3 +1,43 @@
+.table {
+  min-inline-size: 0;
+}
+
+.region {
+  overflow: auto;
+  max-inline-size: 100%;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--semi-border-radius-large);
+  background: var(--tf-surface);
+  box-shadow: var(--tf-shadow-card);
+}
+
+.region:focus-visible {
+  outline-offset: -2px;
+}
+
+.region :global(.semi-table-tbody) > :global(.semi-table-row):hover > :global(.semi-table-row-cell),
+.region :global(.semi-table-tbody) > :global(.semi-table-row):hover > th {
+  background: var(--tf-surface-subtle);
+}
+
+.region :is(th, td) {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* 横向滚动由可聚焦的 region 承担，避免行标题粘在不滚动的内层容器上。 */
+.region :global(.semi-table-body) {
+  overflow: visible;
+}
+
+.region :global(.semi-table-tbody) > tr > th[scope='row'] {
+  position: sticky;
+  z-index: 1;
+  inset-inline-start: 0;
+  background: var(--tf-surface);
+  font-weight: 600;
+}
+
 .region :global(.semi-table-thead) > :global(.semi-table-row) > :global(.semi-table-row-head) {
   background: var(--tf-surface-subtle);
   color: var(--semi-color-text-2);

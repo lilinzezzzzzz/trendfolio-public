@@ -1,3 +1,4 @@
+import cards from '../cards.module.css';
 import type { TargetResearchEvidence } from '@/api/research';
 import { marketTimestamp } from '@/lib/format';
 import styles from './target-research.module.css';
@@ -7,7 +8,7 @@ export function EvidenceReview({ evidence }: { evidence: TargetResearchEvidence 
   return (
     <div className="content-stack">
       <h3>冻结资料</h3>
-      <dl className="evidence-grid meta">
+      <dl className={`card-grid meta ${cards.evidenceGrid}`}>
         <div>
           <dt>前复权日线截止</dt>
           <dd>

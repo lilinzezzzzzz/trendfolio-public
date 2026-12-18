@@ -44,7 +44,7 @@ export function MarkdownEditor({
     />
   );
   const preview = (empty: string) => (
-    <div className="editor-preview">
+    <div className={styles.preview}>
       {value.trim() ? (
         <StrategyMarkdown content={value} />
       ) : (
@@ -57,7 +57,7 @@ export function MarkdownEditor({
       defaultActiveKey="edit"
       keepDOM={false}
       preventScroll
-      className="editor-tabs content-tabs"
+      className={`${styles.editorTabs} content-tabs`}
     >
       <TabPane itemKey="edit" tab="编辑正文">
         {input('Markdown 正文')}

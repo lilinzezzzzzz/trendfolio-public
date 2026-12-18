@@ -28,3 +28,4 @@ export function readProjectSettings(path: string): {
     reporter: 'list' | 'dot' | 'line';
   };
 };
+export function readOpenApiSchema(): unknown;

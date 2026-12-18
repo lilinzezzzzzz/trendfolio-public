@@ -1,0 +1,21 @@
+.targetLink {
+  flex-direction: column;
+  gap: 3px;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: minmax(0, 224px) auto;
+  max-inline-size: 100%;
+  gap: 8px;
+}
+
+.select {
+  min-inline-size: 0;
+}
+@media (max-width: 767px) {
+  .actions {
+    inline-size: 100%;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
