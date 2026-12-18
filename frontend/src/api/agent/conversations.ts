@@ -5,7 +5,7 @@ import { AGENT_STREAM_MEDIA_TYPE, isAgentMessage, readJsonLines, streamError } f
 type AgentConversationPage = components['schemas']['AgentConversationPage'];
 type AgentConversationHistory = components['schemas']['AgentConversationHistory'];
 type ChatMessage = components['schemas']['ChatMessage'];
-type AgentStreamUpdate =
+export type AgentStreamUpdate =
   components['schemas']['AgentStreamMessage'] | components['schemas']['AgentStreamDelta'];
 type AgentStreamEvent =
   | AgentStreamUpdate
