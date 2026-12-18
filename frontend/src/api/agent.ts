@@ -195,7 +195,8 @@ export function taskIsActive(task: AgentTask | null | undefined) {
 export const taskPath = (taskId: string) =>
   `/api/v1/agent/tasks/${encodeURIComponent(taskId)}` as const;
 
-type TaskIdentity = Pick<AgentTask, 'task_id' | 'task_scope_id'>;
+type TaskIdentity = Pick<AgentTask, 'task_id' | 'task_scope_id'> &
+  Partial<Pick<AgentTask, 'conversation_id'>>;
 type Subscription = TaskIdentity & Pick<AgentTask, 'last_seq'>;
 type ExpectedTask = Pick<AgentTask, 'task_scope_id'> &
   Partial<Pick<AgentTask, 'task_id' | 'last_seq' | 'conversation_id'>>;
@@ -265,8 +266,17 @@ function firstTask(
 export async function lookupAgentTask(
   identifiers: Pick<AgentTaskRequest, 'task_scope_id' | 'client_request_id'>,
   signal?: AbortSignal,
+  conversationId?: string,
 ) {
-  return firstTask(new URLSearchParams(identifiers), identifiers, false, signal);
+  return firstTask(
+    new URLSearchParams(identifiers),
+    {
+      task_scope_id: identifiers.task_scope_id,
+      conversation_id: conversationId,
+    },
+    false,
+    signal,
+  );
 }
 
 export async function findActiveConversationTask(id: string, scope: string, signal?: AbortSignal) {
@@ -359,8 +369,9 @@ export function subscribeAgentTask(
     async (response) => {
       let sequence = subscription.last_seq;
       let previewVersion = 0;
+      let expected = subscription;
       for await (const event of readJsonLines(response)) {
-        if (!isTaskEvent(event, subscription)) throw streamError(response, '任务事件格式无效。');
+        if (!isTaskEvent(event, expected)) throw streamError(response, '任务事件格式无效。');
         // 预览可以合并或重放，不能用它推进持久状态的重连游标。
         if (event.type === 'preview') {
           if (event.version <= previewVersion) continue;
@@ -369,6 +380,8 @@ export function subscribeAgentTask(
           if (event.seq <= sequence) continue;
           if (event.seq !== sequence + 1) throw streamError(response, '任务事件序号不连续。');
           sequence = event.seq;
+          // 新任务可能在订阅中途才取得原生会话 ID，后续快照必须沿用它。
+          expected = event.task;
         }
         onEvent(event);
         if (event.type === 'state' && !taskIsActive(event.task)) return;

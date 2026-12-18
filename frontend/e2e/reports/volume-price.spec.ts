@@ -53,6 +53,25 @@ test('真实离线报告兼容手填图表，损坏的历史 JSON 显示可读�
     await expect(page.getByText('合成摘要')).toBeVisible();
     await expect(page.locator('canvas').first()).toBeVisible();
     const html = await readFile(output, 'utf8');
+    const archived = {
+      ...data,
+      evidenceMatched: false,
+      recentWindows: null,
+      leverage: null,
+      metrics: Array.from({ length: 4 }, (_, i) => ({
+        label: '旧指标' + (i + 1),
+        value: String(i),
+      })),
+    };
+    await writeFile(
+      output,
+      html.replace(JSON.stringify({ ...data, evidenceMatched: false }), JSON.stringify(archived)),
+    );
+    await page.reload();
+    await expect(page.getByText('合成摘要')).toBeVisible();
+    await expect(page.getByText('旧指标4')).toBeVisible();
+    await expect(page.getByText(/超过当前 3 张上限/)).toBeVisible();
+    await expect(page.getByText(/空区块已省略/)).toBeVisible();
     const sources = [
       { label: '正常来源', url: 'https://example.invalid/source' },
       { label: '旧链接', url: 'http://example.invalid' },
@@ -134,6 +153,7 @@ test('午间和日终报告保留不同的指标、资金流、两融和证据�
   await expect(recent).toHaveCSS('overflow-x', 'auto');
   await page.setViewportSize({ width: 390, height: 844 });
   const rowHeader = recent.getByRole('rowheader').first();
+  const columnHeader = recent.getByRole('columnheader').first();
   await expect(rowHeader).toHaveCSS('position', 'sticky');
   const left = () => rowHeader.evaluate((cell) => cell.getBoundingClientRect().left);
   const initialLeft = await left();
@@ -144,6 +164,9 @@ test('午间和日终报告保留不同的指标、资金流、两融和证据�
     }),
   ).toBeGreaterThan(0);
   await expect.poll(left).toBeCloseTo(initialLeft, 0);
+  await expect
+    .poll(() => columnHeader.evaluate((cell) => cell.getBoundingClientRect().left))
+    .toBeCloseTo(initialLeft, 0);
   for (const value of ['环比前窗', '1.60x', '0.60x', '主力 +5 万', '买占 60%', 'POC 1.230'])
     await expect(recent.getByText(value, { exact: true })).toBeVisible();
   await expect(recent.getByRole('cell', { name: /暂不可用.*合成分钟缺口/ })).toBeVisible();

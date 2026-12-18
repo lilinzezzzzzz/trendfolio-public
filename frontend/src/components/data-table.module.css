@@ -26,16 +26,20 @@
 }
 
 /* 横向滚动由可聚焦的 region 承担，避免行标题粘在不滚动的内层容器上。 */
-.region :global(.semi-table-body) {
+.region[data-sticky-first='true'] :global(.semi-table-body) {
   overflow: visible;
 }
 
 .region :global(.semi-table-tbody) > tr > th[scope='row'] {
+  background: var(--tf-surface);
+  font-weight: 600;
+}
+
+.region[data-sticky-first='true'] :global(.semi-table-tbody) > tr > :first-child,
+.region[data-sticky-first='true'] :global(.semi-table-thead) > tr > :first-child {
   position: sticky;
   z-index: 1;
   inset-inline-start: 0;
-  background: var(--tf-surface);
-  font-weight: 600;
 }
 
 .region :global(.semi-table-thead) > :global(.semi-table-row) > :global(.semi-table-row-head) {

@@ -265,23 +265,41 @@ export function validateReport(
   value: unknown,
   stage: 'input' | 'final' = 'final',
 ): asserts value is VolumePriceReportData {
+  checkReport(value, stage);
+}
+
+function checkReport(
+  value: unknown,
+  stage: 'input' | 'final' | 'archive',
+): asserts value is VolumePriceReportData {
   validateShape(value);
   if (value.session === 'midday' && value.cutoff !== '11:30')
     invalid('report.cutoff', '午间截止时间 11:30');
   if (value.session === 'close' && value.cutoff !== '15:00')
     invalid('report.cutoff', '日终截止时间 15:00');
-  if ((value.metrics?.length ?? 0) > 3) invalid('report.metrics', '至多 3 张指标卡');
+  if (stage !== 'archive' && (value.metrics?.length ?? 0) > 3)
+    invalid('report.metrics', '至多 3 张指标卡');
 
   const chart = value.chart;
   if (!chart) return;
   // 指数对照策略可能从证据重建整张图。交付时必须已有序列，缺失的读数可用 null 占位。
-  if (stage === 'input' && chart.series === undefined) return;
+  if (stage === 'input' && chart.series === undefined && chart.priceUnits === undefined) return;
   const count = chart.series?.length;
   if (count !== 1 && count !== 2) invalid('report.chart.series', '1 至 2 条序列');
   function checkWidth(items: unknown[] | undefined, path: string) {
     if (items && items.length !== count) invalid(path, `与图表序列一一对应的 ${count} 项`);
   }
-  checkWidth(chart.priceUnits, 'report.chart.priceUnits');
+  // 输入可暂缺单位。只有匹配证据才能补齐，发布前再校验每个位置。
+  if (stage !== 'input' || (chart.priceUnits?.length ?? 0) > count)
+    checkWidth(chart.priceUnits, 'report.chart.priceUnits');
+  if (
+    stage === 'final' &&
+    (chart.priceUnits?.includes(null) ||
+      (!chart.priceUnits &&
+        chart.points?.some((point) => point.prices?.some((price) => price !== null))))
+  ) {
+    invalid('report.chart.priceUnits', '与价格对应的明确单位');
+  }
   chart.points?.forEach((point, index) => {
     checkWidth(point.prices, `report.chart.points[${index}].prices`);
     checkWidth(point.returns, `report.chart.points[${index}].returns`);
@@ -291,8 +309,21 @@ export function validateReport(
 // 历史报告的个别来源可独立剔除。缺失或错误的核心数据仍须阻止展示。
 export function readArchivedReport(value: unknown) {
   record(value, 'report');
-  let ignoredSources = 0;
-  let data: unknown = value;
+  const warnings: string[] = [];
+  const data = { ...value };
+  // 旧生成器允许用 null 表示未填的可选区块。仅清理读取副本，不补写归档。
+  const emptySections = [
+    'recentWindows',
+    'sessionBreakdown',
+    'chart',
+    'leverage',
+    'metrics',
+    'highlights',
+    'gaps',
+    'sources',
+  ].filter((key) => data[key] === null);
+  for (const key of emptySections) delete data[key];
+  if (emptySections.length) warnings.push(`旧报告的空区块已省略（${emptySections.join('、')}）。`);
   if (Array.isArray(value.sources)) {
     const sources = value.sources.filter((item, index) => {
       try {
@@ -303,9 +334,12 @@ export function readArchivedReport(value: unknown) {
         return false;
       }
     });
-    ignoredSources = value.sources.length - sources.length;
-    data = { ...value, sources };
+    const ignoredSources = value.sources.length - sources.length;
+    if (ignoredSources) warnings.push(`已隐藏 ${ignoredSources} 条格式无效或非 HTTPS 的来源。`);
+    data.sources = sources;
   }
-  validateReport(data);
-  return { data, ignoredSources };
+  checkReport(data, 'archive');
+  if ((data.metrics?.length ?? 0) > 3)
+    warnings.push('旧报告的核心指标超过当前 3 张上限，已全部显示。');
+  return { data, warnings };
 }

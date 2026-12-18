@@ -260,3 +260,31 @@ test('补齐后再校验主证据和附件，不发布损坏的日终数据', as
   assert.deepEqual(readFileSync(fixture.output), original);
   assert.equal(readdirSync(join(fixture.workDir, 'evidence')).length, 1);
 });
+
+test('日终单位仅允许由唯一匹配证据补齐，冲突时不替换已发布报告', async (context) => {
+  const fixture = await closeArchive(context);
+  const chart = {
+    series: ['588710 合成ETF', '000688 指数'],
+    priceUnits: ['元'],
+    points: [{ time: '09:31', prices: [1, 100], returns: [0, 0] }],
+  };
+  writeJson(fixture.input, { ...fixture.data, evidenceRequestId: 'first', chart });
+  const result = await fixture.render();
+  assert.deepEqual(result.chart.priceUnits, ['元', '点']);
+  const previous = readFileSync(fixture.output);
+  fixture.refresh('second');
+  for (const override of [
+    { priceUnits: ['元', '元'] },
+    { series: ['588710', '上游未确认'] },
+    { priceUnits: ['元', '点', '元'] },
+  ]) {
+    writeJson(fixture.input, {
+      ...fixture.data,
+      evidenceRequestId: 'second',
+      chart: { ...chart, ...override },
+    });
+    await assert.rejects(fixture.render(), /priceUnits/);
+    assert.deepEqual(readFileSync(fixture.output), previous);
+  }
+  assert.equal(readdirSync(join(fixture.workDir, 'evidence')).length, 1);
+});

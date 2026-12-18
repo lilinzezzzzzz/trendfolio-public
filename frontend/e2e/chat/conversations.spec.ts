@@ -322,3 +322,41 @@ test('项目会话可在网页读取、续聊和新建，刷新后仍可查看',
     true,
   );
 });
+
+test('窄屏长会话标题随表格滚动，时间和操作链接不被遮挡', async ({ page }) => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const title = '这是用于验证列宽的很长的测试会话标题'.repeat(3);
+  await page.route('**/api/v1/agent/conversations', (route) =>
+    route.fulfill({
+      json: {
+        conversations: [{ id, title, updated_at: '2026-12-13T01:02:03Z' }],
+        next_cursor: null,
+      },
+    }),
+  );
+  await page.goto('/chat');
+  const region = page.getByRole('region', { name: '项目会话' });
+  const action = region.getByRole('link', { name: '在 Codex App 中打开 ' + title });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(region.getByRole('rowheader')).toHaveAttribute('scope', 'row');
+    await region.focus();
+    await page.keyboard.press('Tab');
+    await expect(region.getByRole('link', { name: title, exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(action).toBeFocused();
+    await region.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    for (const cell of [region.getByRole('cell').first(), action]) {
+      expect(
+        await cell.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return [0.1, 0.5, 0.9].every((t) =>
+            el.contains(document.elementFromPoint(r.left + r.width * t, r.top + r.height / 2)),
+          );
+        }),
+      ).toBe(true);
+    }
+  }
+});

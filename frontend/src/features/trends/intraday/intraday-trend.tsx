@@ -169,7 +169,7 @@ function SessionPath({ trend, day }: { trend: Trend; day: Period }) {
             showFooter={false}
             minWidth={625}
             columns={[
-              { title: '窗口', rowHeader: true, cell: range },
+              { title: '窗口', rowHeader: true, sticky: true, cell: range },
               { title: '成交量（亿份）', cell: (r) => yi(r.volume_shares) },
               { title: '环比', cell: (r) => ratio(r.local_ratio) },
               { title: '涨跌（基点）', cell: (r) => fmt(r.change_bp) },
@@ -208,7 +208,7 @@ function PriceTable({ rows }: { rows: PriceRow[] }) {
       showFooter={false}
       minWidth={890}
       columns={[
-        { title: '窗口', rowHeader: true, cell: (r) => <PeriodName row={r} /> },
+        { title: '窗口', rowHeader: true, sticky: true, cell: (r) => <PeriodName row={r} /> },
         {
           title: '起价 / 收价',
           cell: (r) => (
@@ -257,7 +257,7 @@ function PushTable({ rows }: { rows: PriceRow[] }) {
       showFooter={false}
       minWidth={880}
       columns={[
-        { title: '窗口', rowHeader: true, cell: (r) => <PeriodName row={r} /> },
+        { title: '窗口', rowHeader: true, sticky: true, cell: (r) => <PeriodName row={r} /> },
         { title: '涨跌（基点）', cell: (r) => fmt(r.change_bp) },
         {
           title: '主动买 / 卖（亿元）',
@@ -309,7 +309,7 @@ export function TrendOverview({ trend }: { trend: Trend }) {
           showFooter={false}
           minWidth={880}
           columns={[
-            { title: '时段', rowHeader: true, cell: range },
+            { title: '时段', rowHeader: true, sticky: true, cell: range },
             {
               title: '高 / 低（元）',
               cell: (r) => r.price_gap ?? price(r.high) + ' / ' + price(r.low),

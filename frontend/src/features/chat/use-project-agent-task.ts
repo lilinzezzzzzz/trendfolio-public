@@ -10,13 +10,17 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
   const restoreTask = useCallback(
     async (taskScope: string, signal: AbortSignal) => {
       if (routeTaskId)
-        return readAgentTask({ task_id: routeTaskId, task_scope_id: taskScope }, signal);
+        return readAgentTask(
+          { task_id: routeTaskId, task_scope_id: taskScope, conversation_id: conversationId },
+          signal,
+        );
       if (conversationId) return findActiveConversationTask(conversationId, taskScope, signal);
     },
     [conversationId, routeTaskId],
   );
   const flow = useAgentTask({
     scope,
+    conversationId,
     storageKey: `trendfolio.agent-task.${conversationId ?? 'new'}`,
     hasReference: !!routeTaskId,
     restoreTask,
@@ -32,8 +36,10 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
       if (flow.clear()) setSearch({}, { replace: true });
     },
     submit: (message: string, nativeId: string | undefined) =>
-      flow.submit((receipt, signal) =>
-        submitAgentTask({ ...receipt, message, conversation_id: nativeId }, signal),
+      flow.submit(
+        (receipt, signal) =>
+          submitAgentTask({ ...receipt, message, conversation_id: nativeId }, signal),
+        nativeId,
       ),
   };
 }

@@ -35,13 +35,9 @@ if (container) {
       <ConfigProvider locale={zhCN}>
         {'data' in result ? (
           <>
-            {result.ignoredSources > 0 && (
-              <Banner
-                type="warning"
-                closeIcon={null}
-                title={`已隐藏 ${result.ignoredSources} 条格式无效或非 HTTPS 的来源。`}
-              />
-            )}
+            {result.warnings.map((warning) => (
+              <Banner key={warning} type="warning" closeIcon={null} title={warning} />
+            ))}
             <VolumePriceReportApp data={result.data} />
           </>
         ) : (

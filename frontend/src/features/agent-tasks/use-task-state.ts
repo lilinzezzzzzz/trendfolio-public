@@ -20,7 +20,7 @@ export function problemText(problem: unknown) {
   return problem instanceof Error ? problem.message : '无法读取 Codex 任务。';
 }
 
-export function useTaskState(scope: string | null) {
+export function useTaskState(scope: string | null, conversationId?: string) {
   const cache = useQueryClient();
   const [task, setTask] = useState<AgentTask | null>(null);
   const [preview, setPreview] = useState<AgentMessage[]>([]);
@@ -33,8 +33,11 @@ export function useTaskState(scope: string | null) {
   const previewVersion = useRef(0);
   const adopt = useCallback(
     (next: AgentTask) => {
-      if (next.task_scope_id !== scope) return;
       const current = latestTask.current;
+      const bound = conversationId ?? current?.conversation_id;
+      if (next.task_scope_id !== scope || (bound != null && next.conversation_id !== bound)) {
+        throw new ApiError('任务快照与当前会话不符。', 200, 'INVALID_TASK_SNAPSHOT');
+      }
       if (current?.task_id === next.task_id && current.last_seq >= next.last_seq) return;
       if (current?.task_id !== next.task_id) {
         previewVersion.current = 0;
@@ -43,7 +46,7 @@ export function useTaskState(scope: string | null) {
       latestTask.current = next;
       setTask(next);
     },
-    [scope],
+    [scope, conversationId],
   );
 
   useEffect(() => () => cancelCommand.current?.abort(), []);
@@ -150,6 +153,13 @@ export function useTaskState(scope: string | null) {
     const current = latestTask.current;
     if (!current || !taskIsActive(current) || current.cancel_requested || cancelCommand.current)
       return;
+    if (
+      current.task_scope_id !== scope ||
+      (conversationId && current.conversation_id !== conversationId)
+    ) {
+      setError('任务与当前会话不符，无法取消。');
+      return;
+    }
     const controller = new AbortController();
     cancelCommand.current = controller;
     setCancelling(true);

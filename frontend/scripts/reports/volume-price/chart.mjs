@@ -1,6 +1,32 @@
 const hasPrice = (price) => Number.isFinite(price) && price > 0;
-const hasCode = (label, code) =>
-  code && typeof label === 'string' && label.match(/\b\d{6}\b/g)?.includes(code);
+
+function seriesCode(label) {
+  const codes = label.match(/\b\d{6}\b/g);
+  return codes?.length === 1 ? codes[0] : undefined;
+}
+
+function comparisonUnit(comparison) {
+  if (comparison?.kind === 'index') return '点';
+  if (comparison?.kind === 'peer_etf') return '元';
+}
+
+function chartSources(data, evidence) {
+  const comparison = evidence.comparison;
+  const quotes = [
+    { code: data.symbol, unit: '元', bars: evidence.target?.sessions?.[data.tradeDate] },
+    {
+      code: comparison?.secid?.split('.').pop(),
+      unit: comparisonUnit(comparison),
+      bars: comparison?.prices,
+    },
+  ];
+  const codes = data.chart.series.map(seriesCode);
+  return codes.map((code) => {
+    if (!code || codes.filter((c) => c === code).length !== 1) return undefined;
+    const matches = quotes.filter((quote) => quote.code === code);
+    return matches.length === 1 && matches[0].unit ? matches[0] : undefined;
+  });
+}
 
 function alignedChart(data, evidence) {
   const times = evidence.expected_minutes;
@@ -24,8 +50,9 @@ function alignedChart(data, evidence) {
   )
     return;
 
+  const unit = comparisonUnit(comparison);
+  if (!unit) throw new Error('report.chart.priceUnits 无法确认对照类型。');
   const isIndex = comparison.kind === 'index';
-  const unit = isIndex ? '点' : '元';
   return {
     series: [
       data.symbol + ' ' + data.name,
@@ -47,7 +74,7 @@ function hasQuotedChart(chart, times, codes, units) {
   return (
     times.length >= 2 &&
     chart?.series?.length === codes.length &&
-    codes.every((code, index) => hasCode(chart.series[index], code)) &&
+    codes.every((code, index) => code && seriesCode(chart.series[index]) === code) &&
     units.every((unit, index) => chart.priceUnits?.[index] === unit) &&
     chart.points?.length === times.length &&
     chart.points.every(
@@ -105,6 +132,18 @@ function useTargetOnly(data, evidence, indexCode) {
 export function prepareChart(data, evidence) {
   const chart = data.chart;
   const policy = evidence.comparison_policy;
+  const sources = chart?.series ? chartSources(data, evidence) : [];
+  if (chart?.series) {
+    const units = chart.series.map((_, index) => {
+      const supplied = chart.priceUnits?.[index];
+      const resolved = sources[index]?.unit;
+      if (supplied && resolved && supplied !== resolved)
+        throw new Error('report.chart.priceUnits 与主证据冲突。');
+      return supplied ?? resolved;
+    });
+    if (units.every(Boolean)) chart.priceUnits = units;
+    else if (chart.priceUnits) throw new Error('report.chart.priceUnits 缺少可唯一匹配的主证据。');
+  }
   if (policy?.allow_peer_fallback === false) {
     const times = evidence.expected_minutes;
     const indexCode = policy.index_secid?.split('.').pop();
@@ -135,18 +174,6 @@ export function prepareChart(data, evidence) {
   if (chart.priceUnits?.length && chart.points.every((point) => Array.isArray(point.prices)))
     return;
 
-  const quotes = [
-    { code: data.symbol, unit: '元', bars: evidence.target?.sessions?.[data.tradeDate] },
-    {
-      code: evidence.comparison?.secid?.split('.').pop(),
-      unit: evidence.comparison?.kind === 'index' ? '点' : '元',
-      bars: evidence.comparison?.prices,
-    },
-  ];
-  const sources = chart.series.map((label) => quotes.find((quote) => hasCode(label, quote.code)));
-  chart.priceUnits = sources.map(
-    (source, index) => chart.priceUnits?.[index] ?? source?.unit ?? null,
-  );
   const minutes = new Set(evidence.expected_minutes);
   for (const point of chart.points) {
     if (!minutes.has(point.time)) continue;

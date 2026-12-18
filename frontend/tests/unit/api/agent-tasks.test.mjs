@@ -214,3 +214,46 @@ test('对话和标的提交、回执查找、活动会话查找共享快照检�
   snapshot = { ...task, conversation_id: conversation };
   assert.deepEqual(await active(), snapshot);
 });
+
+test('按回执回查时同时校验已有会话，查询参数只包含原始回执', async (context) => {
+  const conversation = '22222222-2222-4222-8222-222222222222';
+  const receipt = { task_scope_id: task.task_scope_id, client_request_id: task.task_id };
+  let snapshot = task;
+  let query;
+  mockFetch(context, async (url) => {
+    query = Object.fromEntries(new URL(url, 'http://localhost').searchParams);
+    return Response.json({ tasks: [snapshot], next_cursor: null });
+  });
+  await assert.rejects(lookupAgentTask(receipt, undefined, conversation), {
+    code: 'INVALID_TASK_SNAPSHOT',
+  });
+  snapshot = { ...task, conversation_id: conversation };
+  assert.deepEqual(await lookupAgentTask(receipt, undefined, conversation), snapshot);
+  assert.deepEqual(query, receipt);
+});
+
+test('新任务可绑定原生会话，同一条订阅后续状态不能更换或丢失已绑定的会话', async (context) => {
+  const a = '22222222-2222-4222-8222-222222222222';
+  const b = '33333333-3333-4333-8333-333333333333';
+  const bound = { ...state, task: { ...task, conversation_id: a } };
+  let next;
+  mockFetch(context, async () =>
+    eventResponse([
+      bound,
+      {
+        type: 'state',
+        seq: 3,
+        task: { ...task, last_seq: 3, conversation_id: next, status: 'succeeded' },
+      },
+    ]),
+  );
+  for (next of [null, b]) {
+    const received = [];
+    await assert.rejects(subscribe(received), { code: 'INVALID_STREAM' });
+    assert.deepEqual(received, [bound]);
+  }
+  next = a;
+  const received = [];
+  await subscribe(received);
+  assert.equal(received.at(-1).task.status, 'succeeded');
+});

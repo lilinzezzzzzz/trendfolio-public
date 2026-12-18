@@ -203,3 +203,48 @@ test('双线图保留显式缺口，未填的单位和价格仍可由主证据�
   assert.deepEqual(data.chart.points[0].returns, [0, null]);
   assert.deepEqual(data.chart.points[1].prices, [null, 110]);
 });
+
+test('凭匹配主证据补齐尾部单位，保留已填价格和收益率', async (context) => {
+  const evidence = intradayEvidence();
+  const points = [{ time: '09:31', prices: [2, 101], returns: [0, 1] }];
+  const chart = { series: ['588710 示例', '000688 指数'], priceUnits: ['元'], points };
+  const result = await renderWithEvidence(context, evidence, { input: { chart } });
+  assert.deepEqual(result.chart, { ...chart, priceUnits: ['元', '点'] });
+  const reversed = {
+    series: ['000688 指数', '588710 示例'],
+    priceUnits: ['点'],
+    points: [{ time: '09:31' }],
+  };
+  const other = await renderWithEvidence(context, evidence, { input: { chart: reversed } });
+  assert.deepEqual(other.chart.priceUnits, ['点', '元']);
+  assert.deepEqual(other.chart.points[0].prices, [100.5, 1.01]);
+  evidence.comparison.kind = 'peer_etf';
+  const peer = await renderWithEvidence(context, evidence, {
+    input: { chart: { ...chart, series: ['588710', '000688'] } },
+  });
+  assert.deepEqual(peer.chart.priceUnits, ['元', '元']);
+});
+
+test('单位不能根据序列位置、含糊代码、未知对照类型或失配证据猜测', async (context) => {
+  const evidence = intradayEvidence();
+  const chart = {
+    series: ['588710', '000688'],
+    priceUnits: ['元'],
+    points: [{ time: '09:31', returns: [0, 1] }],
+  };
+  for (const [main, patch] of [
+    [evidence, { series: ['588710', '指数'] }],
+    [evidence, { series: ['588710', '000688 588710'] }],
+    [evidence, { series: ['588710', '588710'] }],
+    [evidence, { priceUnits: ['点'] }],
+    [evidence, { priceUnits: ['元', '点', '元'] }],
+    [evidence, { priceUnits: ['元', null], series: ['588710', '其他'] }],
+    [{ ...evidence, comparison: null }, {}],
+    [{ ...evidence, comparison: { ...evidence.comparison, kind: 'unknown' } }, {}],
+    [{ ...evidence, binding: { ...evidence.binding, symbol: '000001' } }, {}],
+  ])
+    await assert.rejects(
+      renderWithEvidence(context, main, { input: { chart: { ...chart, ...patch } } }),
+      /priceUnits/,
+    );
+});

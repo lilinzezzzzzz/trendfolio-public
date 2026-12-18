@@ -64,6 +64,7 @@ export function Metrics({ report }: { report: IntradayReport }) {
           {
             title: '窗口',
             rowHeader: true,
+            sticky: true,
             cell: (r) => (
               <>
                 {r.key === 'since_open' ? '开盘累计' : r.key}

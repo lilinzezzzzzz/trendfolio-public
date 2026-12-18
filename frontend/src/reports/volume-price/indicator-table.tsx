@@ -43,6 +43,7 @@ function buildIndicatorColumns(includeLocal: boolean): Column<IndicatorRow>[] {
     {
       title: includeLocal ? '窗口' : '时段',
       rowHeader: true,
+      sticky: true,
       cell: (row) => <span className="cell-nowrap">{row.label}</span>,
     },
     {

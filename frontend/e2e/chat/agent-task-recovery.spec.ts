@@ -336,3 +336,135 @@ test('首次提交明确被拒但浏览器无法删除回执时，保留草稿�
   await expect(editor).toHaveValue('合成草稿');
   await expect(page.getByRole('button', { name: '重试原提交' })).toHaveCount(0);
 });
+
+for (const source of ['URL', '回执'] as const) {
+  test(`已有会话拒绝来自${source}的其他会话任务，不显示预览或取消入口`, async ({ page }) => {
+    await mockConnection(page);
+    const foreign = { ...running, conversation_id: followUpTaskId };
+    const calls: string[] = [];
+    if (source === '回执')
+      await page.addInitScript(
+        ({ key, receipt }) => sessionStorage.setItem(key, JSON.stringify(receipt)),
+        {
+          key: 'trendfolio.agent-task.' + threadId,
+          receipt: { task_scope_id: scope, client_request_id: taskId },
+        },
+      );
+    await page.route('**/api/v1/agent/conversations/' + threadId, (route) =>
+      route.fulfill({
+        json: {
+          conversation: { id: threadId, title: '合成会话A', updated_at: completed.updated_at },
+          messages: [],
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.route('**/api/v1/agent/tasks**', (route) => {
+      const url = new URL(route.request().url());
+      calls.push(url.pathname);
+      if (url.pathname.endsWith('/events'))
+        return route.fulfill({
+          contentType: 'application/jsonl',
+          body:
+            JSON.stringify({
+              type: 'preview',
+              version: 1,
+              messages: [{ role: 'assistant', id: 'other', text: '会话B预览' }],
+            }) + '\n',
+        });
+      if (url.pathname.endsWith('/cancel')) return route.abort();
+      return route.fulfill({
+        json: url.search ? { tasks: [foreign], next_cursor: null } : foreign,
+      });
+    });
+    await page.goto(taskRoute + '/' + threadId + (source === 'URL' ? '?task=' + taskId : ''));
+    await expect(page.getByText('任务快照无效或与当前任务不符。')).toBeVisible();
+    await expect(page.getByText('会话B预览')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '停止', exact: true })).toHaveCount(0);
+    expect(calls).toEqual([
+      source === 'URL' ? '/api/v1/agent/tasks/' + taskId : '/api/v1/agent/tasks',
+    ]);
+  });
+}
+
+test('原生会话按回执优先恢复自己的任务，保留匹配的取消目标', async ({ page }) => {
+  await mockConnection(page);
+  await page.addInitScript(
+    ({ key, receipt }) => sessionStorage.setItem(key, JSON.stringify(receipt)),
+    {
+      key: 'trendfolio.agent-task.' + threadId,
+      receipt: { task_scope_id: scope, client_request_id: taskId },
+    },
+  );
+  await page.route('**/api/v1/agent/conversations/' + threadId, (route) =>
+    route.fulfill({
+      json: {
+        conversation: { id: threadId, title: '合成会话A', updated_at: completed.updated_at },
+        messages: [],
+        next_cursor: null,
+      },
+    }),
+  );
+  const current = { ...running, conversation_id: threadId };
+  const cancelledIds: string[] = [];
+  const other: string[] = [];
+  await page.route('**/api/v1/agent/tasks**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.includes(followUpTaskId)) other.push(url.pathname);
+    if (url.pathname.endsWith('/cancel')) {
+      cancelledIds.push(url.pathname);
+      return route.fulfill({ json: { ...current, status: 'cancelled', last_seq: 2 } });
+    }
+    if (url.pathname.endsWith('/events'))
+      return route.fulfill({ contentType: 'application/jsonl', body: '' });
+    return route.fulfill({
+      json: url.pathname.endsWith('/tasks') ? { tasks: [current], next_cursor: null } : current,
+    });
+  });
+  await page.goto(taskRoute + '/' + threadId + '?task=' + followUpTaskId);
+  await page.getByRole('button', { name: '停止', exact: true }).click();
+  await expect(page.getByText('任务已取消', { exact: true })).toBeVisible();
+  expect(cancelledIds).toEqual(['/api/v1/agent/tasks/' + taskId + '/cancel']);
+  expect(other).toEqual([]);
+});
+
+test('新建页追问提交结果未知时，自动和手动回查均拒绝其他原生会话', async ({ page }) => {
+  await mockConnection(page);
+  await page.route(snapshotPath, (route) => route.fulfill({ json: completed }));
+  await page.route('**/api/v1/agent/conversations/' + threadId, (route) =>
+    route.fulfill({
+      json: {
+        conversation: { id: threadId, title: '原生会话A', updated_at: completed.updated_at },
+        messages: [],
+        next_cursor: null,
+      },
+    }),
+  );
+  const foreign = { ...running, task_id: followUpTaskId, conversation_id: followUpTaskId };
+  let lookups = 0;
+  let submissions = 0;
+  const unexpected: string[] = [];
+  await page.route('**/api/v1/agent/tasks/' + followUpTaskId + '**', (route) => {
+    unexpected.push(route.request().url());
+    return route.abort();
+  });
+  await page.route('**/api/v1/agent/tasks', (route) => {
+    submissions++;
+    return route.abort('failed');
+  });
+  await page.route('**/api/v1/agent/tasks?*', (route) => {
+    lookups++;
+    return route.fulfill({ json: { tasks: [foreign], next_cursor: null } });
+  });
+  await page.goto(taskUrl);
+  await expect(page.getByRole('heading', { name: '原生会话A' })).toBeAttached();
+  await page.getByRole('textbox', { name: '消息' }).fill('合成追问');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  const error = page.getByText('任务快照无效或与当前任务不符。');
+  await expect(error).toBeVisible();
+  await page.getByRole('button', { name: '再次查找' }).click();
+  await expect.poll(() => lookups).toBe(2);
+  await expect(error).toBeVisible();
+  expect(submissions).toBe(1);
+  expect(unexpected).toEqual([]);
+});
