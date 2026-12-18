@@ -11,7 +11,7 @@ import { Failure } from '@/components/query-state';
 import { formatSignedPercent } from '@/lib/format';
 
 import { directionToneClass, forecastDirectionLabels } from '../format';
-import badgeStyles from './trend-badge.module.css';
+import badgeStyles from '../trend-badge.module.css';
 import styles from './trend-forecast.module.css';
 
 function RangeIndicator({

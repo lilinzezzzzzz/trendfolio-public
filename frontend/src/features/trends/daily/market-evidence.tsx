@@ -7,7 +7,11 @@ import { EmptyState } from '@/components/query-state';
 import { Chart, type ChartZoomRequest } from '@/components/charts/chart';
 import { formatSignedPercent, marketTimestamp } from '@/lib/format';
 
-import { getMovingAverageLines, standardMovingAverages, type MovingAverageLine } from '../daily';
+import {
+  getMovingAverageLines,
+  standardMovingAverages,
+  type MovingAverageLine,
+} from './indicators';
 import { formatDailyPrice, formatDailyQuantity } from '../format';
 import { createPriceChartOptions, createVolumeChartOptions } from './chart-options';
 import styles from './market-evidence.module.css';

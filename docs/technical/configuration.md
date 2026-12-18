@@ -110,7 +110,7 @@ TRENDFOLIO_VITE_CONFIG_FILE=frontend/configs/vite.local.toml pnpm --dir frontend
 
 - `configs/app.toml` 维护后端运行参数、应用标题与版本以及 `[testing]`。Vite 构建和 E2E 复用 Python 校验，浏览器仅接收应用标题与版本。生产构建和后端启动均无需 `frontend/configs/vite.toml`。
 - [`frontend/src/config.ts`](../../frontend/src/config.ts) 维护请求时限、查询缓存、刷新和读取重试策略，时间单位为秒。[QueryClient](../../frontend/src/lib/query-client.ts) 将写操作的自动重试次数固定为 0。网页行情补取和资料状态刷新共享后端的 `material_prepare_timeout_seconds`，随附配置为 81 秒，浏览器请求时限为 90 秒。
-- [全局 CSS](../../frontend/src/styles/global.css) 维护 Semi Design 主色和圆角。组件专用字号和字体放在对应 CSS Module 中，例如[预测卡片](../../frontend/src/features/trends/components/trend-forecast.module.css)和[策略编辑器](../../frontend/src/features/strategies/strategy-detail-page.module.css)。
+- [全局 CSS](../../frontend/src/styles/global.css) 维护 Semi Design 主色和圆角。组件专用字号和字体放在对应 CSS Module 中，例如[预测卡片](../../frontend/src/features/trends/forecast/trend-forecast.module.css)和[策略编辑器](../../frontend/src/features/strategies/strategy-detail-page.module.css)。
 
 迁移自定义旧配置时，从每份在用的后端 TOML 移除 `[client]` 和 `[vite]`。将 `[client]` 中请求时限和读取策略的自定义值迁入 `frontend/src/config.ts`，将 `[vite]` 的五个字段迁入 `frontend/configs/vite.local.toml` 顶层。在后端 TOML 补充 `material_prepare_timeout_seconds`。此前自定义过请求时限的项目，可按旧的 `request_timeout_seconds × 0.9` 设置此值以保留原服务端期限。旧分组按未知字段拒绝。
 

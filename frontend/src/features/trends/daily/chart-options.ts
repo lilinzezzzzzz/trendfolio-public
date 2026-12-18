@@ -2,7 +2,7 @@ import type { EChartsOption, LineSeriesOption } from 'echarts';
 
 import type { KeyLevel, ResearchSnapshot } from '@/api/types';
 import { escapeHtml } from '@/lib/html';
-import { dailyChangeRatio, type MovingAverageLine } from '../daily';
+import { dailyChangeRatio, type MovingAverageLine } from './indicators';
 import { formatDailyPrice, formatDailyQuantity } from '../format';
 
 const COLOR_UP = '#d43838';

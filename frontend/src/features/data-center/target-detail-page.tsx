@@ -12,7 +12,7 @@ import { SyncRunHistory } from '@/features/data-center/components/sync-run-histo
 import { TargetMaterials } from '@/features/data-center/components/target-materials';
 import { useMaterialUpdate } from '@/features/data-center/use-material-update';
 
-const TrendDetail = lazy(() => import('@/features/trends/components/trend-detail'));
+const TrendDetail = lazy(() => import('@/features/trends/trend-detail'));
 
 export default function TargetDetailPage() {
   const { symbol = '' } = useParams();

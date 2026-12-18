@@ -134,3 +134,41 @@ test('旧编辑版本保存冲突保留用户草稿', async ({ page, request }) 
     '另一编辑器的修订',
   );
 });
+
+test('双栏编辑与历史只读视图切换时保留当前草稿和导出标记', async ({ page, request }) => {
+  const doc = {
+    name: '合成草稿隔离',
+    description: '初始说明',
+    markdown: '# 已保存初版',
+    symbols: [],
+  };
+  const created = await request.post('/api/v1/strategies', {
+    data: { ...doc, request_id: crypto.randomUUID() },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  const updated = await request.put('/api/v1/strategies/' + id, {
+    data: { ...doc, expected_generation: 1, markdown: '# 当前保存版' },
+  });
+  expect(updated.ok()).toBeTruthy();
+  await page.goto('/strategy/' + id);
+  await page.getByRole('tab', { name: '双栏对照' }).click();
+  const editor = page.getByRole('textbox', { name: 'Markdown 正文（分栏）' });
+  await editor.fill('# 未保存的双栏草稿');
+  await expect(page.getByRole('heading', { name: '未保存的双栏草稿' })).toBeVisible();
+  const select = page.getByRole('combobox', { name: '查看版本' });
+  const download = page.getByRole('link', { name: '导出 Markdown' });
+  await expect(download).toHaveAttribute('download', /-draft\.md$/);
+  await select.click();
+  await page.getByRole('option', { name: 'v1', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '已保存初版' })).toBeVisible();
+  await expect(download).toHaveAttribute('download', /-1\.md$/);
+  await expect(page.getByRole('button', { name: '保存策略' })).toHaveCount(0);
+  await select.click();
+  await page.getByRole('option', { name: '当前 v2', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown 正文', exact: true })).toHaveValue(
+    '# 未保存的双栏草稿',
+  );
+  await expect(download).toHaveAttribute('download', /-draft\.md$/);
+  await expect(page.getByRole('button', { name: '归档策略' })).toBeDisabled();
+});

@@ -4,8 +4,9 @@ import { test } from 'node:test';
 import './register-test-typescript.mjs';
 
 const { createPriceChartOptions, createVolumeChartOptions } =
-  await import('../src/features/trends/components/chart-options.ts');
-const { getMovingAverageLines, dailyChangeRatio } = await import('../src/features/trends/daily.ts');
+  await import('../src/features/trends/daily/chart-options.ts');
+const { getMovingAverageLines, dailyChangeRatio } =
+  await import('../src/features/trends/daily/indicators.ts');
 const { buildReportChartOption } =
   await import('../src/features/volume-price-report/chart-option.ts');
 const { formatCnySigned, formatCnyUnsigned, formatShares, formatPrice, formatSignedPercent } =
@@ -135,7 +136,7 @@ const { formatDailyQuantity, formatDailyPrice, forecastDirectionLabels, directio
   await import('../src/features/trends/format.ts');
 const { formatSignedPercent: signedPercent, numberToneClass } =
   await import('../src/lib/format.ts');
-const { pct, price, ratio } = await import('../src/features/trends/components/intraday-format.ts');
+const { pct, price, ratio } = await import('../src/features/trends/intraday/intraday-format.ts');
 
 test('日涨跌幅比率只换算一次，零涨跌、首日和无效前收均保留原语义', () => {
   for (const [close, expected, label, tone] of [

@@ -858,3 +858,60 @@ test('日内回看显示 60 分钟四段与分侧推动，旧记录保留缺口'
   await expect(quarters).toHaveCount(0);
   await expect(push).toHaveCount(0);
 });
+
+test('标的研究在提交结果未知时保留原证据版本与回执，切换标的不会串用聊天任务', async ({
+  page,
+  request,
+}) => {
+  const { evidence, taskId } = await openCompletedResearch(page, request);
+  const targetKey = 'trendfolio.agent-task.target.515880';
+  const chatKey = 'trendfolio.agent-task.new';
+  const chatReceipt = JSON.stringify({ task_scope_id: 'a'.repeat(64), client_request_id: taskId });
+  await page.evaluate(
+    ({ targetKey, chatKey, chatReceipt }) => {
+      sessionStorage.removeItem(targetKey);
+      sessionStorage.setItem(chatKey, chatReceipt);
+    },
+    { targetKey, chatKey, chatReceipt },
+  );
+  const submissions: components['schemas']['TargetResearchSubmission'][] = [];
+  const lookups: URLSearchParams[] = [];
+  const base = '**/api/v1/market/515880/agent-research';
+  await page.route(base + '/prepare', (route) => route.fulfill({ json: evidence }));
+  await page.route(base + '/tasks', (route) => {
+    submissions.push(route.request().postDataJSON());
+    return route.abort('failed');
+  });
+  await page.route('**/api/v1/agent/tasks?*', (route) => {
+    lookups.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({ json: { tasks: [], next_cursor: null } });
+  });
+  const url = '/targets/515880?task=' + taskId;
+  await page.goto(url);
+  await page.getByRole('button', { name: '准备研究材料', exact: true }).click();
+  await page.getByRole('button', { name: '确认并提交给 Codex' }).click();
+  const retry = page.getByRole('button', { name: '重试原提交' });
+  await retry.click();
+  await expect.poll(() => lookups.length).toBe(2);
+  const first = submissions[0];
+  if (!first) throw new Error('未提交合成研究');
+  expect(submissions).toEqual([first, first]);
+  expect(first.context_version).toBe(evidence.context_version);
+  const receipt = { task_scope_id: 'a'.repeat(64), client_request_id: first.client_request_id };
+  expect(first.client_request_id).not.toBe(taskId);
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), targetKey)).toBe(
+    JSON.stringify(receipt),
+  );
+  await page.goto('/targets/588170');
+  await expect(page.getByRole('region', { name: '当前趋势状态' })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await page.goto(url);
+  await expect(page.getByText('当前找不到原任务，回执可能已过期。')).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(lookups).toHaveLength(3);
+  for (const query of lookups) expect(Object.fromEntries(query)).toEqual(receipt);
+  await page.getByRole('button', { name: '关闭回执' }).click();
+  await expect(page.getByRole('button', { name: '准备研究材料', exact: true })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('task')).toBe(taskId);
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), chatKey)).toBe(chatReceipt);
+});

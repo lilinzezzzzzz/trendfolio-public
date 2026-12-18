@@ -5,15 +5,15 @@ import { researchQueries } from '@/api/research';
 import { Feedback } from '@/components/feedback-message';
 import { Failure, Loading, EmptyState } from '@/components/query-state';
 import { RefreshButton } from '@/components/refresh-button';
-import { hasTargetResearchReceipt } from '@/features/chat/use-project-agent-task';
-import { Intraday } from '@/features/trends/components/intraday';
-import { MarketEvidence } from '@/features/trends/components/market-evidence';
-import { TargetResearch } from '@/features/trends/components/target-research';
-import { TrendForecast } from '@/features/trends/components/trend-forecast';
+import { hasTargetResearchReceipt } from './research/use-target-agent-task';
+import { Intraday } from './intraday/intraday';
+import { MarketEvidence } from './daily/market-evidence';
+import { TargetResearch } from './research/target-research';
+import { TrendForecast } from './forecast/trend-forecast';
 import { direction, formatSignedPercent, marketTimestamp, numberToneClass } from '@/lib/format';
 
-import { dailyChangeRatio } from '../daily';
-import { directionToneClass, formatDailyPrice } from '../format';
+import { dailyChangeRatio } from './daily/indicators';
+import { directionToneClass, formatDailyPrice } from './format';
 
 import badgeStyles from './trend-badge.module.css';
 import styles from './trend-detail.module.css';

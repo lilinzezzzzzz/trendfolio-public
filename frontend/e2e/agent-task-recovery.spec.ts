@@ -287,3 +287,52 @@ test('连续半行中断没有状态进展时暂停，回查快照可恢复', as
   await page.getByRole('button', { name: '重新连接任务' }).click();
   await expect(page.getByText('任务已取消', { exact: true })).toBeVisible();
 });
+
+test('项目对话不回查其他范围的回执，清除时保留标的研究回执', async ({ page }) => {
+  await mockConnection(page);
+  const researchKey = 'trendfolio.agent-task.target.515880';
+  const receipt = JSON.stringify({
+    task_scope_id: 'b'.repeat(64),
+    client_request_id: followUpTaskId,
+  });
+  await page.addInitScript(
+    ({ receiptKey, researchKey, receipt }) => {
+      sessionStorage.setItem(receiptKey, receipt);
+      sessionStorage.setItem(researchKey, receipt);
+    },
+    { receiptKey, researchKey, receipt },
+  );
+  const requests: string[] = [];
+  await page.route('**/api/v1/agent/tasks**', (route) => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto(taskUrl);
+  await expect(page.getByText('当前 Codex 账号或工作区无法读取原提交')).toBeVisible();
+  await page.getByRole('button', { name: '清除本页回执' }).click();
+  await expect(page).toHaveURL(new RegExp(taskRoute + '$'));
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), receiptKey)).toBeNull();
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), researchKey)).toBe(receipt);
+  expect(requests).toEqual([]);
+});
+
+test('首次提交明确被拒但浏览器无法删除回执时，保留草稿并禁止重试原提交', async ({ page }) => {
+  await mockConnection(page);
+  await page.addInitScript((key) => {
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (name: string) {
+      if (name === key) throw new Error('合成存储异常');
+      remove.call(this, name);
+    };
+  }, receiptKey);
+  await page.route('**/api/v1/agent/tasks', (route) =>
+    route.fulfill({ status: 422, json: { code: 'VALIDATION_ERROR', message: '合成拒绝' } }),
+  );
+  await page.goto(taskRoute);
+  const editor = page.getByRole('textbox', { name: '消息' });
+  await editor.fill('合成草稿');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await expect(page.getByText(/合成拒绝.*浏览器无法清除本次回执/)).toBeVisible();
+  await expect(editor).toHaveValue('合成草稿');
+  await expect(page.getByRole('button', { name: '重试原提交' })).toHaveCount(0);
+});
