@@ -1,15 +1,18 @@
-import { api } from '@/api/client';
+import { requestJSON } from '@/api/client';
 import type { components } from '@/types/api.generated';
 
 export type IntradayReport = components['schemas']['IntradayReport'];
 export type IntradayArchive = components['schemas']['IntradayArchive'];
 
-const path = (symbol: string) => `/market/${encodeURIComponent(symbol)}/intraday`;
+const path = (symbol: string) => `/api/v1/market/${encodeURIComponent(symbol)}/intraday` as const;
 
 export async function loadIntradayArchive(symbol: string, day: string, signal: AbortSignal) {
-  const data = await api<IntradayArchive>(`${path(symbol)}?trade_date=${encodeURIComponent(day)}`, {
-    signal,
-  });
+  const data = await requestJSON<IntradayArchive>(
+    `${path(symbol)}?trade_date=${encodeURIComponent(day)}`,
+    {
+      signal,
+    },
+  );
   if (
     data.symbol !== symbol ||
     data.trade_date !== day ||
@@ -32,9 +35,9 @@ export async function collectIntraday(
     cutoff: cutoff || null,
     refresh,
   };
-  const report = await api<IntradayReport>(`${path(symbol)}/collect`, {
+  const report = await requestJSON<IntradayReport>(`${path(symbol)}/collect`, {
     method: 'POST',
-    body: JSON.stringify(input),
+    body: input,
     timeoutSeconds: 165,
   });
   if (

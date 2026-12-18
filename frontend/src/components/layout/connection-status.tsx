@@ -3,17 +3,13 @@ import { Tooltip } from '@douyinfe/semi-ui';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
-import { getJSON } from '@/api/client';
-import type { Health } from '@/api/types';
+import { healthQueries } from '@/api/health';
 
 import styles from './connection-status.module.css';
 
 export function ConnectionStatus() {
   const [hintVisible, setHintVisible] = useState(false);
-  const query = useQuery({
-    queryKey: ['health'],
-    queryFn: ({ signal }) => getJSON<Health>('/api/health', signal),
-  });
+  const query = useQuery(healthQueries.status);
 
   useEffect(() => {
     if (!hintVisible) return;

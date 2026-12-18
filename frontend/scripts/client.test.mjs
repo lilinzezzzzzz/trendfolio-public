@@ -5,7 +5,7 @@ import './register-test-typescript.mjs';
 
 globalThis.__APPLICATION_INFO__ = { title: 'Trendfolio', version: '0.1.0' };
 
-const { ApiError, api, getJSON, readApiResponse, requestVoid, retryQuery, sendJSON } =
+const { ApiError, requestJSON, readApiResponse, requestVoid, retryQuery } =
   await import('../src/api/client.ts');
 
 function mockFetch(context, handler) {
@@ -16,7 +16,7 @@ function mockFetch(context, handler) {
   });
 }
 
-test('getJSON parses JSON response and sends Accept header', async (context) => {
+test('requestJSON parses JSON response and sends Accept header', async (context) => {
   let capturedInit;
   mockFetch(context, async (_url, init) => {
     capturedInit = init;
@@ -26,7 +26,7 @@ test('getJSON parses JSON response and sends Accept header', async (context) => 
     });
   });
 
-  const data = await getJSON('/api/health');
+  const data = await requestJSON('/api/health');
   assert.deepEqual(data, { status: 'ok' });
   assert.equal(capturedInit.method, 'GET');
   assert.equal(capturedInit.headers.get('accept'), 'application/json');
@@ -48,7 +48,7 @@ test('api helper preserves /api/v1 prefix and parses request_id/details on error
   });
 
   await assert.rejects(
-    () => api('/research-targets', { method: 'POST', body: JSON.stringify({}) }),
+    () => requestJSON('/api/v1/research-targets', { method: 'POST', body: {} }),
     (error) => {
       assert.ok(error instanceof ApiError);
       assert.equal(error.status, 422);
@@ -61,7 +61,7 @@ test('api helper preserves /api/v1 prefix and parses request_id/details on error
   assert.equal(capturedUrl, '/api/v1/research-targets');
 });
 
-test('sendJSON serializes JSON body and sets Content-Type header', async (context) => {
+test('requestJSON serializes JSON body and sets Content-Type header', async (context) => {
   let capturedInit;
   mockFetch(context, async (_url, init) => {
     capturedInit = init;
@@ -71,7 +71,7 @@ test('sendJSON serializes JSON body and sets Content-Type header', async (contex
     });
   });
 
-  const created = await sendJSON('/api/v1/items', 'POST', { name: 'demo' });
+  const created = await requestJSON('/api/v1/items', { method: 'POST', body: { name: 'demo' } });
   assert.deepEqual(created, { id: 42 });
   assert.equal(capturedInit.method, 'POST');
   assert.equal(capturedInit.headers.get('content-type'), 'application/json');
@@ -94,10 +94,10 @@ test('requestVoid accepts 204 No Content and serializes JSON body when provided'
   assert.equal(capturedInit.body, JSON.stringify({ archive: true }));
 });
 
-test('sendJSON rejects empty 204 response with INVALID_JSON', async (context) => {
+test('requestJSON rejects empty 204 response with INVALID_JSON', async (context) => {
   mockFetch(context, async () => new Response(null, { status: 204 }));
   await assert.rejects(
-    () => sendJSON('/api/v1/items/1', 'DELETE'),
+    () => requestJSON('/api/v1/items/1', { method: 'DELETE' }),
     (error) => error instanceof ApiError && error.status === 204 && error.code === 'INVALID_JSON',
   );
 });
@@ -110,7 +110,12 @@ for (const invalidTimeout of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       return new Response('{}', { status: 200 });
     });
     await assert.rejects(
-      () => sendJSON('/api/v1/items', 'POST', { a: 1 }, { timeoutSeconds: invalidTimeout }),
+      () =>
+        requestJSON('/api/v1/items', {
+          method: 'POST',
+          body: { a: 1 },
+          timeoutSeconds: invalidTimeout,
+        }),
       (error) => error instanceof RangeError,
     );
     assert.equal(called, false);
@@ -133,7 +138,7 @@ test('parses 422 validation details and falls back to traceparent header', async
   );
 
   await assert.rejects(
-    () => sendJSON('/api/v1/items', 'POST', { name: '' }),
+    () => requestJSON('/api/v1/items', { method: 'POST', body: { name: '' } }),
     (error) => {
       assert.ok(error instanceof ApiError);
       assert.equal(error.status, 422);
@@ -156,7 +161,7 @@ test('parses 422 validation details and falls back to traceparent header', async
   );
 
   await assert.rejects(
-    () => getJSON('/api/health'),
+    () => requestJSON('/api/health'),
     (error) => {
       assert.ok(error instanceof ApiError);
       assert.equal(error.status, 502);
@@ -180,13 +185,13 @@ test('distinguishes timeout from caller AbortSignal cancellation', async (contex
   );
 
   await assert.rejects(
-    () => sendJSON('/api/v1/slow', 'POST', { a: 1 }, { timeoutSeconds: 0.02 }),
+    () => requestJSON('/api/v1/slow', { method: 'POST', body: { a: 1 }, timeoutSeconds: 0.02 }),
     (error) => error instanceof ApiError && error.code === 'TIMEOUT' && error.status === 0,
   );
 
   const caller = new AbortController();
   const reason = new Error('user cancelled');
-  const pending = getJSON('/api/v1/slow', caller.signal);
+  const pending = requestJSON('/api/v1/slow', { signal: caller.signal });
   caller.abort(reason);
   await assert.rejects(
     () => pending,
@@ -203,14 +208,19 @@ test('readApiResponse preserves custom Accept header and /api/v1 prefix', async 
     return new Response('line1\nline2\n', { status: 200 });
   });
 
-  const text = await readApiResponse('/agent/messages/stream', (response) => response.text(), {
-    method: 'POST',
-    headers: { Accept: 'application/x-ndjson' },
-    body: JSON.stringify({ prompt: 'hi' }),
-  });
+  const text = await readApiResponse(
+    '/api/v1/agent/messages/stream',
+    (response) => response.text(),
+    {
+      method: 'POST',
+      headers: { Accept: 'application/x-ndjson' },
+      body: { prompt: 'hi' },
+    },
+  );
   assert.equal(text, 'line1\nline2\n');
   assert.equal(capturedUrl, '/api/v1/agent/messages/stream');
   assert.equal(capturedInit.headers.get('accept'), 'application/x-ndjson');
+  assert.deepEqual(JSON.parse(capturedInit.body), { prompt: 'hi' });
   assert.equal(capturedInit.headers.get('content-type'), 'application/json');
 });
 
@@ -431,4 +441,149 @@ test('对话和标的提交、回执查找、活动会话查找共享快照检�
   await assert.rejects(active(), { code: 'INVALID_TASK_SNAPSHOT' });
   snapshot = { ...task, conversation_id: conversation };
   assert.deepEqual(await active(), snapshot);
+});
+
+const { createStrategy, updateStrategy, setStrategyArchived, resetStrategy, strategyQueries } =
+  await import('../src/api/strategies.ts');
+const { sendTemporaryMessage } = await import('../src/api/chat.ts');
+const { healthQueries } = await import('../src/api/health.ts');
+const { generateForecast, prepareMaterials, addResearchTarget } =
+  await import('../src/api/research.ts');
+const { collectIntraday } = await import('../src/api/intraday.ts');
+
+test('策略写请求区分创建标识与并发版本，归档和恢复保留布尔值', async (context) => {
+  const calls = [];
+  const saved = { id: 'custom #1', generation: 7, revision: 3 };
+  const document = {
+    name: '合成',
+    description: '测试',
+    markdown: '# 第一行\n"正文"',
+    symbols: ['515880'],
+  };
+  const requestId = '11111111-1111-4111-8111-111111111111';
+  mockFetch(context, async (url, init) => {
+    calls.push([init.method, url, JSON.parse(init.body)]);
+    return Response.json({ ...saved, ...document });
+  });
+  await createStrategy(document, requestId);
+  await createStrategy(document, requestId);
+  await updateStrategy(saved, document);
+  await setStrategyArchived(saved, true);
+  await setStrategyArchived(saved, false);
+  await resetStrategy(saved);
+  const path = '/api/v1/strategies/custom%20%231';
+  assert.deepEqual(calls, [
+    ['POST', '/api/v1/strategies', { ...document, request_id: requestId }],
+    ['POST', '/api/v1/strategies', { ...document, request_id: requestId }],
+    ['PUT', path, { ...document, expected_generation: 7 }],
+    ['PUT', path + '/archive-state', { expected_generation: 7, archived: true }],
+    ['PUT', path + '/archive-state', { expected_generation: 7, archived: false }],
+    ['POST', path + '/reset', { expected_generation: 7 }],
+  ]);
+});
+
+test('策略历史版本与当前详情分开缓存，切换版本可以取消在途查询', async (context) => {
+  const current = strategyQueries.detail('id ?');
+  const history = strategyQueries.revision('id ?', 2);
+  assert.notDeepEqual(history.queryKey, current.queryKey);
+  assert.notDeepEqual(history.queryKey, strategyQueries.revision('id ?', 3).queryKey);
+  const urls = [];
+  mockFetch(context, async (url, init) => {
+    urls.push(url);
+    if (url.includes('?'))
+      return new Promise((_, reject) =>
+        init.signal.addEventListener('abort', () => reject(init.signal.reason)),
+      );
+    return Response.json({ revision: 4 });
+  });
+  const controller = new AbortController();
+  const { signal } = controller;
+  assert.deepEqual(await current.queryFn({ signal }), { revision: 4 });
+  const pending = history.queryFn({ signal });
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.deepEqual(urls, ['/api/v1/strategies/id%20%3F', '/api/v1/strategies/id%20%3F?revision=2']);
+});
+
+test('临时聊天首次发送省略会话 ID，续聊按原 ID 发送并可停止', async (context) => {
+  const calls = [];
+  const reply = { conversation_id: '11111111-1111-4111-8111-111111111111', reply: '合成回复' };
+  mockFetch(context, async (url, init) => {
+    calls.push([url, init.method, JSON.parse(init.body)]);
+    if (calls.length === 1) return Response.json(reply);
+    return new Promise((_, reject) =>
+      init.signal.addEventListener('abort', () => reject(init.signal.reason)),
+    );
+  });
+  const controller = new AbortController();
+  const first = await sendTemporaryMessage('你好', undefined, controller.signal);
+  assert.deepEqual(first, reply);
+  const pending = sendTemporaryMessage('第二句', first.conversation_id, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.deepEqual(calls, [
+    ['/api/v1/chat/messages', 'POST', { message: '你好' }],
+    [
+      '/api/v1/chat/messages',
+      'POST',
+      { message: '第二句', conversation_id: reply.conversation_id },
+    ],
+  ]);
+});
+
+test('健康检查与无令牌探测使用独立缓存，仅未授权表示需要令牌', async (context) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: { getItem: () => 'synthetic' },
+  });
+  context.after(() => {
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else delete globalThis.sessionStorage;
+  });
+  const calls = [];
+  const replies = [
+    Response.json({ status: 'ok' }),
+    Response.json({ code: 'UNAUTHORIZED' }, { status: 401 }),
+    Response.json({ status: 'ok' }),
+    Response.json({ code: 'FAIL' }, { status: 503 }),
+  ];
+  mockFetch(context, async (url, init) => {
+    calls.push([url, init.headers.get('authorization'), init.headers.get('content-type')]);
+    return replies.shift();
+  });
+  assert.notDeepEqual(healthQueries.status.queryKey, healthQueries.tokenRequired.queryKey);
+  const params = { signal: new AbortController().signal };
+  assert.deepEqual(await healthQueries.status.queryFn(params), { status: 'ok' });
+  assert.equal(await healthQueries.tokenRequired.queryFn(params), true);
+  assert.equal(await healthQueries.tokenRequired.queryFn(params), false);
+  await assert.rejects(healthQueries.tokenRequired.queryFn(params), { status: 503, code: 'FAIL' });
+  assert.deepEqual(calls, [
+    ['/api/health', 'Bearer synthetic', null],
+    ...Array(3).fill(['/api/health', null, null]),
+  ]);
+});
+
+test('研究接口只序列化一次，保留空截止分钟、false 与预测禁用缓存', async (context) => {
+  const calls = [];
+  const symbol = '515880';
+  const day = '2026-11-27';
+  mockFetch(context, async (url, init) => {
+    calls.push([url, init.body === undefined ? undefined : JSON.parse(init.body), init.cache]);
+    return Response.json({ symbol, trade_date: day });
+  });
+  await addResearchTarget({ symbol, name: '合成' });
+  await prepareMaterials(symbol);
+  await collectIntraday(symbol, day, '', false);
+  await generateForecast(symbol, 'test+v1');
+  assert.deepEqual(calls, [
+    ['/api/v1/research-targets', { symbol, name: '合成' }, undefined],
+    ['/api/v1/workflow/materials/prepare', { symbol }, undefined],
+    [
+      '/api/v1/market/515880/intraday/collect',
+      { trade_date: day, cutoff: null, refresh: false },
+      undefined,
+    ],
+    ['/api/v1/market/515880/forecast?expected_revision=test%2Bv1', undefined, 'no-store'],
+  ]);
 });

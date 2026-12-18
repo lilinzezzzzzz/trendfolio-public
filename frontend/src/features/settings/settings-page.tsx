@@ -2,7 +2,7 @@ import { Button, Input } from '@douyinfe/semi-ui';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { ApiError, requestJSON } from '@/api/client';
+import { healthQueries } from '@/api/health';
 import { Section } from '@/components/content-section';
 import { Feedback } from '@/components/feedback-message';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
@@ -15,19 +15,7 @@ function SessionConnection() {
   const [token, setToken] = useState(readSessionToken);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const requirement = useQuery({
-    queryKey: ['session-token-required'],
-    queryFn: async ({ signal }) => {
-      try {
-        await requestJSON('/api/health', { signal, useSessionToken: false });
-        return false;
-      } catch (problem) {
-        if (problem instanceof ApiError && problem.code === 'UNAUTHORIZED') return true;
-        throw problem;
-      }
-    },
-    retry: false,
-  });
+  const requirement = useQuery(healthQueries.tokenRequired);
 
   if (requirement.data !== true) return null;
   return (

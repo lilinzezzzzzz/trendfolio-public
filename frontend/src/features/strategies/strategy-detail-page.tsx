@@ -8,8 +8,15 @@ import { IconCopy, IconDownload } from '@douyinfe/semi-icons';
 
 import { Feedback } from '@/components/feedback-message';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
-import { api } from '@/api/client';
-import { getStrategy, strategyKeys, strategyQueries } from '@/api/strategies';
+import {
+  createStrategy,
+  updateStrategy,
+  setStrategyArchived,
+  resetStrategy,
+  getStrategy,
+  strategyKeys,
+  strategyQueries,
+} from '@/api/strategies';
 import type { StrategyDetail } from '@/api/types';
 import { Failure, Loading } from '@/components/query-state';
 import styles from './strategy-detail-page.module.css';
@@ -55,44 +62,19 @@ function DocumentForm({
   const [requestId] = useState(() => crypto.randomUUID());
   const [history, setHistory] = useState<number | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
-  const historical = useQuery({
-    queryKey: ['strategy-revision', saved?.id, history],
-    queryFn: () => api<StrategyDetail>(`/strategies/${saved!.id}?revision=${history}`),
-    enabled: !!saved && history !== null,
-  });
+  const historical = useQuery(strategyQueries.revision(saved?.id, history));
   const readonly = saved?.archived || history !== null;
   const mutation = useMutation({
     mutationFn: async (action: 'save' | 'archive' | 'reload' | 'reset') => {
-      if (action === 'reload' && saved) return getStrategy(saved.id);
-      if (action === 'reset') {
-        if (!saved?.built_in) throw new Error('只有内置策略可恢复默认');
-        return api<StrategyDetail>(`/strategies/${saved.id}/reset`, {
-          method: 'POST',
-          body: JSON.stringify({ expected_generation: saved.generation }),
-        });
+      if (action === 'save') {
+        const document = { name, description, markdown, symbols: saved?.symbols ?? [] };
+        return saved ? updateStrategy(saved, document) : createStrategy(document, requestId);
       }
-      if (action === 'archive' && saved)
-        return api<StrategyDetail>(`/strategies/${saved.id}/archive-state`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            expected_generation: saved.generation,
-            archived: !saved.archived,
-          }),
-        });
-      const fields = {
-        name,
-        description,
-        symbols: saved?.symbols ?? [],
-        markdown,
-      };
-      return api<StrategyDetail>(saved ? `/strategies/${saved.id}` : '/strategies', {
-        method: saved ? 'PUT' : 'POST',
-        body: JSON.stringify(
-          saved
-            ? { ...fields, expected_generation: saved.generation }
-            : { ...fields, request_id: requestId },
-        ),
-      });
+      if (!saved) throw new Error('请先保存策略');
+      if (action === 'reload') return getStrategy(saved.id);
+      if (action === 'archive') return setStrategyArchived(saved, !saved.archived);
+      if (!saved.built_in) throw new Error('只有内置策略可恢复默认');
+      return resetStrategy(saved);
     },
     onSuccess: async (row, action) => {
       setSaved(row);

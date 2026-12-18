@@ -1,6 +1,13 @@
 import { queryOptions } from '@tanstack/react-query';
 
-import { ApiError, api, parseJsonResponse, readApiResponse } from '@/api/client';
+import {
+  ApiError,
+  requestJSON,
+  type ApiPath,
+  type RequestOptions,
+  parseJsonResponse,
+  readApiResponse,
+} from '@/api/client';
 import type { components } from '@/types/api.generated';
 
 export type AgentConnection = components['schemas']['AgentConnection'];
@@ -21,25 +28,27 @@ const MAX_STREAM_LINE_LENGTH = 1_000_000;
 
 export const agentConnection = queryOptions({
   queryKey: ['agent-connection'],
-  queryFn: ({ signal }) => api<AgentConnection>('/agent/connection', { signal }),
+  queryFn: ({ signal }) => requestJSON<AgentConnection>('/api/v1/agent/connection', { signal }),
 });
 export const agentConversationsKey = ['agent-conversations'] as const;
 
 export const saveAgentSelection = (harness: AgentSelection['harness']) =>
-  api<AgentConnection>('/agent/connection', {
+  requestJSON<AgentConnection>('/api/v1/agent/connection', {
     method: 'PUT',
-    body: JSON.stringify({ harness }),
+    body: { harness },
   });
 
 export const listAgentConversations = (cursor: string | null, signal?: AbortSignal) =>
-  api<AgentConversationPage>(
-    cursor ? `/agent/conversations?${new URLSearchParams({ cursor })}` : '/agent/conversations',
+  requestJSON<AgentConversationPage>(
+    cursor
+      ? `/api/v1/agent/conversations?${new URLSearchParams({ cursor })}`
+      : '/api/v1/agent/conversations',
     { signal },
   );
 
 export const readAgentConversation = (id: string, cursor: string | null, signal?: AbortSignal) =>
-  api<AgentConversationHistory>(
-    `/agent/conversations/${encodeURIComponent(id)}${cursor ? `?${new URLSearchParams({ cursor })}` : ''}`,
+  requestJSON<AgentConversationHistory>(
+    `/api/v1/agent/conversations/${encodeURIComponent(id)}${cursor ? `?${new URLSearchParams({ cursor })}` : ''}`,
     { signal },
   );
 
@@ -163,12 +172,12 @@ export function streamAgentMessage(
   onUpdate: (event: AgentStreamUpdate) => void,
 ) {
   return readApiResponse(
-    '/agent/messages/stream',
+    '/api/v1/agent/messages/stream',
     (response) => readAgentStream(response, onUpdate),
     {
       method: 'POST',
       headers: { Accept: AGENT_STREAM_MEDIA_TYPE },
-      body: JSON.stringify(message),
+      body: message,
       signal,
     },
   );
@@ -183,7 +192,8 @@ export function taskIsActive(task: AgentTask | null | undefined) {
   return task?.status === 'queued' || task?.status === 'running';
 }
 
-export const taskPath = (taskId: string) => `/agent/tasks/${encodeURIComponent(taskId)}`;
+export const taskPath = (taskId: string) =>
+  `/api/v1/agent/tasks/${encodeURIComponent(taskId)}` as const;
 
 type TaskIdentity = Pick<AgentTask, 'task_id' | 'task_scope_id'>;
 type Subscription = TaskIdentity & Pick<AgentTask, 'last_seq'>;
@@ -199,7 +209,7 @@ function invalidSnapshot(response: Response) {
   );
 }
 
-export function requestAgentTask(path: string, expected: ExpectedTask, init: RequestInit) {
+export function requestAgentTask(path: ApiPath, expected: ExpectedTask, init: RequestOptions) {
   return readApiResponse(
     path,
     async (response) => {
@@ -222,9 +232,9 @@ export const cancelAgentTask = (current: Subscription, signal?: AbortSignal) =>
   requestAgentTask(`${taskPath(current.task_id)}/cancel`, current, { method: 'POST', signal });
 
 export const submitAgentTask = (request: AgentTaskRequest, signal?: AbortSignal) =>
-  requestAgentTask('/agent/tasks', request, {
+  requestAgentTask('/api/v1/agent/tasks', request, {
     method: 'POST',
-    body: JSON.stringify(request),
+    body: request,
     signal,
   });
 
@@ -235,7 +245,7 @@ function firstTask(
   signal?: AbortSignal,
 ) {
   return readApiResponse(
-    `/agent/tasks?${query}`,
+    `/api/v1/agent/tasks?${query}`,
     async (response) => {
       const page = parseJsonResponse(response, await response.text());
       if (!isRecord(page) || !Array.isArray(page.tasks) || (!active && page.tasks.length > 1)) {
