@@ -9,7 +9,7 @@ import aiosqlite
 from alembic.util import CommandError
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.composition import create_services
+from app.composition import create_hithink_service, create_services
 from app.config import CONFIG_FILE, Settings, load_settings, resolve_project_path, use_settings
 from app.errors import DomainError
 from app.research_runtime import research_session
@@ -87,6 +87,9 @@ def main() -> int:
     revision.add_argument("--empty", action="store_true")
     seed = commands.add_parser("seed")
     seed.add_argument("file", type=Path)
+    hithink = commands.add_parser("hithink")
+    hithink.add_argument("operation", choices=("snapshot", "nav", "daily", "compare"))
+    hithink.add_argument("thscode", type=str.upper)
     sync = commands.add_parser("sync")
     sync.add_argument("symbols", nargs="*")
     csv = commands.add_parser("import-csv")
@@ -122,6 +125,10 @@ def main() -> int:
                 )
             elif args.command == "prepare-dev-config":
                 print(prepare_dev_config(args.output))
+            elif args.command == "hithink":
+                service = create_hithink_service(settings)
+                result = asyncio.run(service.query(args.operation, args.thscode))
+                print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command == "doctor":
                 results = run_doctor()
                 for item in results:

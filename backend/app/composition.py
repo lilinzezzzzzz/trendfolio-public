@@ -15,8 +15,10 @@ from app.infrastructure import processes
 from app.infrastructure.files import FileStorage
 from app.infrastructure.research_archive import ResearchArchive
 from app.providers.calendar import verified_calendar
+from app.providers.hithink import HithinkProvider
 from app.providers.market import MarketDataProvider
 from app.services.account_updates import AccountUpdates
+from app.services.hithink import HithinkService
 from app.services.market import MarketService
 from app.services.materials import MaterialService
 from app.services.portfolio import PortfolioService
@@ -32,6 +34,11 @@ def create_archive(settings: Settings) -> ResearchArchive:
     research = settings.research
     storage = FileStorage(directory=research.storage_path(), settings=research.storage)
     return ResearchArchive(storage=storage)
+
+
+def create_hithink_service(settings: Settings) -> HithinkService:
+    provider = HithinkProvider(settings.research.data.sources.hithink)
+    return HithinkService(provider, create_market_provider(settings))
 
 
 def create_market_provider(settings: Settings) -> MarketDataProvider:
