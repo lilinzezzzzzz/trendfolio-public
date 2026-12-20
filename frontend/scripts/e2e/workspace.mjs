@@ -22,6 +22,8 @@ export function isolatedSettings(source, workDir) {
   settings.frontend_clean_output = false;
   settings.data_dir = join(workDir, 'data');
   settings.research.storage.workflow_dir = join(workDir, 'private/workflow');
+  // 主行情复用也会触发补取。同花顺场景由浏览器用例提供合成响应。
+  settings.research.data.sources.hithink.enabled = false;
   settings.security.api_token = '';
   settings.backup_directory = join(workDir, 'backups');
   settings.serve_frontend = true;

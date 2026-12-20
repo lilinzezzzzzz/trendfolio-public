@@ -21,12 +21,17 @@ test('隔离设置不修改来源，也不将应用令牌和日常目录带入�
   const source = {
     testing,
     security: { api_token: 'synthetic-token' },
-    research: { storage: { workflow_dir: '/daily' } },
+    research: {
+      storage: { workflow_dir: '/daily' },
+      data: { sources: { hithink: { enabled: true } } },
+    },
     logging: {},
     service: {},
     data_dir: '/daily',
   };
   const settings = isolatedSettings(source, '/work');
+  assert.equal(source.research.data.sources.hithink.enabled, true);
+  assert.equal(settings.research.data.sources.hithink.enabled, false);
   assert.equal(source.security.api_token, 'synthetic-token');
   assert.equal(source.research.storage.workflow_dir, '/daily');
   assert.equal(settings.security.api_token, '');
