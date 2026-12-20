@@ -70,7 +70,8 @@ Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/globa
 
 离线报告源码位于 `frontend/src/reports/`，独立于 Web 应用的功能路由。`strategies/` 维护研究方法和 Markdown 输出约定。`frontend/scripts/reports/` 下的两个 Node 入口负责生成 HTML，均以脚本所在位置定位资源，以调用者的工作目录解析输入和输出参数。
 
-- [量价入口](../../frontend/scripts/reports/volume-price/render-report.mjs)先[核对主证据及附件](../../frontend/scripts/reports/volume-price/evidence.mjs)，再按[指数对照策略](../../frontend/scripts/reports/volume-price/chart.mjs)准备图表。页面由 [React 报告](../../frontend/src/reports/volume-price/main.tsx)渲染，使用 `frontend/dist-report/` 的样式和脚本，支持相对路径外链及 `--inline` 单文件模式。[量价命令和输入](../../strategies/volume-price/templates/output.md#生成-html-报告)
+- [量价入口](../../frontend/scripts/reports/volume-price/render-report.mjs)在读取证据前和补齐后分别执行[发布校验](../../frontend/contracts/volume-price/validate.ts)。入口先[核对主证据及附件](../../frontend/scripts/reports/volume-price/evidence.mjs)，再按[指数对照策略](../../frontend/scripts/reports/volume-price/chart.mjs)准备图表。页面由 [React 报告](../../frontend/src/reports/volume-price/main.tsx)渲染，使用 `frontend/dist-report/` 的样式和脚本，支持相对路径外链及 `--inline` 单文件模式。[量价命令和输入](../../strategies/volume-price/templates/output.md#生成-html-报告)
+- 发布入口和浏览器共用[量价字段契约](../../frontend/contracts/volume-price/schema.ts)，TypeScript 类型由字段规则推导。[历史读取模块](../../frontend/src/reports/volume-price/read-archive.ts)只清理读取副本中的空区块和异常来源，对超出新报告上限的有效指标卡保留展示并提示。独立复制量价 CLI 时，需保持 `frontend/scripts/reports/` 和 `frontend/contracts/volume-price/` 的相对位置。
 - [趋势入口](../../frontend/scripts/reports/trend-forecast/render-report.mjs)校验预测或复核数据，将[静态页面](../../frontend/src/reports/trend-forecast/report.html)、样式和浏览器脚本合并为离线 HTML。[趋势命令和输入](../../strategies/trend-forecast/templates/output.md#生成与留档)
 - [共用写入模块](../../frontend/scripts/reports/write-report.mjs)在目标目录生成临时 HTML。盘中、午间、趋势报告和未绑定主证据的手填报告只创建新文件。
 - 量价入口在读取证据前用 `realpath` 解析输出文件的父目录，保留末尾文件名。即使路径中有符号链接和 `..`，证据读取、资源外链、临时文件和最终发布也使用同一真实目录。

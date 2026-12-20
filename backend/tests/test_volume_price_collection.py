@@ -68,37 +68,43 @@ def test_frozen_rules_match_instrument_and_slot(symbol, index_code, changes, slo
     if slot == "intraday":
         expected.update({"signals.md", "signal-evidence.md", "signal-lifecycle.md", "replay.md"})
     texts = {name: (root / name).read_text() for name in expected}
-    scripts = collection_rules.REPORT_SCRIPTS
-    for name in ("render-report.mjs", "evidence.mjs", "chart.mjs", "validate.ts"):
-        texts[f"frontend/scripts/reports/volume-price/{name}"] = (
-            scripts / "volume-price" / name
-        ).read_text()
+    for name in (
+        "frontend/scripts/reports/volume-price/render-report.mjs",
+        "frontend/scripts/reports/volume-price/evidence.mjs",
+        "frontend/scripts/reports/volume-price/chart.mjs",
+        "frontend/contracts/volume-price/checks.ts",
+        "frontend/contracts/volume-price/schema.ts",
+        "frontend/contracts/volume-price/validate.ts",
+    ):
+        texts[name] = (collection_rules.PROJECT_ROOT / name).read_text()
     assert rules.texts == texts
 
 
-def test_report_source_changes_only_template_version(tmp_path, monkeypatch):
-    scripts = shutil.copytree(collection_rules.REPORT_SCRIPTS, tmp_path / "reports")
-    monkeypatch.setattr(collection_rules, "REPORT_SCRIPTS", scripts)
+@pytest.mark.parametrize("slot", ["intraday", "midday", "close"])
+def test_report_source_changes_only_template_version(tmp_path, monkeypatch, slot):
+    for directory in ("scripts/reports", "contracts/volume-price", "src/reports/volume-price"):
+        relative = Path("frontend") / directory
+        shutil.copytree(collection_rules.PROJECT_ROOT / relative, tmp_path / relative)
+    monkeypatch.setattr(collection_rules, "PROJECT_ROOT", tmp_path)
 
     def load():
-        return collection_rules.load_rules(collection_rules.RULES, "588170", "intraday")
+        return collection_rules.load_rules(collection_rules.RULES, "588170", slot)
 
     original = load()
     for name in (
-        "trend-forecast/render-report.mjs",
-        "write-report.mjs",
-        "volume-price/publish-close.mjs",
+        "frontend/scripts/reports/trend-forecast/render-report.mjs",
+        "frontend/scripts/reports/write-report.mjs",
+        "frontend/scripts/reports/volume-price/publish-close.mjs",
+        "frontend/src/reports/volume-price/read-archive.ts",
+        "frontend/src/reports/volume-price/main.tsx",
     ):
-        (scripts / name).write_text("// unrelated")
+        path = tmp_path / name
+        assert path.is_file()
+        path.write_text("// unrelated")
         assert load().snapshot() == original.snapshot()
-    for name in (
-        "volume-price/evidence.mjs",
-        "volume-price/validate.ts",
-        "volume-price/chart.mjs",
-        "volume-price/render-report.mjs",
-    ):
+    for name in collection_rules.TEMPLATE_SOURCES:
         before = load()
-        (scripts / name).write_text("// updated")
+        (tmp_path / name).write_text("// updated")
         after = load()
         assert after.collection_inputs() == before.collection_inputs()
         assert after.snapshot()["strategy_version"] == before.snapshot()["strategy_version"]

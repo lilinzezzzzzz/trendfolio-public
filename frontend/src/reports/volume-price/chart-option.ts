@@ -2,7 +2,7 @@ import type { EChartsOption } from 'echarts';
 
 import { escapeHtml } from '@/lib/html';
 import { formatSignedPercent, isFiniteNumber } from './format';
-import type { ReportChartData } from './types';
+import type { ReportChartData } from '../../../contracts/volume-price/schema';
 
 export function buildReportChartOption(chart: ReportChartData): EChartsOption | null {
   const seriesNames = chart.series ?? [];

@@ -2,7 +2,7 @@ import type { TagColor } from '@douyinfe/semi-ui/lib/es/tag';
 
 import { formatSignedPercent as signedPercent } from '@/lib/format';
 
-import type { ReportTone, VolumeRatioThresholds } from './types';
+import type { ReportTone, VolumeRatioThresholds } from '../../../contracts/volume-price/schema';
 
 export const SESSION_LABELS = {
   intraday: '盘中纯指标',

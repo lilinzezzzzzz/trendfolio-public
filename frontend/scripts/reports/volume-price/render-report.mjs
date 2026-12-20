@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { writeReport } from '../write-report.mjs';
 import { applyEvidence } from './evidence.mjs';
 import { publishClose } from './publish-close.mjs';
-import { validateReport } from './validate.ts';
+import { validateReport } from '../../../contracts/volume-price/validate.ts';
 
 const distReportDir = fileURLToPath(new URL('../../../dist-report/', import.meta.url));
 

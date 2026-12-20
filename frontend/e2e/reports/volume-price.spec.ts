@@ -8,7 +8,9 @@ async function buildReportProject(testInfo: TestInfo) {
   // 在测试输出目录构建并调用复制的 CLI，避免读取用户报告或依赖已有 dist-report。
   const root = testInfo.outputPath('frontend');
   const scripts = join(root, 'scripts/reports');
-  await cp('scripts/reports', scripts, { recursive: true });
+  for (const directory of ['scripts/reports', 'contracts/volume-price']) {
+    await cp(directory, join(root, directory), { recursive: true });
+  }
   execFileSync('pnpm', ['run', 'build:report', '--outDir', join(root, 'dist-report')], {
     stdio: 'pipe',
   });
@@ -56,6 +58,11 @@ test('真实离线报告兼容手填图表，损坏的历史 JSON 显示可读�
     const archived = {
       ...data,
       evidenceMatched: false,
+      chart: {
+        ...data.chart,
+        priceUnits: [null],
+        points: data.chart.points.map((point) => ({ ...point, prices: [1] })),
+      },
       recentWindows: null,
       leverage: null,
       metrics: Array.from({ length: 4 }, (_, i) => ({
@@ -70,6 +77,7 @@ test('真实离线报告兼容手填图表，损坏的历史 JSON 显示可读�
     await page.reload();
     await expect(page.getByText('合成摘要')).toBeVisible();
     await expect(page.getByText('旧指标4')).toBeVisible();
+    await expect(page.locator('canvas').first()).toBeVisible();
     await expect(page.getByText(/超过当前 3 张上限/)).toBeVisible();
     await expect(page.getByText(/空区块已省略/)).toBeVisible();
     const sources = [
@@ -87,6 +95,13 @@ test('真实离线报告兼容手填图表，损坏的历史 JSON 显示可读�
       sources[0]!.url,
     );
     await expect(page.locator('a[href^="http:"],a[href^="javascript:"]')).toHaveCount(0);
+    await writeFile(
+      output,
+      html.replace('"series":["标的"]', '"series":["标的"],"priceUnits":["股"]'),
+    );
+    await page.reload();
+    await expect(page.getByText(/report\.chart\.priceUnits\[0\]/)).toBeVisible();
+    await expect(page.locator('canvas')).toHaveCount(0);
     await writeFile(output, html.replace('"tradeDate":"2026-11-27"', '"tradeDate":"2026-02-31"'));
     await page.reload();
     await expect(page.getByText(/report\.tradeDate/)).toBeVisible();

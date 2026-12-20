@@ -12,12 +12,14 @@ from app.providers.volume_price import etf_secid
 from app.utils.hashing import json_sha256
 
 RULES = PROJECT_ROOT / "strategies/volume-price"
-REPORT_SCRIPTS = PROJECT_ROOT / "frontend/scripts/reports"
-TEMPLATE_SCRIPTS = (
-    "volume-price/render-report.mjs",
-    "volume-price/chart.mjs",
-    "volume-price/evidence.mjs",
-    "volume-price/validate.ts",
+# 使用项目相对路径，快照内的键与实际来源一致。只纳入决定报告内容的前端依赖。
+TEMPLATE_SOURCES = (
+    "frontend/scripts/reports/volume-price/render-report.mjs",
+    "frontend/scripts/reports/volume-price/chart.mjs",
+    "frontend/scripts/reports/volume-price/evidence.mjs",
+    "frontend/contracts/volume-price/checks.ts",
+    "frontend/contracts/volume-price/schema.ts",
+    "frontend/contracts/volume-price/validate.ts",
 )
 
 
@@ -84,11 +86,7 @@ class CollectionRules:
         }
         strategy, templates = {}, {}
         for name, digest in revisions.items():
-            group = (
-                templates
-                if name.startswith(("templates/", "frontend/scripts/reports/"))
-                else strategy
-            )
+            group = templates if name.startswith(("templates/", "frontend/")) else strategy
             group[name] = digest
         return {
             "strategy_version": json_sha256(strategy),
@@ -146,9 +144,8 @@ def load_rules(root: Path, symbol: str, slot: str) -> CollectionRules:
         raise ValueError("未知的量价采集时段")
     for name in rule_names:
         rules[name] = (root / name).read_text()
-    # 仅冻结决定报告内容的脚本。进程调用、文件写入和归档锁不参与模板版本。
-    for name in TEMPLATE_SCRIPTS:
-        rules[f"frontend/scripts/reports/{name}"] = (REPORT_SCRIPTS / name).read_text()
+    for name in TEMPLATE_SOURCES:
+        rules[name] = (PROJECT_ROOT / name).read_text()
 
     return CollectionRules(
         index_code=index_code,

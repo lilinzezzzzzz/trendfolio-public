@@ -4,7 +4,7 @@ import type {
   RecentWindowsPayload,
   SessionBreakdownPayload,
   WindowMetricItem,
-} from './types';
+} from '../../../contracts/volume-price/schema';
 
 export interface IndicatorRow {
   key: string;

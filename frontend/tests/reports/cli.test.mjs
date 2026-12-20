@@ -21,13 +21,11 @@ async function reportProject(context) {
   fixture.distDir = join(project, 'frontend', 'dist-report');
   fixture.workDir = join(project, 'work');
   await prepareDirs(fixture);
-  await cp(
-    new URL('../../scripts/reports/', import.meta.url),
-    join(project, 'frontend/scripts/reports'),
-    {
+  for (const directory of ['scripts/reports', 'contracts/volume-price']) {
+    await cp(new URL(`../../${directory}`, import.meta.url), join(project, 'frontend', directory), {
       recursive: true,
-    },
-  );
+    });
+  }
   return {
     ...fixture,
     project,
@@ -143,5 +141,40 @@ test('符号链接后的 .. 按真实父目录读取证据、加锁和替换日�
     } else {
       assert.ok(html.includes('window.__ok = 1;'));
     }
+  }
+});
+
+test('独立 CLI 对旧报告可读的例外仍严格校验，拒绝创建或覆盖文件', async (context) => {
+  const { project, renderer, workDir } = await reportProject(context);
+  const base = {
+    symbol: '588710',
+    name: '合成',
+    session: 'intraday',
+    tradeDate: '2026-11-27',
+    cutoff: '10:00',
+  };
+  writeFileSync(join(workDir, 'existing.html'), '原报告');
+  for (const [patch, reason] of [
+    [{ recentWindows: null }, /report\.recentWindows/],
+    [{ metrics: Array(4).fill({ label: '合成', value: '1' }) }, /report\.metrics/],
+    [
+      { chart: { series: ['标的'], priceUnits: [null], points: [{ time: '10:00', prices: [1] }] } },
+      /report\.chart\.priceUnits/,
+    ],
+    [{ chart: { series: ['标的'], priceUnits: ['股'] } }, /report\.chart\.priceUnits\[0\]/],
+  ]) {
+    writeJson(join(workDir, 'input.json'), { ...base, ...patch });
+    for (const output of ['new.html', 'existing.html']) {
+      assert.throws(
+        () =>
+          execFileSync(process.execPath, [join(project, renderer), 'input.json', output], {
+            cwd: workDir,
+            stdio: 'pipe',
+          }),
+        reason,
+      );
+    }
+    assert.deepEqual(readdirSync(workDir).sort(), ['existing.html', 'input.json']);
+    assert.equal(readFileSync(join(workDir, 'existing.html'), 'utf8'), '原报告');
   }
 });
