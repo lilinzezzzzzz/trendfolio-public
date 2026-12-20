@@ -46,7 +46,7 @@ export function useLegacyAgentStream() {
         request.current = null;
         setPending(false);
       }
-      invalidateAgentConversations(cache, nativeId);
+      void invalidateAgentConversations(cache, nativeId);
     }
   }
 

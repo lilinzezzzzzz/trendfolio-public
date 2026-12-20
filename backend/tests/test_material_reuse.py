@@ -503,6 +503,11 @@ def test_web_material_diagnostic_matches_openapi(ready, monkeypatch, scenario: s
     assert result.status_code == 200
     provider.daily.assert_awaited_once()
     body = result.json()
+    inventory = body["inventory"]
+    cached = ready.get("/api/v1/workflow/materials").json()
+    for field in ("scope_revision", "collection_revisions"):
+        assert cached[field] == inventory[field]
+    assert set(cached["collection_revisions"]) == {item["symbol"] for item in cached["materials"]}
     (diagnostic,) = body["collection"]["diagnostics"]
     schema = ready.get("/openapi.json").json()["components"]["schemas"]["CollectionDiagnostic"]
     assert set(schema["required"]) <= diagnostic.keys()
@@ -516,6 +521,15 @@ def test_web_material_diagnostic_matches_openapi(ready, monkeypatch, scenario: s
         assert diagnostic["source"] is None
         assert diagnostic["reused"] is None
         assert body["inventory"]["status"] == "needs_data"
+        again = ready.post(path, json={"symbol": "515880"}).json()["inventory"]
+        assert again["scope_revision"] == inventory["scope_revision"]
+        assert again["materials"] == inventory["materials"]
+        assert (
+            again["collection_revisions"]["515880"] != inventory["collection_revisions"]["515880"]
+        )
+        for symbol, version in inventory["collection_revisions"].items():
+            if symbol != "515880":
+                assert again["collection_revisions"][symbol] == version
     else:
         assert diagnostic["status"] == "success"
         assert diagnostic["data_as_of"] == day
@@ -691,3 +705,16 @@ async def test_report_rechecks_source_inside_write_transaction(
         )
     assert conflict.value.code == "RESEARCH_STALE"
     assert await study.scalar(select(ResearchReport.id)) is None
+
+
+def test_inventory_scope_revision_tracks_remove_and_restore(ready):
+    path = "/api/v1/workflow/materials"
+    before = ready.get(path).json()
+    row = next(item for item in before["materials"] if item["symbol"] == "515880")
+    assert ready.delete("/api/v1/research-targets/515880").is_success
+    assert ready.post(
+        "/api/v1/research-targets", json={"symbol": "515880", "name": row["name"]}
+    ).is_success
+    after = ready.get(path).json()
+    assert after["scope_revision"] != before["scope_revision"]
+    assert after["collection_revisions"] == before["collection_revisions"]

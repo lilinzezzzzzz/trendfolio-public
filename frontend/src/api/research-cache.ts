@@ -1,22 +1,16 @@
-import type { QueryClient, QueryKey, QueryState } from '@tanstack/react-query';
+import type { QueryClient, QueryState } from '@tanstack/react-query';
 
+import { refreshQueries } from '@/lib/query-refresh';
 import { researchKeys, researchQueries } from './research';
 import type { MaterialInventory, MaterialUpdateResult } from './types';
-
-async function refresh(cache: QueryClient, queryKey: QueryKey) {
-  // 失效时若首次读取尚未完成，先取消旧请求，避免复用写入前的结果。
-  const filter = { queryKey };
-  await cache.cancelQueries(filter);
-  await cache.invalidateQueries(filter);
-}
 
 export async function refreshResearchScope(cache: QueryClient, symbol: string) {
   // 预测校验的快照版本包含整个观察范围的修订，采集记录则只按标的读取。
   await Promise.all([
-    refresh(cache, researchKeys.targets),
-    refresh(cache, researchKeys.materials),
-    refresh(cache, researchKeys.snapshots),
-    refresh(cache, researchKeys.syncRunsFor(symbol)),
+    refreshQueries(cache, researchKeys.targets),
+    refreshQueries(cache, researchKeys.materials),
+    refreshQueries(cache, researchKeys.snapshots),
+    refreshQueries(cache, researchKeys.syncRunsFor(symbol)),
   ]);
 }
 
@@ -59,26 +53,31 @@ export async function reconcileMaterialUpdate(
     previous.expected_session !== inventory.expected_session ||
     previous.calendar_source !== inventory.calendar_source ||
     previous.calendar_warning !== inventory.calendar_warning;
+  const scopeChanged =
+    !previous.scope_revision || previous.scope_revision !== inventory.scope_revision;
+  const refreshSnapshots = scopeChanged || calendarChanged;
   const changed = new Set([symbol]);
   for (const row of previous.materials) {
     const next = rows.get(row.symbol);
     if (!next || next.name !== row.name) return refreshResearchScope(cache, symbol);
-    // 其他标的采集失败也可能改变资料状态，但不会写入新行情修订。
-    const assessmentChanged =
-      row.state !== next.state ||
-      row.reasons.length !== next.reasons.length ||
-      row.reasons.some((reason, index) => reason !== next.reasons[index]);
-    if (next.revision !== row.revision || (!calendarChanged && assessmentChanged))
+    // 同样的失败原因也可能来自新的采集尝试。旧响应缺少版本时保守刷新。
+    const attempt = previous.collection_revisions?.[row.symbol];
+    if (
+      !attempt ||
+      attempt !== inventory.collection_revisions?.[row.symbol] ||
+      next.revision !== row.revision
+    )
       changed.add(row.symbol);
   }
 
   cache.setQueryData(researchQueries.materials.queryKey, inventory);
   const reads = [];
-  if (collection.errors.length) reads.push(refresh(cache, researchKeys.materials));
-  if (calendarChanged) reads.push(refresh(cache, researchKeys.snapshots));
+  if (collection.errors.length) reads.push(refreshQueries(cache, researchKeys.materials));
+  if (scopeChanged) reads.push(refreshQueries(cache, researchKeys.targets));
+  if (refreshSnapshots) reads.push(refreshQueries(cache, researchKeys.snapshots));
   for (const code of changed) {
-    if (!calendarChanged) reads.push(refresh(cache, researchKeys.snapshot(code)));
-    reads.push(refresh(cache, researchKeys.syncRunsFor(code)));
+    if (!refreshSnapshots) reads.push(refreshQueries(cache, researchKeys.snapshot(code)));
+    reads.push(refreshQueries(cache, researchKeys.syncRunsFor(code)));
   }
   await Promise.all(reads);
 }

@@ -543,3 +543,91 @@ test('任务流拒绝访问时重新核验连接，不重新提交任务', async
   await expect.poll(() => reads).toBe(2);
   expect(writes).toEqual([]);
 });
+
+for (const recovery of ['重试原提交', '再次查找'] as const) {
+  for (const edit of [false, true]) {
+    test(`${recovery}确认同一提交后${edit ? '保留修改后的草稿' : '清空原草稿'}`, async ({
+      page,
+    }) => {
+      await mockConnection(page);
+      const posts: TaskRequest[] = [];
+      let lookups = 0;
+      await page.route('**/api/v1/agent/tasks', (route) => {
+        posts.push(route.request().postDataJSON());
+        return posts.length === 1 ? route.abort('failed') : route.fulfill({ json: completed });
+      });
+      await page.route('**/api/v1/agent/tasks?*', (route) =>
+        route.fulfill({ json: { tasks: ++lookups === 1 ? [] : [completed], next_cursor: null } }),
+      );
+      await page.route('**/api/v1/agent/conversations/' + threadId, (route) =>
+        route.fulfill({
+          json: {
+            conversation: { id: threadId, title: '已确认会话', updated_at: completed.updated_at },
+            messages: [],
+            next_cursor: null,
+          },
+        }),
+      );
+      await page.goto(taskRoute);
+      const input = page.getByRole('textbox', { name: '消息' });
+      await input.fill('待确认问题');
+      await page.getByRole('button', { name: '发送', exact: true }).click();
+      const action = page.getByRole('button', { name: recovery, exact: true });
+      await expect(action).toBeVisible();
+      await expect(input).toHaveValue('待确认问题');
+      if (edit) await input.fill('保留的新问题');
+      await action.click();
+      await expect(page.getByRole('heading', { name: '已确认会话' })).toBeAttached();
+      await expect(input).toHaveValue(edit ? '保留的新问题' : '');
+      expect(posts).toHaveLength(recovery === '重试原提交' ? 2 : 1);
+      if (posts.length === 2) expect(posts[1]).toEqual(posts[0]);
+      expect(lookups).toBe(recovery === '再次查找' ? 2 : 1);
+    });
+  }
+}
+
+test('恢复任务完成时历史首读仍在途，旧响应不会成为最终会话', async ({ page }) => {
+  await mockConnection(page);
+  const conversation = { id: threadId, title: '历史首读测试', updated_at: completed.updated_at };
+  let reads = 0;
+  let finishOld = () => {};
+  const old = new Promise<void>((resolve) => {
+    finishOld = resolve;
+  });
+  let started = () => {};
+  const first = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  await page.route('**/api/v1/agent/conversations/' + threadId, async (route) => {
+    const stale = ++reads === 1;
+    if (stale) {
+      started();
+      await old;
+    }
+    await route.fulfill({
+      json: {
+        conversation,
+        next_cursor: null,
+        messages: [{ id: 'answer', role: 'assistant', text: stale ? '过期内容' : '最新持久回复' }],
+      },
+    });
+  });
+  await page.route(snapshotPath, (route) =>
+    route.fulfill({ json: { ...running, conversation_id: threadId } }),
+  );
+  await page.route(eventsPath, async (route) => {
+    await first;
+    await route.fulfill({
+      contentType: 'application/jsonl',
+      body: stateLine({ ...completed, last_seq: 2 }),
+    });
+  });
+  try {
+    await page.goto(taskRoute + '/' + threadId + '?task=' + taskId);
+    await expect(page.getByText('最新持久回复')).toBeVisible();
+  } finally {
+    finishOld();
+  }
+  await expect(page.getByText('过期内容')).toHaveCount(0);
+  expect(reads).toBe(2);
+});

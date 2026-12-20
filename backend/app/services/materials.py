@@ -12,7 +12,7 @@ from app.errors import DomainError
 from app.infrastructure.research_archive import ResearchArchive
 from app.research_settings import DataSettings
 from app.schemas.market import CalendarInput
-from app.schemas.materials import MaterialInventory, MaterialStatus
+from app.schemas.materials import CachedMaterialInventory, MaterialStatus
 from app.utils.database import begin_read_transaction, refresh_read_transaction
 from app.utils.hashing import json_sha256
 
@@ -43,6 +43,7 @@ class MaterialService:
         *,
         targets: list[dict[str, Any]] | None = None,
         daily_rules: bool = True,
+        with_revisions: bool = False,
     ) -> dict[str, Any]:
         now = (now or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
         await begin_read_transaction(self._dao.session)
@@ -64,30 +65,43 @@ class MaterialService:
         )
         cached = self._archive.material_cache(assessment_revision)
         if cached:
-            checked = MaterialInventory.model_validate(cached).model_dump()
+            checked = CachedMaterialInventory.model_validate(cached).model_dump()
             if checked["evidence_revision"] != evidence_revision:
                 raise DomainError("资料缓存修订不符，已停止复用")
-            return {**checked, "checked_at": now.isoformat()}
-        rows = await self._material_rows(
-            targets,
-            calendar,
-            expected,
-            warning,
-            revisions,
-            now,
-            minimum_bars,
-        )
-        result = MaterialInventory(
-            evidence_revision=evidence_revision,
-            assessment_revision=assessment_revision,
-            checked_at=now.isoformat(),
-            expected_session=expected,
-            calendar_source=calendar.source if calendar else None,
-            calendar_warning=warning,
-            status="ready" if rows and all(row["analysis_ready"] for row in rows) else "needs_data",
-            materials=rows,
-        ).model_dump()
-        self._archive.save_material_cache(result)
+            result = {**checked, "checked_at": now.isoformat()}
+        else:
+            rows = await self._material_rows(
+                targets,
+                calendar,
+                expected,
+                warning,
+                revisions,
+                now,
+                minimum_bars,
+            )
+            result = CachedMaterialInventory(
+                evidence_revision=evidence_revision,
+                assessment_revision=assessment_revision,
+                checked_at=now.isoformat(),
+                expected_session=expected,
+                calendar_source=calendar.source if calendar else None,
+                calendar_warning=warning,
+                status="ready"
+                if rows and all(row["analysis_ready"] for row in rows)
+                else "needs_data",
+                materials=rows,
+            ).model_dump()
+            self._archive.save_material_cache(result)
+        # 仅为前端库存附加本次读取的版本，保持旧缓存和冻结上下文的内容不变。
+        if with_revisions:
+            return {
+                **result,
+                "scope_revision": json_sha256(scope_revision),
+                "collection_revisions": {
+                    target["symbol"]: json_sha256(revisions["attempts"].get(target["symbol"]))
+                    for target in targets
+                },
+            }
         return result
 
     def evidence_key(
@@ -120,7 +134,7 @@ class MaterialService:
 
     async def fresh_inventory(self) -> dict[str, Any]:
         await refresh_read_transaction(self._dao.session)
-        return await self.inventory()
+        return await self.inventory(with_revisions=True)
 
     async def _material_rows(
         self,

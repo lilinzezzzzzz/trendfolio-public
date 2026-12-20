@@ -343,3 +343,35 @@ test('观察列表增删后，重新打开已有标的会回读包含新范围�
     await request.delete('/api/v1/research-targets/' + extra);
   }
 });
+
+test('其他入口增删观察标的后更新当前行情，重新进入另一标的时使用最新范围版本', async ({
+  page,
+  request,
+}) => {
+  const extra = '650408';
+  const path = '**/api/v1/market/588170/research';
+  const initial = page.waitForResponse(path);
+  await page.goto('/targets/588170');
+  const before = await (await initial).json();
+  const picker = page.getByRole('combobox', { name: '研究标的', exact: true });
+  await picker.click();
+  await page.getByRole('option', { name: /^515880/ }).click();
+  await expect(page.getByText(/前复权日线截至 \d{4}-/)).toBeVisible();
+  await expect(page.getByRole('region', { name: '当前趋势状态' })).toBeVisible();
+  const created = await request.post('/api/v1/research-targets', {
+    data: { symbol: extra, name: '合成临时标的' },
+  });
+  expect(created.ok()).toBe(true);
+  expect((await request.delete('/api/v1/research-targets/' + extra)).ok()).toBe(true);
+  const prepared = page.waitForResponse('**/api/v1/workflow/materials/prepare');
+  const update = page.getByRole('button', { name: '更新行情', exact: true });
+  await update.click();
+  expect((await prepared).ok()).toBe(true);
+  await expect(update).toBeEnabled();
+  const refreshed = page.waitForResponse(path);
+  await picker.click();
+  await page.getByRole('option', { name: /^588170/ }).click();
+  const after = await (await refreshed).json();
+  expect(after.revision).toMatch(/^[a-f0-9]{64}$/);
+  expect(after.revision).not.toBe(before.revision);
+});

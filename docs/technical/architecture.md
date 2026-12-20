@@ -141,7 +141,7 @@ SQLite适用于首版单用户本地应用。未来要多人/远程服务时，�
 
 `POST /chat/messages` 接收临时入口 `/chat/temporary` 的手动输入及可选的对话 ID，返回本轮文本与对话 ID。后续请求携带该 ID 继续同一临时会话。服务一次处理一条消息，浏览器断开时中断相应的生成。
 
-`GET /sync-runs` 可按六位 ETF 代码 `symbol` 筛选，按创建时间与记录 ID 倒序返回最近 30 条。不传代码时读取全局记录。逐项更新行情通过 `POST /workflow/materials/prepare` 发起，交易日历供观察列表共用。
+`GET /sync-runs` 可按六位 ETF 代码 `symbol` 筛选，按创建时间与记录 ID 倒序返回最近 30 条。不传代码时读取全局记录。逐项更新行情通过 `POST /workflow/materials/prepare` 发起，交易日历供观察列表共用。`GET /workflow/materials` 和补取响应中的库存都提供 `scope_revision` 与按标的索引的 `collection_revisions`。观察范围修订变化时，所有趋势快照都需要重新核实。采集版本独立于行情版本，连续采集失败也会触发对应标的的记录与趋势刷新。这两个字段只用于网页库存同步，不改变已冻结的研究上下文。
 
 启用接口文档时，可在配置指定的路径查看 OpenAPI，默认交互入口为 `/docs`。前端类型由 OpenAPI 生成，可用 `pnpm --dir frontend api:types:check` 核对。
 

@@ -66,7 +66,7 @@ async def context_version(
 
 @router.get("/workflow/materials", response_model=MaterialInventory)
 async def research_materials(materials: MaterialServiceDep):
-    return await materials.inventory()
+    return await materials.inventory(with_revisions=True)
 
 
 @router.get("/workflow/context/versions/{version}/export", response_model=PortableContext)

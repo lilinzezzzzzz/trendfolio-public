@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { lookupAgentTask, taskIsActive, type AgentTask } from '@/api/agent/tasks';
 import { ApiError } from '@/api/client';
 import { loadReceipt, storeReceipt, type SubmissionReceipt } from './task-receipt';
@@ -45,8 +45,23 @@ export function useAgentTask({
   const receiptRef = useRef(receipt);
   // 新建页的追问也可能已有原生会话。回查沿用提交时的绑定，不将会话或正文写入回执。
   const receiptConversation = useRef(conversationId);
+  // 只在当前页面内关联原提交，刷新或从 URL 恢复的任务不触发确认回调。
+  const confirmation = useRef<{ receipt: SubmissionReceipt; accept: () => void } | null>(null);
+  const confirmSubmission = useCallback(
+    (confirmed: SubmissionReceipt) => {
+      if (receiptRef.current !== confirmed) return;
+      setPendingInput(null);
+      const pending = confirmation.current;
+      if (pending?.receipt !== confirmed) return;
+      confirmation.current = null;
+      pending.accept();
+    },
+    [setPendingInput],
+  );
+
   function saveReceipt(value: SubmissionReceipt | null) {
     storeReceipt(storageKey, value);
+    confirmation.current = null;
     receiptRef.current = value;
     setReceipt(value);
   }
@@ -66,8 +81,10 @@ export function useAgentTask({
           ? await lookupAgentTask(previous, controller.signal, receiptConversation.current)
           : await restoreTask?.(scope, controller.signal);
         if (canRestore()) {
-          if (next) adopt(next);
-          else if (previous) outcome = 'missing';
+          if (next) {
+            adopt(next);
+            if (previous) confirmSubmission(previous);
+          } else if (previous) outcome = 'missing';
         }
       } catch (problem) {
         if (canRestore()) setError(problemText(problem));
@@ -77,7 +94,7 @@ export function useAgentTask({
     }
     void restore();
     return () => controller.abort();
-  }, [adopt, hasTask, lookupVersion, restoreTask, scope, setError]);
+  }, [adopt, confirmSubmission, hasTask, lookupVersion, restoreTask, scope, setError]);
 
   async function sendRequest(input: PendingSubmission, attempt: 'initial' | 'retry') {
     if (commands.current) return;
@@ -135,11 +152,11 @@ export function useAgentTask({
         setLookupStatus(outcome);
       }
     }
-    if (accepted) setPendingInput(null);
+    if (accepted) confirmSubmission(input.receipt);
     return accepted;
   }
 
-  async function submit(send: SendTask, nativeId?: string) {
+  async function submit(send: SendTask, nativeId?: string, onAccepted?: () => void) {
     if (!scope || commands.current || isActive()) return false;
     const identifiers = { task_scope_id: scope, client_request_id: crypto.randomUUID() };
     try {
@@ -149,6 +166,7 @@ export function useAgentTask({
       setError('浏览器无法保存任务回执，请允许此标签页使用会话存储。');
       return false;
     }
+    if (onAccepted) confirmation.current = { receipt: identifiers, accept: onAccepted };
     receiptConversation.current = conversationId ?? nativeId;
     clearTask();
     return sendRequest({ receipt: identifiers, send, startedAt: Date.now() }, 'initial');

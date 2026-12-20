@@ -1,5 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 
+import { refreshQueries } from '@/lib/query-refresh';
+
 const conversationPrefix = (id: string | undefined) => ['agent-conversation', id] as const;
 
 export const agentKeys = {
@@ -12,6 +14,7 @@ export const agentKeys = {
 
 // 详情按范围隔离读取。更新同一原生会话后，各范围的旧副本都需重新核实。
 export function invalidateAgentConversations(cache: QueryClient, id?: string | null) {
-  if (id) void cache.invalidateQueries({ queryKey: agentKeys.conversationPrefix(id) });
-  void cache.invalidateQueries({ queryKey: agentKeys.conversations });
+  const reads = [refreshQueries(cache, agentKeys.conversations)];
+  if (id) reads.push(refreshQueries(cache, agentKeys.conversationPrefix(id)));
+  return Promise.all(reads);
 }

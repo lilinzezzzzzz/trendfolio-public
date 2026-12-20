@@ -8,6 +8,6 @@ import { taskIsActive, type AgentTask } from '@/api/agent/tasks';
 export function useTaskConversationRefresh(task: AgentTask | null) {
   const cache = useQueryClient();
   useEffect(() => {
-    if (task && !taskIsActive(task)) invalidateAgentConversations(cache, task.conversation_id);
+    if (task && !taskIsActive(task)) void invalidateAgentConversations(cache, task.conversation_id);
   }, [cache, task]);
 }

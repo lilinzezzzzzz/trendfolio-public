@@ -47,16 +47,17 @@ export function useConversationRuntime({
     const message = text.trim();
     if (pending || sendDisabled || !message) return;
     const composer = runtime.thread.composer;
-    let createdId: string | undefined;
+    const clearSentDraft = () => {
+      if (mounted.current && composer.getState().text === text) composer.setText('');
+    };
     if (taskSubmissionEnabled) {
-      if (!(await task.submit(message, nativeId))) return;
-    } else {
-      createdId = await legacy.send(message, nativeId);
-      if (!createdId) return;
+      await task.submit(message, nativeId, clearSentDraft);
+      return;
     }
-    if (!mounted.current) return;
-    if (composer.getState().text === text) composer.setText('');
-    if (!id && createdId) openConversation(createdId);
+    const createdId = await legacy.send(message, nativeId);
+    if (!mounted.current || !createdId) return;
+    clearSentDraft();
+    if (!id) openConversation(createdId);
   }
 
   const runtime = useExternalStoreRuntime({

@@ -12,6 +12,8 @@ const a = '515880';
 const b = '588170';
 const targets = [a, b].map((symbol) => ({ symbol, name: '合成' + symbol }));
 const inventory = {
+  scope_revision: 'scope-1',
+  collection_revisions: { [a]: 'first', [b]: 'first' },
   checked_at: '2026-12-01T10:00:00+08:00',
   expected_session: '2026-11-30',
   calendar_source: 'synthetic',
@@ -96,7 +98,10 @@ test('清单包含另一标的的新行情修订时也刷新其快照和记录',
 test('其他标的的行情版本未变但出现采集失败时，同步其资料和记录', async (context) => {
   const { update, invalidated } = fixture(context);
   const limited = { ...inventory.materials[1], state: 'needs_fetch', reasons: ['合成采集失败'] };
-  await update({ materials: [inventory.materials[0], limited] });
+  await update({
+    materials: [inventory.materials[0], limited],
+    collection_revisions: { ...inventory.collection_revisions, [b]: 'failed' },
+  });
   assert.equal(invalidated(keys.snapshot(b)), true);
   assert.equal(invalidated(keys.syncRunsFor(b)), true);
   assert.equal(invalidated(frozen), false);
@@ -175,3 +180,40 @@ for (const [label, queryKey] of [
     assert.equal(cache.getQueryData(queryKey), 'new');
   });
 }
+
+test('同名移除再添加与行情更新同时发生，其他标的快照也必须重新读取', async (context) => {
+  const { update, invalidated } = fixture(context);
+  await update({
+    scope_revision: 'scope-2',
+    materials: [{ ...inventory.materials[0], revision: 2 }, inventory.materials[1]],
+  });
+  for (const key of [keys.targets, keys.snapshot(a), keys.snapshot(b)])
+    assert.equal(invalidated(key), true);
+  assert.equal(invalidated(keys.syncRunsFor(b)), false);
+  assert.equal(invalidated(frozen), false);
+});
+
+test('连续失败时相同状态和原因不掩盖新记录，跨交易日也独立刷新采集记录', async (context) => {
+  for (const day of ['2026-11-30', '2026-12-01']) {
+    const { cache, invalidated } = fixture(context);
+    const failed = {
+      ...inventory,
+      materials: [
+        inventory.materials[0],
+        { ...inventory.materials[1], state: 'needs_fetch', reasons: ['相同错误'] },
+      ],
+    };
+    cache.setQueryData(keys.materials, failed);
+    await reconcileMaterialUpdate(cache, a, cache.getQueryState(keys.materials), {
+      inventory: {
+        ...failed,
+        expected_session: day,
+        collection_revisions: { ...inventory.collection_revisions, [b]: 'second' },
+      },
+      collection: { errors: [] },
+    });
+    assert.equal(invalidated(keys.snapshot(b)), true);
+    assert.equal(invalidated(keys.syncRunsFor(b)), true);
+    assert.equal(invalidated(keys.targets), false);
+  }
+});

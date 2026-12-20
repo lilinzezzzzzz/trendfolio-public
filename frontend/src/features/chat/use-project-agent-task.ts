@@ -37,11 +37,12 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
     clear: () => {
       if (flow.clear()) setSearch({}, { replace: true });
     },
-    submit: (message: string, nativeId: string | undefined) =>
+    submit: (message: string, nativeId: string | undefined, onAccepted: () => void) =>
       flow.submit(
         (receipt, signal) =>
           submitAgentTask({ ...receipt, message, conversation_id: nativeId }, signal),
         nativeId,
+        onAccepted,
       ),
   };
 }
