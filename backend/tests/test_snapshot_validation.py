@@ -1,0 +1,329 @@
+"""合成行情、模拟时钟和本地 HTTP 传输，不连接真实数据源。"""
+
+import asyncio
+import json
+from datetime import datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from app.config import SHANGHAI, Settings
+from app.domain.snapshot_validation import (
+    SOURCES,
+    STATIC,
+    SYMBOLS,
+    WINDOWS,
+    Attempt,
+    Quote,
+    Sample,
+    analyze,
+    minute_labels,
+    slots,
+    summarize,
+)
+from app.infrastructure import snapshot_validation as files
+from app.providers.snapshot_validation import QuoteFailure, SnapshotSources, decode
+from app.providers.volume_price import MinuteSources
+from app.services.snapshot_validation import SnapshotValidation, schedule
+from entrypoints import snapshot_validation as cli
+
+START = datetime(2026, 12, 21, 10, 15, tzinfo=SHANGHAI)
+
+
+def sample(index: int, h: str, refs: str, *, stuck: bool = False) -> Sample:
+    now = START + timedelta(seconds=5 * index)
+    attempts = []
+    for source in SOURCES:
+        quote = Quote(
+            timestamp=now,
+            price=Decimal(h if source == "hithink" else refs),
+            opening=None,
+            previous=Decimal("1"),
+            high=None,
+            low=None,
+            shares=Decimal(100 if stuck and source == "hithink" else 100 + index),
+            amount=None,
+        )
+        attempts.append(
+            Attempt(
+                source=source,
+                started=now,
+                received=now + timedelta(milliseconds=50),
+                elapsed_ms=50,
+                quote=quote,
+            )
+        )
+    return Sample(symbol=SYMBOLS[0], window="10:15", planned=now, attempts=attempts)
+
+
+def test_calendar_and_absolute_slots() -> None:
+    assert schedule(START - timedelta(days=1), None) == []
+    assert schedule(START.replace(month=10, day=1), None) == []
+    assert schedule(START.replace(hour=16), None) == []
+    assert schedule(START, "09:30") == []
+    assert len(schedule(START.replace(hour=8), None)) == 8
+    assert sum(len(slots(START.date(), w)) for w in WINDOWS + STATIC) == 303
+    assert minute_labels("11:25")[-1] == "11:30"
+    assert minute_labels("13:00")[0] == "13:01"
+
+
+def test_consensus_lag_and_exclusions() -> None:
+    rows = [sample(0, "1", "1"), sample(1, "1", "1.002"), sample(2, "1.002", "1.002")]
+    stats = analyze(rows)
+    assert stats["follow_s"]["p95"] == 5
+    assert stats["within_tick_rate"] == 2 / 3
+    assert stats["verdict"] == "样本不足"
+    rows[2].attempts[1].quote.price = Decimal("1")
+    stats = analyze(rows)
+    assert stats["unmatched"] == 1
+    assert stats["excluded"] == {"reference_disagreement": 1}
+    rows[1].attempts[0].started += timedelta(milliseconds=700)
+    assert analyze(rows)["excluded"]["unsynchronized"] == 1
+
+
+def test_stagnation_wrong_date_and_negative_age() -> None:
+    rows = [sample(i, "1", "1", stuck=True) for i in range(8)]
+    assert len(analyze(rows)["stalls"]) == 1
+    rows[1].attempts[0].quote.timestamp -= timedelta(days=1)
+    rows[2].attempts[0].quote.timestamp += timedelta(seconds=4)
+    stats = analyze(rows)
+    assert stats["stalls"] == []
+    assert stats["sources"]["hithink"]["errors"] == {"wrong_day": 1, "future": 1}
+    assert stats["verdict"] == "不宜作为实时主源"
+
+
+def synthetic_response(request: httpx.Request, now: datetime) -> httpx.Response:
+    code = next(symbol for symbol in SYMBOLS if symbol in str(request.url))
+    if request.url.host == "fuyao.aicubes.cn":
+        assert request.headers["X-api-key"] == "synthetic-only"
+        row = {
+            "thscode": code + ".SH",
+            "last_price": 1,
+            "prev_price": 1,
+            "high_price": 1,
+            "low_price": 1,
+            "open_price": 1,
+            "volume": 200,
+            "turnover": 200,
+        }
+        data = {"timestamp": int(now.timestamp() * 1000), "item": [row]}
+        return httpx.Response(200, json={"code": 0, "data": data, "message": "synthetic-only"})
+    assert "X-api-key" not in request.headers
+    if request.url.host == "qt.gtimg.cn":
+        fields = [""] * 40
+        fields[2:7] = [code, "1", "1", "1", "2"]
+        fields[30] = now.strftime("%Y%m%d%H%M%S")
+        fields[33:36] = ["1", "1", "1/2/200"]
+        return httpx.Response(200, text=f'v_sh{code}="{"~".join(fields)}";')
+    assert request.url.host == "hq.sinajs.cn"
+    fields = ["1"] * 33
+    fields[8:10] = ["200", "200"]
+    fields[30:] = [str(now.date()), now.strftime("%H:%M:%S"), "00"]
+    return httpx.Response(200, text=f'var hq_str_sh{code}="{",".join(fields)}";')
+
+
+async def test_mock_day_isolated_capture_and_replay(
+    configured_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve() / "synthetic"
+    monkeypatch.setattr(files, "ROOT", root)
+    monkeypatch.setattr(cli, "ROOT", root)
+    settings = configured_settings.research
+    windows = sorted(WINDOWS + STATIC)
+    now = START.replace(hour=9, minute=29)
+    archive = files.ValidationArchive.create(settings.storage, now, windows, "synthetic")
+    active = peak = 0
+
+    async def sleep(seconds: float) -> None:
+        nonlocal now
+        now += timedelta(seconds=seconds)
+
+    async def transport(request: httpx.Request) -> httpx.Response:
+        nonlocal active, peak
+        active += 1
+        peak = max(active, peak)
+        await asyncio.sleep(0)
+        active -= 1
+        return synthetic_response(request, now)
+
+    minutes = AsyncMock(spec=MinuteSources)
+    series = {
+        label: {"close": 1.0, "low": 0.99, "high": 1.01}
+        for window in windows
+        for label in minute_labels(window)
+    }
+    minute_response = {
+        "source": "synthetic",
+        "sessions": {str(now.date()): series},
+        "fetched_at": now.isoformat(),
+    }
+    minutes.tdx.return_value = minute_response
+    minutes.eastmoney.return_value = minute_response
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        sources = SnapshotSources(settings.data, client, minutes, "synthetic-only")
+        service = SnapshotValidation(sources, archive, now=lambda: now, sleep=sleep)
+        await service.run(windows)
+    assert peak == 6
+    assert minutes.tdx.await_count == minutes.eastmoney.await_count == 16
+    assert len((archive.path / "samples.jsonl").read_text().splitlines()) == 606
+    assert sum(1 for _ in (archive.path / "raw").rglob("*.json")) == 1818
+    assert cli.report(archive) == 0
+    summary = (archive.path / "summary.json").read_bytes()
+    assert await cli.run(configured_settings, "report", None, None) == 0
+    assert summary == (archive.path / "summary.json").read_bytes()
+    for symbol in SYMBOLS:
+        result = json.loads(summary)[symbol]
+        assert result["consensus"] == result["rounds"] == 300
+        assert result["lunch"] == {"timestamp_changed": True, "market_fields_changed": []}
+        assert result["missing"] == 0
+        assert result["windows"]["15:10"]["minutes"]["15:00"]["close_match"]
+        assert result["details"][0]["differences"]["tencent"]["shares"] == "0.0"
+        assert result["windows"]["11:35"]["minutes"]["11:30"]["close_match"]
+    for path in root.rglob("*"):
+        if path.is_file():
+            assert b"synthetic-only" not in path.read_bytes()
+    assert not settings.storage_path().exists()
+    next((archive.path / "raw").rglob("*.json")).write_text("{}")
+    with pytest.raises(ValueError, match="报价校验"):
+        archive.load()
+
+
+async def test_throttle_and_identity(configured_settings: Settings) -> None:
+    def limited(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": "30"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(limited)) as client:
+        source = SnapshotSources(
+            configured_settings.research.data,
+            client,
+            AsyncMock(spec=MinuteSources),
+            "synthetic-only",
+        )
+        with pytest.raises(QuoteFailure, match="http_429"):
+            await source.fetch("hithink", SYMBOLS[0])
+        with pytest.raises(QuoteFailure, match="cooldown"):
+            await source.fetch("hithink", SYMBOLS[1])
+    request = httpx.Request("GET", "https://qt.gtimg.cn/q=sh588170")
+    with pytest.raises(QuoteFailure, match="identity"):
+        decode("tencent", SYMBOLS[1], synthetic_response(request, START).content)
+
+
+def test_retry_is_not_first_success_and_missing_minutes_are_unknown() -> None:
+    item = sample(0, "1", "1")
+    first = item.attempts[0]
+    item.attempts.append(first.model_copy(update={"retry": True}))
+    first.quote, first.error = None, "timeout"
+    stats = summarize(["10:15"], [item], {})[SYMBOLS[0]]
+    assert stats["success_rate"] == 0
+    assert stats["sources"]["hithink"]["retry_success"] == 1
+    assert stats["missing"] == 59
+    assert "close_match" not in stats["windows"]["10:15"]["minutes"]["10:16"]
+
+
+def test_enough_events_and_no_cross_gap_matching() -> None:
+    rows = [sample(i, str(1 + i % 2), str(1 + i % 2)) for i in range(60)]
+    result = analyze(rows)
+    assert result["follow_s"]["count"] == 59
+    assert result["follow_s"]["p95"] == 0
+    assert result["verdict"] == "观测表现良好"
+    rows[1].attempts[0].quote.price = Decimal("1")
+    assert analyze(rows)["unmatched"] == 1
+    assert analyze([rows[0], rows[1], rows[3]])["follow_s"]["count"] == 0
+    assert analyze(rows)["verdict"] != "观测表现良好"
+
+
+async def test_weekend_guard_before_network(
+    configured_settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    weekend = START - timedelta(days=1)
+    monkeypatch.setattr(cli, "local_now", lambda: weekend)
+    monkeypatch.setattr(cli, "load_hithink_key", lambda _: "synthetic")
+    root = tmp_path.resolve() / "synthetic"
+    monkeypatch.setattr(cli, "ROOT", root)
+    monkeypatch.setattr(files, "ROOT", root)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_: pytest.fail("unexpected network"))
+    assert await cli.run(configured_settings, "check", None, None) == 0
+    with pytest.raises(ValueError, match="没有可执行"):
+        await cli.run(configured_settings, "validate", None, None)
+    assert not root.exists()
+
+
+async def test_single_retry_and_business_auth_pause(configured_settings: Settings) -> None:
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.host)
+        if len(requests) == 1:
+            return httpx.Response(503)
+        if len(requests) == 2:
+            return synthetic_response(request, START)
+        return httpx.Response(200, json={"code": 2003, "data": None})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        sources = SnapshotSources(
+            configured_settings.research.data,
+            client,
+            AsyncMock(spec=MinuteSources),
+            "synthetic-only",
+        )
+        service = SnapshotValidation(
+            sources,
+            AsyncMock(spec=files.ValidationArchive),
+            now=lambda: START,
+            sleep=AsyncMock(),
+        )
+        rows = await service._attempts("hithink", "515880", START)
+        assert rows[0][0].error == "http_503"
+        assert rows[1][0].retry and rows[1][0].quote.price == 1
+        with pytest.raises(QuoteFailure, match="business_2003"):
+            await sources.fetch("hithink", "515880")
+        with pytest.raises(QuoteFailure, match="cooldown"):
+            await sources.fetch("hithink", "588170")
+        assert len(requests) == 3
+
+
+def test_paths_reject_escape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path.resolve() / "synthetic"
+    root.mkdir()
+    monkeypatch.setattr(files, "ROOT", root)
+    (root / "linked").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="越界"):
+        files.safe(root / "linked" / "output")
+
+
+def test_known_gap_does_not_look_like_complete_validation() -> None:
+    rows = [sample(i, str(1 + i % 2), str(1 + i % 2)) for i in range(60)]
+    result = summarize(["10:15"], rows, {})[SYMBOLS[0]]
+    assert result["missing_minutes"] == {"tdx": 5, "eastmoney": 5}
+    assert result["verdict"] == "分钟证据待补"
+    partial = summarize(["10:15", "11:25"], rows, {})[SYMBOLS[0]]
+    assert partial["missing"] == 60
+    assert partial["verdict"] == "采样未完成"
+
+
+def test_mismatched_hithink_and_bad_payload_are_not_quotes() -> None:
+    request = httpx.Request(
+        "GET",
+        "https://fuyao.aicubes.cn/api/fund/market/snapshot?thscode=588170.SH",
+        headers={"X-api-key": "synthetic-only"},
+    )
+    response = synthetic_response(request, START)
+    with pytest.raises(QuoteFailure, match="identity"):
+        decode("hithink", "515880", response.content)
+    with pytest.raises(ValueError):
+        decode("sina", "515880", b"not-a-quote")
+
+
+def test_unconfirmed_price_change_is_not_matched_by_later_volume_only() -> None:
+    rows = [sample(0, "1", "1"), sample(1, "2", "2"), sample(2, "2", "2")]
+    rows[1].attempts[0].quote.shares = Decimal(100)
+    stats = analyze(rows)
+    assert stats["unmatched"] == 1
+    assert stats["follow_s"]["count"] == 0

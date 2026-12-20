@@ -123,3 +123,14 @@ midday:
 
 close:
 	sh backend/entrypoints/research.sh analyze --slot close
+
+.PHONY: snapshot-check snapshot-validate snapshot-report
+
+snapshot-check: ## 离线检查快照验证条件和今日剩余采样窗口
+	sh backend/entrypoints/backend.sh -m entrypoints.snapshot_validation check
+
+snapshot-validate: ## 前台采集当日快照，可用 WINDOW=10:15 选择窗口
+	sh backend/entrypoints/backend.sh -m entrypoints.snapshot_validation validate
+
+snapshot-report: ## 离线重建最新批次报告，可用 RUN=日期/批次号 指定
+	sh backend/entrypoints/backend.sh -m entrypoints.snapshot_validation report
