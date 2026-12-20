@@ -6,7 +6,8 @@ import { Failure, Loading } from '@/components/query-state';
 import { beijingDay, defaultCutoff } from './intraday-session';
 import { useCollection, useExpired, useIntradayArchive } from './use-intraday-archive';
 
-import { Metrics, Quotes } from './intraday-report';
+import { Quotes } from './intraday-quotes';
+import { Metrics } from './intraday-report';
 import styles from './intraday.module.css';
 
 function WindowData({

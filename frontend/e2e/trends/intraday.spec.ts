@@ -142,13 +142,53 @@ test('日内回看显示 60 分钟四段与分侧推动，旧记录保留缺口'
   const current: components['schemas']['IntradayReport'] = {
     ...prior,
     request_id: 'new-id',
+    motion: [
+      { minutes: 5, start: '13:58', end: '14:02', speed: -1.235, acceleration_gap: '无前窗' },
+    ],
+    phases: [
+      {
+        start: '13:56',
+        end: '14:00',
+        high_pullback: true,
+        missing: [],
+        baseline_shares: 1e8,
+        baseline_ratio: 2.3,
+        level: '放量',
+      },
+    ],
+    flows: [
+      {
+        start: '13:58',
+        end: '14:02',
+        buy_cny: 1e8,
+        sell_cny: 2e8,
+        net_amount_cny: -1e8,
+        buy_ratio_pct: 33.33,
+      },
+    ],
+    profiles: [
+      {
+        days: 5,
+        sessions: ['2026-08-07'],
+        valid_count: 1,
+        poc_price: 1.234,
+        value_area_low: 1.22,
+        value_area_high: 1.24,
+        gaps: { '2026-08-06': '缺少分笔' },
+      },
+    ],
     cutoff: '14:02',
     windows: {
       '60m': {
         status: 'ready',
         current: { volume_shares: 123e6, missing: [] },
         periods: {},
-        samples: {},
+        samples: { '2026-08-07': { volume_shares: 1234567, missing: [] } },
+      },
+      '5m': {
+        status: 'partial',
+        periods: {},
+        samples: { '2026-08-07': { volume_shares: 0, missing: ['13:59'] } },
       },
     },
     trend: {
@@ -209,6 +249,27 @@ test('日内回看显示 60 分钟四段与分侧推动，旧记录保留缺口'
   await page.getByLabel(/核对分钟/).selectOption('09:31');
   await expect(page.getByText(/累计 VWAP 1.00200/)).toBeVisible();
   expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(quarters).toContainText('-1.82%');
+  const chart = page.getByLabel('连续竞价分钟收价、累计均价与成交量', { exact: true });
+  await expect(chart).toBeVisible();
+  await expect(page.getByRole('region', { name: '价格变化', exact: true })).toContainText('无前窗');
+  await expect(page.getByText(/放量 · 高量缩量 · 基准 1.00 亿份 · 相对基准 2.30×/)).toBeVisible();
+  await expect(page.getByRole('region', { name: '相邻主动成交' })).toContainText('33.33%');
+  await expect(page.getByText('峰值价 POC 1.234 元', { exact: true })).toBeVisible();
+  await page.getByText('分笔缺口', { exact: true }).click();
+  await expect(page.getByText('2026-08-06 · 缺少分笔', { exact: true })).toBeVisible();
+  await page.getByText('来源和证据版本', { exact: true }).click();
+  await expect(page.getByText('主证据 new-id', { exact: true })).toBeVisible();
+  await page.getByText('核对样本与缺口', { exact: true }).press('Enter');
+  const windows = page.getByLabel(/查看窗口/);
+  await expect(windows.locator('option')).toHaveText(['5m', '60m']);
+  const samples = page.getByRole('region', { name: '同窗逐日样本' });
+  await expect(samples).toContainText('13:59');
+  await windows.selectOption('60m');
+  await expect(samples).toContainText('1,234,567');
+  await expect(samples).not.toContainText('13:59');
+  await expect(page.getByLabel(/核对分钟/)).toHaveValue('09:31');
   await page.getByLabel(/本地回看/).selectOption('10:00');
   await expect(page.getByText(/旧版归档未记录/)).toBeVisible();
   await expect(quarters).toHaveCount(0);
@@ -306,4 +367,64 @@ test('首次归档未返回时获取最新分钟，盘口和本地回看跟随�
   await expect(page.getByText(/10:20:00 无快照/)).toBeVisible();
   await expect(page.getByText('市价 1.234 元')).toHaveCount(0);
   await expect(page.getByText(/该时点暂无本地指标/)).toBeVisible();
+});
+
+test('缺少 5m 窗口时逐日样本与首个可选窗口一致', async ({ page }) => {
+  const symbol = '515880';
+  const day = '2026-08-10';
+  const report: components['schemas']['IntradayReport'] = {
+    symbol,
+    trade_date: day,
+    cutoff: '10:00',
+    source: '模拟分钟',
+    status: 'partial',
+    gaps: ['分钟缺口'],
+    evidence_mode: '事后重建',
+    generated_at: day + 'T10:00:00+08:00',
+    request_id: 'partial',
+    trend: {
+      previous_day: '2026-08-07',
+      previous_close: null,
+      previous_gap: '待核实',
+      half_minutes: 30,
+      expansions: [],
+      periods: {},
+      path: [],
+    },
+    context_version: 'test',
+    motion: [],
+    flows: [],
+    phases: [],
+    profiles: [],
+    windows: {
+      '15m': {
+        status: 'partial',
+        periods: {},
+        samples: { '2026-08-07': { missing: ['09:48'], reason: '模拟缺口' } },
+      },
+    },
+  };
+  await page.route('**/market/515880/intraday?*', (route) => {
+    const date = new URL(route.request().url()).searchParams.get('trade_date');
+    return route.fulfill({
+      json: {
+        symbol,
+        trade_date: date,
+        gaps: [],
+        reports: date === day ? [report] : [],
+        quotes: [],
+      },
+    });
+  });
+  await page.goto('/targets/' + symbol);
+  await page.getByText('盘中量价与历史回看', { exact: true }).click();
+  await page.getByLabel('交易日', { exact: true }).fill(day);
+  await expect(page.getByText(/部分数据待核实 · 分钟缺口/)).toBeVisible();
+  await expect(page.getByText(/当前半场仅 30 分钟/)).toBeVisible();
+  await expect(page.getByRole('region', { name: '最近60分钟四段明细' })).toHaveCount(0);
+  await page.getByText('核对样本与缺口', { exact: true }).click();
+  await expect(page.getByLabel(/查看窗口/)).toHaveValue('15m');
+  await expect(page.getByRole('region', { name: '同窗逐日样本' })).toContainText(
+    '模拟缺口 · 09:48',
+  );
 });

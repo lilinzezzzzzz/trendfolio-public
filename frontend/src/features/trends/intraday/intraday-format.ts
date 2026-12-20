@@ -9,3 +9,6 @@ export const ratio = (v?: number | null) => fmt(v, 2, '×');
 export const yi = (v: number | null | undefined) => fmt(v == null ? null : v / 1e8);
 export const range = (row: { start?: string | null; end?: string | null }) =>
   row.start ? `${row.start}–${row.end}` : '—';
+
+export const periodChange = (row: { change_bp?: number | null }) =>
+  pct(row.change_bp == null ? null : row.change_bp / 100);

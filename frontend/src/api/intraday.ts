@@ -4,6 +4,7 @@ import { requestJSON } from '@/api/client';
 import type { components } from '@/types/api.generated';
 
 export type IntradayReport = components['schemas']['IntradayReport'];
+export type IntradayTrend = components['schemas']['IntradayTrend'];
 export type IntradayArchive = components['schemas']['IntradayArchive'];
 
 const path = (symbol: string) => `/api/v1/market/${encodeURIComponent(symbol)}/intraday` as const;
