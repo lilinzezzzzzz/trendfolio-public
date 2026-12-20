@@ -23,6 +23,7 @@ from .schemas.portfolio import EntryInput, HoldingsSnapshotInput
 from .schemas.research_targets import ResearchTargetInput
 from .schemas.workflow import AnalysisInput, NoteInput
 from .services.intraday import prepare_collection
+from .services.research_supplement import supplement_summary
 from .services.volume_price import VolumeRequest
 
 
@@ -77,6 +78,7 @@ async def run_command(args: argparse.Namespace, settings: Settings) -> int:
                 "reused": prepared["context_cache"]["reused"],
                 "status": prepared["material_inventory"]["status"],
                 "collection": collection,
+                "hithink": supplement_summary(prepared),
             }
         elif args.command == "targets":
             output = {"research_targets": await services.targets.list()}

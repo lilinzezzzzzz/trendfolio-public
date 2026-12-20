@@ -27,6 +27,8 @@ def write_config(directory: Path, **overrides: object) -> Path:
         allowed_hosts=["127.0.0.1", "localhost", "testserver"],
         sqlite_timeout_seconds=0.05,
     )
+    # 合成环境禁止用开发机凭据查询真实行情。
+    data["research"]["data"]["sources"]["hithink"]["enabled"] = False
     data["security"]["api_token"] = ""
     data["logging"]["directory"] = str(directory / "logs")
     data["research"]["storage"]["workflow_dir"] = str(directory / "private/workflow")

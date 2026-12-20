@@ -23,6 +23,7 @@ from app.services.market import MarketService
 from app.services.materials import MaterialService
 from app.services.portfolio import PortfolioService
 from app.services.reports import ReportService
+from app.services.research_supplement import ResearchSupplement
 from app.services.research_targets import ResearchTargetService
 from app.services.strategy import StrategyService
 from app.services.trend import TrendService
@@ -80,6 +81,10 @@ def build_workflow_data_service(
         settings=settings.research,
         materials=materials,
         archive=archive,
+        supplement=ResearchSupplement(
+            HithinkService(HithinkProvider(settings.research.data.sources.hithink), provider),
+            archive,
+        ),
         prepare_timeout=settings.material_prepare_timeout_seconds,
     )
 

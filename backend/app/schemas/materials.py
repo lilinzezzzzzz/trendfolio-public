@@ -58,6 +58,7 @@ class CollectionDiagnostic(StrictModel):
     source: str | None = None
     reused: bool | None = None
     intraday_error: str | None = None
+    hithink_errors: dict[str, str] | None = None
 
 
 class CollectionResult(StrictModel):

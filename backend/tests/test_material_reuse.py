@@ -17,14 +17,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.clock import database_time
 from app.composition import create_services
 from app.config import SHANGHAI, load_settings
-from app.errors import CollectionError, StateConflict
+from app.errors import CollectionError, DomainError, StateConflict
 from app.infrastructure.database import create_database_engine
 from app.models import DailyBar, MarketVersion, ResearchReport
+from app.providers.hithink import NetValue
 from app.providers.market import MarketDataProvider
 from app.providers.volume_price import MinuteSources
 from app.resources import get_market_provider
 from app.resources import get_settings as http_settings
-from app.schemas.market import MarketImport
+from app.schemas.market import BarInput, MarketImport
 from app.schemas.research import IndicatorContract
 from app.schemas.research_targets import ResearchTargetInput
 from app.schemas.workflow import AnalysisInput
@@ -718,3 +719,116 @@ def test_inventory_scope_revision_tracks_remove_and_restore(ready):
     after = ready.get(path).json()
     assert after["scope_revision"] != before["scope_revision"]
     assert after["collection_revisions"] == before["collection_revisions"]
+
+
+async def test_hithink_freezes_independent_receipts_and_rechecks_primary(
+    reusable, settings, monkeypatch
+) -> None:
+    services, primary = reusable
+    workflow = services.workflow
+    settings.research.data.sources.hithink.enabled = True
+    supplement = services.workflow_data.supplement
+    provider = supplement.service.provider
+    before = await workflow.prepare_context(now=MONDAY)
+    day = MONDAY.date() - timedelta(days=3)
+    recent = before["daily_evidence_summary"]["515880"]["qfq"]["recent_five"]
+    rows = [
+        BarInput.model_validate({key: row[key] for key in BarInput.model_fields}) for row in recent
+    ]
+    nav = AsyncMock(side_effect=DomainError("合成净值暂缺"))
+    daily = AsyncMock(return_value=({row.trade_date: row for row in rows}, "d" * 64, MONDAY))
+    monkeypatch.setattr(provider, "nav", nav)
+    monkeypatch.setattr(provider, "daily", daily)
+    result = await services.workflow_data.sync(now=MONDAY)
+    assert result["errors"] == []
+    assert result["diagnostics"][0]["hithink_errors"] == {"nav": "合成净值暂缺"}
+    first = await workflow.prepare_context(now=MONDAY)
+    item = first["hithink"]["515880"]
+    assert item["nav"] is None
+    assert item["comparison"]["compared_prices"] == 20
+    assert item["comparison"]["missing_hithink"]
+    assert not item["comparison"]["prices_match"]
+    assert first["context_version"] != before["context_version"]
+    assert first["market_evidence_file"] == before["market_evidence_file"]
+    assert any("合成净值暂缺" in gap["reason"] for gap in first["data_gaps"])
+    nav.side_effect = None
+    value = NetValue(nav_date=int(MONDAY.timestamp() * 1000), unit_nav="1.2", adj_nav=None)
+    nav.return_value = (value, day, "a" * 64, MONDAY)
+    await services.workflow_data.sync(now=MONDAY)
+    second = await workflow.prepare_context(now=MONDAY)
+    assert second["context_version"] != first["context_version"]
+    assert second["hithink"]["515880"]["nav"]["nav_date"] == day.isoformat()
+    assert workflow.context_bundle(first["context_version"])["hithink"]["515880"] == item
+    await services.workflow_data.sync(now=MONDAY + timedelta(minutes=5))
+    assert (await workflow.prepare_context(now=MONDAY))["context_cache"]["reused"]
+    assert nav.await_count == 2
+    daily.assert_awaited_once()
+    primary.daily.assert_not_awaited()
+    assert not (await workflow.prepare_context(now=MONDAY - timedelta(minutes=1)))["hithink"]
+    settings.research.data.sources.hithink.enabled = False
+    assert (await workflow.prepare_context(now=MONDAY))["context_version"] == before[
+        "context_version"
+    ]
+
+
+async def test_hithink_recompares_cached_sample_and_flags_failed_refresh(
+    reusable, settings, monkeypatch
+) -> None:
+    services, primary = reusable
+    settings.research.data.sources.hithink.enabled = True
+    provider = services.workflow_data.supplement.service.provider
+    current = await import_payload(services)
+    sample = {
+        row.trade_date: row
+        for row in current.bars
+        if row.adjustment == "qfq" and row.trade_date >= MONDAY.date() - timedelta(days=14)
+    }
+    nav = AsyncMock(side_effect=DomainError("合成净值缺失"))
+    daily = AsyncMock(return_value=(sample, "d" * 64, MONDAY))
+    monkeypatch.setattr(provider, "nav", nav)
+    monkeypatch.setattr(provider, "daily", daily)
+    await services.workflow_data.sync(now=MONDAY)
+    initial = await services.workflow.prepare_context(now=MONDAY)
+    assert initial["hithink"]["515880"]["comparison"]["prices_match"]
+    changed = await import_payload(services, close="2")
+    await services.market.replace_bars("515880", changed, now=MONDAY)
+    refreshed = await services.workflow.prepare_context(now=MONDAY)
+    check = refreshed["hithink"]["515880"]["comparison"]
+    assert not check["prices_match"]
+    assert len(check["price_differences"]) == 4 * len(sample)
+    assert refreshed["context_changes"]["updated_hithink"] == ["515880"]
+    daily.assert_awaited_once()
+    primary.daily.side_effect = None
+    primary.daily.return_value = changed
+    daily.side_effect = DomainError("合成补取失败")
+    await services.workflow_data.sync(now=MONDAY, force=True)
+    failed = await services.workflow.prepare_context(now=MONDAY)
+    saved = failed["hithink"]["515880"]
+    assert saved["errors"]["daily"] == "合成补取失败"
+    assert saved["daily"] == initial["hithink"]["515880"]["daily"]
+    assert saved["comparison"] == check
+    cache = settings.research.storage_path() / "hithink" / "2026-10-25" / "515880.json"
+    cache.write_text("{}")
+    damaged = await services.workflow.prepare_context(now=MONDAY)
+    assert "cache" in damaged["hithink"]["515880"]["errors"]
+    assert "comparison" not in damaged["hithink"]["515880"]
+
+
+async def test_hithink_cancelled_daily_preserves_completed_nav(
+    reusable, settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services, _ = reusable
+    settings.research.data.sources.hithink.enabled = True
+    supplement = services.workflow_data.supplement
+    provider = supplement.service.provider
+    day = MONDAY.date() - timedelta(days=3)
+    value = NetValue(nav_date=1792684800000, unit_nav="1.2", adj_nav=None)
+    nav = AsyncMock(return_value=(value, day, "a" * 64, MONDAY))
+    monkeypatch.setattr(provider, "nav", nav)
+    monkeypatch.setattr(provider, "daily", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await services.workflow_data.sync(now=MONDAY)
+    saved = supplement.read("515880", MONDAY)
+    assert saved is not None and saved.nav is not None
+    assert saved.nav.nav_date == day
+    assert saved.daily is None and "daily" in saved.errors

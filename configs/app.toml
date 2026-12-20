@@ -170,7 +170,7 @@ servers = [{ host = "103.251.85.94", port = 7709 }]
 # 每次 TCP 连接、握手和读取超时；完整采集受 daily.timeout_seconds 限制。
 timeout_seconds = 3
 
-# 同花顺接口预留配置。密钥填在本机 app.credentials.toml 的 [hithink] 分组。
+# 同花顺独立查询与研究补充证据配置。密钥填在本机 app.credentials.toml 的 [hithink] 分组。
 # 此处不存储密钥，也不改变日线、午间快照或量价采集的选源。
 [research.data.sources.hithink]
 enabled = true

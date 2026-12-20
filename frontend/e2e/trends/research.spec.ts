@@ -43,6 +43,7 @@ async function openCompletedResearch(
     archived_note_id: null,
     note_export_pending: noteExportPending,
     evidence: {
+      hithink: null,
       symbol: '515880',
       context_version: 'b'.repeat(64),
       evidence_version: 'c'.repeat(64),
