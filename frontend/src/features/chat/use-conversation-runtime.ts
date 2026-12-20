@@ -18,7 +18,7 @@ export function useConversationRuntime({
   taskSubmissionEnabled,
 }: ConversationOptions) {
   const navigate = useNavigate();
-  const task = useProjectAgentTask(id, taskScope);
+  const task = useProjectAgentTask(id, taskScope, taskSubmissionEnabled);
   const legacy = useLegacyAgentStream();
   const pending = legacy.pending || task.pending;
   // 新建页的任务结束后即可使用原生 ID 追问，不依赖历史请求成功。
@@ -85,7 +85,7 @@ export function useConversationRuntime({
     hasMessages: messages.length > 0,
     pending,
     legacyError: legacy.error,
-    stopDisabled: task.submitting || task.cancelling || !!task.task?.cancel_requested,
+    stopDisabled: !legacy.pending && !task.canCancel,
     openNativeConversation: () => {
       if (!visibleId) return;
       task.clear();

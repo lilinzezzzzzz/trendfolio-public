@@ -309,6 +309,7 @@ test('项目对话不回查其他范围的回执，清除时保留标的研究�
   });
   await page.goto(taskUrl);
   await expect(page.getByText('当前 Codex 账号或工作区无法读取原提交')).toBeVisible();
+  await expect(page.getByRole('button', { name: /再次查找|重试原提交/ })).toHaveCount(0);
   await page.getByRole('button', { name: '清除本页回执' }).click();
   await expect(page).toHaveURL(new RegExp(taskRoute + '$'));
   expect(await page.evaluate((key) => sessionStorage.getItem(key), receiptKey)).toBeNull();
@@ -630,4 +631,89 @@ test('恢复任务完成时历史首读仍在途，旧响应不会成为最终�
   }
   await expect(page.getByText('过期内容')).toHaveCount(0);
   expect(reads).toBe(2);
+});
+
+test('超过原提交重试期限后保留回查入口，不重新提交', async ({ page }) => {
+  await mockConnection(page);
+  await page.clock.install();
+  let posts = 0;
+  await page.route('**/api/v1/agent/tasks', (route) => {
+    posts++;
+    return route.abort();
+  });
+  await page.route('**/api/v1/agent/tasks?*', (route) =>
+    route.fulfill({ json: { tasks: [], next_cursor: null } }),
+  );
+  await page.goto(taskRoute);
+  await page.getByRole('textbox', { name: '消息' }).fill('合成过期任务');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  const retry = page.getByRole('button', { name: '重试原提交' });
+  await expect(retry).toBeVisible();
+  // Playwright 单次快进按 32 位有符号毫秒数处理。
+  await page.clock.fastForward(20 * 86400000);
+  await page.clock.fastForward(5 * 86400000);
+  await expect(retry).toBeVisible();
+  await page.clock.fastForward(5 * 86400000);
+  await expect(retry).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '再次查找' })).toBeVisible();
+  expect(posts).toBe(1);
+});
+
+test('暂停的任务流收到取消请求后仍可重连确认终态，不重复取消', async ({ page }) => {
+  await mockConnection(page);
+  let reads = 0;
+  let cancellations = 0;
+  await page.route(snapshotPath, (route) =>
+    route.fulfill({ json: ++reads === 1 ? running : cancelled }),
+  );
+  await page.route(eventsPath, (route) =>
+    route.fulfill({ contentType: 'application/jsonl', body: stateLine(cancelled) }),
+  );
+  await page.route(snapshotPath + '/cancel', (route) => {
+    cancellations++;
+    return route.fulfill({ json: { ...running, last_seq: 2, cancel_requested: true } });
+  });
+  await page.goto(taskUrl);
+  const reconnect = page.getByRole('button', { name: '重新连接任务' });
+  await expect(reconnect).toBeVisible();
+  const stop = page.getByRole('button', { name: '停止', exact: true });
+  await stop.evaluate((button) => {
+    if (button instanceof HTMLButtonElement) {
+      button.click();
+      button.click();
+    }
+  });
+  await expect(stop).toBeDisabled();
+  await reconnect.click();
+  await expect(page.getByText('任务已取消', { exact: true })).toBeVisible();
+  expect(cancellations).toBe(1);
+  expect(reads).toBe(2);
+});
+
+test('提交时服务端确认范围变化，刷新连接并保留回执，不向旧范围回查', async ({ page }) => {
+  let changed = false;
+  await page.route('**/api/v1/agent/connection', (route) =>
+    route.fulfill({
+      json: {
+        harness: 'codex',
+        task_scope_id: changed ? 'b'.repeat(64) : scope,
+        task_submission_enabled: true,
+      },
+    }),
+  );
+  const methods: string[] = [];
+  await page.route('**/api/v1/agent/tasks**', (route) => {
+    methods.push(route.request().method());
+    changed = true;
+    return route.fulfill({
+      status: 409,
+      json: { code: 'AGENT_TASK_SCOPE_CHANGED', message: '合成范围变化' },
+    });
+  });
+  await page.goto(taskRoute);
+  await page.getByRole('textbox', { name: '消息' }).fill('合成任务');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await expect(page.getByText('当前 Codex 账号或工作区无法读取原提交')).toBeVisible();
+  await expect(page.getByRole('button', { name: /再次查找|重试原提交/ })).toHaveCount(0);
+  expect(methods).toEqual(['POST']);
 });

@@ -73,15 +73,14 @@ function TargetResearchFlow({
   onShowMaterials: () => void;
   children: ReactNode;
 }) {
-  const flow = useTargetAgentTask(symbol, scope);
+  const flow = useTargetAgentTask(symbol, scope, enabled && maySubmit);
   const evidence = prepare.data;
   const blocked = evidence?.gaps.some((gap) => gap.blocking);
   const task = flow.task;
   const mayPrepare = enabled && !task && !flow.pending && !flow.restoring && !flow.unresolved;
 
   function returnToPreparation() {
-    flow.clear();
-    prepare.reset();
+    if (flow.clear()) prepare.reset();
   }
 
   const receiptStatus = flow.scopeChanged
@@ -97,7 +96,7 @@ function TargetResearchFlow({
         : statusLabels[task.status]
     : flow.submitting
       ? '正在确认提交回执'
-      : flow.unresolved && !flow.restoring
+      : flow.canClearReceipt
         ? receiptStatus
         : '';
 
@@ -159,22 +158,16 @@ function TargetResearchFlow({
       {task?.error_message && <Feedback tone="error" title={task.error_message} />}
       {taskIsActive(task) && (
         <div className="form-actions">
-          <Button
-            theme="outline"
-            disabled={flow.cancelling || task?.cancel_requested}
-            onClick={() => void flow.stop()}
-          >
+          <Button theme="outline" disabled={!flow.canCancel} onClick={() => void flow.stop()}>
             取消研究
           </Button>
         </div>
       )}
       {flow.unresolved && flow.restoring && <p className="meta">正在查询原任务…</p>}
-      {flow.unresolved && !flow.restoring && (
+      {flow.canClearReceipt && (
         <div className="form-actions">
-          <Button onClick={flow.lookup}>查询原任务</Button>
-          {enabled && flow.canRetry && (
-            <Button onClick={() => void flow.retry()}>重试原提交</Button>
-          )}
+          {flow.canLookup && <Button onClick={flow.lookup}>查询原任务</Button>}
+          {flow.canRetry && <Button onClick={() => void flow.retry()}>重试原提交</Button>}
           <Button theme="borderless" onClick={flow.clear}>
             关闭回执
           </Button>

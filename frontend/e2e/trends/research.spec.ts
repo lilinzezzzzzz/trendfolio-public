@@ -398,3 +398,41 @@ for (const [match, count, label] of [
     }
   });
 }
+
+test('研究回执范围已变化时只允许关闭，不回查或重试', async ({ page, request }) => {
+  const path = '/api/v1/market/515880/research';
+  const snapshot = await (await request.get(path)).json();
+  const key = 'trendfolio.agent-task.target.515880';
+  await page.addInitScript(
+    (key) =>
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({
+          task_scope_id: 'a'.repeat(64),
+          client_request_id: '22222222-2222-4222-8222-222222222222',
+        }),
+      ),
+    key,
+  );
+  await page.route('**' + path, (route) =>
+    route.fulfill({ json: { ...snapshot, agent_target_research_enabled: true } }),
+  );
+  await page.route('**/api/v1/agent/connection', (route) =>
+    route.fulfill({ json: { task_scope_id: 'b'.repeat(64), task_submission_enabled: true } }),
+  );
+  const requests: string[] = [];
+  await page.route(/\/api\/v1\/(agent\/tasks|market\/515880\/agent-research)/, (route) => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('/targets/515880');
+  const section = page.getByRole('region', { name: 'Codex 趋势研究' });
+  await expect(section.getByText('需要原 Codex 账号和工作区才能查询该回执。')).toBeVisible();
+  await expect(section.getByRole('button', { name: /查询原任务|重试原提交|取消研究/ })).toHaveCount(
+    0,
+  );
+  await section.getByRole('button', { name: '关闭回执' }).click();
+  await expect(section.getByRole('button', { name: '准备研究材料' })).toBeVisible();
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), key)).toBeNull();
+  expect(requests).toEqual([]);
+});

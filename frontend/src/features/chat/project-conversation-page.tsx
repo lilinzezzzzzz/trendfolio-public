@@ -125,7 +125,7 @@ function ProjectConversation(options: ConversationOptions) {
           {task.task?.status === 'cancelled' && <Feedback title="任务已取消" />}
           {task.task?.error_message && <Feedback tone="warning" title={task.task.error_message} />}
           {task.error && <Feedback tone="error" title={task.error} />}
-          {task.unresolved && !task.restoring && (
+          {task.canClearReceipt && (
             <>
               <Feedback
                 tone="warning"
@@ -136,7 +136,7 @@ function ProjectConversation(options: ConversationOptions) {
                 }
               />
               <div className="inline-controls">
-                {!task.scopeChanged && <Button onClick={task.lookup}>再次查找</Button>}
+                {task.canLookup && <Button onClick={task.lookup}>再次查找</Button>}
                 {task.canRetry && <Button onClick={() => void task.retry()}>重试原提交</Button>}
                 <Button onClick={task.clear}>清除本页回执</Button>
               </div>
