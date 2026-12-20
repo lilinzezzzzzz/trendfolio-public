@@ -4,7 +4,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createViteSettings, readViteDevSettings } from '../../scripts/tooling/vite-settings.mjs';
+import {
+  createViteSettings,
+  readViteDevSettings,
+} from '../../../scripts/tooling/vite-settings.mjs';
 
 const validFields = {
   host: '"127.0.0.1"',
@@ -125,6 +128,6 @@ test('默认开发配置与源码别名按脚本位置定位，并保留主机�
     },
     server,
   );
-  assert.equal(config.resolve.alias['@'], fileURLToPath(new URL('../../src', import.meta.url)));
+  assert.equal(config.resolve.alias['@'], fileURLToPath(new URL('../../../src', import.meta.url)));
   assert.deepEqual(config.server.allowedHosts, ['localhost']);
 });

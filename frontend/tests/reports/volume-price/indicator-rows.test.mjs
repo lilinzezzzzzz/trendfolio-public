@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import '../register-test-typescript.mjs';
+import '../../register-test-typescript.mjs';
 
 const { buildRecentRows, buildSessionRows } =
-  await import('../../src/reports/volume-price/indicator-rows.ts');
+  await import('../../../src/reports/volume-price/indicator-rows.ts');
 
 test('滚动指标按标准窗口排序并保留扩展窗口、缺口和原始分钟', () => {
   assert.deepEqual(buildRecentRows(), []);

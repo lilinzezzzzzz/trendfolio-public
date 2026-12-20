@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { renderReportFile } from '../../scripts/reports/volume-price/render-report.mjs';
+import { renderReportFile } from '../../../scripts/reports/volume-price/render-report.mjs';
 import {
   CONTEXT_VERSION,
   createFixtureDir,
@@ -11,7 +11,7 @@ import {
   buildEvidence,
   extractEmbeddedJson,
   prepareDirs,
-} from './fixtures.mjs';
+} from '../fixtures.mjs';
 
 test('auto-fills recentWindows and chart for intraday and midday with supplemental merge', async (context) => {
   for (const [slot, cutoff, minutes] of [

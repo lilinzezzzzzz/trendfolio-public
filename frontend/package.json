@@ -19,9 +19,9 @@
     "typecheck:only": "tsc --noEmit",
     "api:types": "node scripts/generate-api-types.mjs",
     "api:types:check": "node scripts/generate-api-types.mjs --check",
-    "test:config": "node --test tests/unit/vite-settings.test.mjs",
+    "test:config": "node --test \"tests/unit/tooling/*.test.mjs\"",
     "test:client": "node --test \"tests/unit/api/*.test.mjs\"",
-    "test:report": "node --test \"tests/reports/*.test.mjs\"",
+    "test:report": "node --test \"tests/reports/**/*.test.mjs\"",
     "test:unit": "node --test \"tests/**/*.test.mjs\"",
     "test:e2e": "node scripts/run-e2e.mjs"
   },

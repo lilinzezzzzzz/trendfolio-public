@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { validateReport } from '../../contracts/volume-price/validate.ts';
-import { readArchivedReport } from '../../src/reports/volume-price/read-archive.ts';
+import { validateReport } from '../../../contracts/volume-price/validate.ts';
+import { readArchivedReport } from '../../../src/reports/volume-price/read-archive.ts';
 
 const base = {
   symbol: '588710',

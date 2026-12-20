@@ -13,7 +13,7 @@ import {
   buildEvidence,
   extractEmbeddedJson,
   prepareDirs,
-} from './fixtures.mjs';
+} from '../fixtures.mjs';
 
 async function reportProject(context) {
   const fixture = createFixtureDir(context);
@@ -22,9 +22,13 @@ async function reportProject(context) {
   fixture.workDir = join(project, 'work');
   await prepareDirs(fixture);
   for (const directory of ['scripts/reports', 'contracts/volume-price']) {
-    await cp(new URL(`../../${directory}`, import.meta.url), join(project, 'frontend', directory), {
-      recursive: true,
-    });
+    await cp(
+      new URL(`../../../${directory}`, import.meta.url),
+      join(project, 'frontend', directory),
+      {
+        recursive: true,
+      },
+    );
   }
   return {
     ...fixture,
@@ -58,7 +62,7 @@ test('量价报告命令从前端脚本目录定位默认构建产物', async (c
 async function closeReportProject(context) {
   const fixture = await reportProject(context);
   await symlink(
-    fileURLToPath(new URL('../../../backend/', import.meta.url)),
+    fileURLToPath(new URL('../../../../backend/', import.meta.url)),
     join(fixture.project, 'backend'),
     'dir',
   );

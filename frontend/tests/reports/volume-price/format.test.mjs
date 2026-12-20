@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import '../register-test-typescript.mjs';
+import '../../register-test-typescript.mjs';
 
 const { formatCnySigned, formatCnyUnsigned, formatShares, formatPrice, formatSignedPercent } =
-  await import('../../src/reports/volume-price/format.ts');
+  await import('../../../src/reports/volume-price/format.ts');
 
 test('离线报告有符号和无符号金额共用单位边界，份额和价格保留各自精度', () => {
   for (const [value, signed, unsigned] of [

@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { applyEvidence } from '../../scripts/reports/volume-price/evidence.mjs';
-import { publishClose } from '../../scripts/reports/volume-price/publish-close.mjs';
-import { renderReportFile } from '../../scripts/reports/volume-price/render-report.mjs';
+import { applyEvidence } from '../../../scripts/reports/volume-price/evidence.mjs';
+import { publishClose } from '../../../scripts/reports/volume-price/publish-close.mjs';
+import { renderReportFile } from '../../../scripts/reports/volume-price/render-report.mjs';
 import {
   CONTEXT_VERSION,
   createFixtureDir,
@@ -16,7 +16,7 @@ import {
   buildEvidence,
   extractEmbeddedJson,
   prepareDirs,
-} from './fixtures.mjs';
+} from '../fixtures.mjs';
 
 async function closeArchive(context) {
   const fixture = createFixtureDir(context);
@@ -116,7 +116,7 @@ test('过期或缺失的指定请求不能替换新日终报告，CLI 返回失�
   assert.deepEqual(readFileSync(fixture.output), current);
   rmSync(fixture.main);
   const cli = fileURLToPath(
-    new URL('../../scripts/reports/volume-price/render-report.mjs', import.meta.url),
+    new URL('../../../scripts/reports/volume-price/render-report.mjs', import.meta.url),
   );
   assert.throws(
     () => execFileSync(process.execPath, [cli, fixture.input, fixture.output], { stdio: 'pipe' }),

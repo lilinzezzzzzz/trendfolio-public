@@ -60,7 +60,9 @@ FastAPI (127.0.0.1:8000)
 
 `api/research.ts`、`api/strategies.ts` 集中共享的业务请求、查询键与查询配置。`api/types.ts` 引用生成的 OpenAPI 类型，`api/client.ts` 统一超时、取消与错误处理。研究范围或资料变化只失效研究相关缓存，策略保存刷新对应详情和策略目录；手动重新载入先独立读取，成功后才更新详情缓存，失败保留编辑器、草稿与预览；会话切换仍取消并重置全部查询。`lib/query-client.ts` 统一查询默认策略，`lib/session-token.ts` 管理既有会话存储边界。图表配置构造与 React 展示分开，图表实例在挂载／卸载时创建和释放，均线变化更新配置。
 
-前端 `tests/unit/` 覆盖客户端、图表和开发配置，`tests/reports/` 覆盖报告生成、证据校验与发布。`test:unit` 递归运行 `tests/**/*.test.mjs`。`e2e/` 按功能拆分浏览器测试，复用 `e2e/fixtures/research-data.ts` 准备合成行情。隔离入口管理临时项目、构建、迁移和测试服务。
+前端 `tests/unit/` 覆盖客户端和图表，其中 `tooling/` 验证开发配置与 E2E 启动流程。`tests/reports/` 按报告类型组织生成、证据校验与发布测试。`test:unit` 递归运行 `tests/**/*.test.mjs`。
+
+浏览器测试按功能放在 `e2e/`。[隔离入口](../../frontend/scripts/run-e2e.mjs)调用 `scripts/e2e/` 下的模块准备临时项目、构建前端、迁移数据库、导入合成基线并运行 Playwright。基线和[合成行情](../../frontend/e2e/fixtures/research-data.ts)共用[测试标的与参考价](../../frontend/e2e/fixtures/synthetic-targets.ts)。失败时保留临时目录供排查，成功时按 `testing.keep_artifacts` 决定是否保留。
 
 Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/global.css` 汇集 Web 和量价报告共用的主题变量、基础样式、Semi 覆盖和工具类。仅 Web 入口加载 `web.css` 中的应用布局与折叠面板。组件与功能样式放在各自的 CSS Module。`frontend/src/config.ts` 管理浏览器请求及查询策略。Vite 开发服务器读取独立 TOML，生产构建和后端启动只需共享的后端配置。详见[前后端配置拆分](configuration.md#前后端配置拆分)和[第三方许可](../../frontend/THIRD_PARTY_LICENSES.md)。
 

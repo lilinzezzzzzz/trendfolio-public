@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import '../register-test-typescript.mjs';
+import '../../register-test-typescript.mjs';
 
-const { buildReportChartOption } = await import('../../src/reports/volume-price/chart-option.ts');
+const { buildReportChartOption } =
+  await import('../../../src/reports/volume-price/chart-option.ts');
 test('离线图表提示转义名称、时间和单位，区分元和点的精度与百分数', () => {
   const option = buildReportChartOption({
     series: ['A & <i>"ETF"</i>', '对照'],
