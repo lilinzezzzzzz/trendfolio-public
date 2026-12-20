@@ -4,6 +4,7 @@ import type { IntradayArchive, IntradayReport } from '@/api/intraday';
 import { DataTable } from '@/components/data-table';
 import { marketTimestamp } from '@/lib/format';
 
+import { exactQuote } from './intraday-session';
 import { fmt, pct, price, range, ratio, yi } from './intraday-format';
 import { TrendOverview } from './intraday-trend';
 import styles from './intraday.module.css';
@@ -231,8 +232,8 @@ export function Metrics({ report }: { report: IntradayReport }) {
 
 export function Quotes({ quotes, cutoff }: { quotes: IntradayArchive['quotes']; cutoff: string }) {
   const [stamp, setStamp] = useState('');
-  const time = (s: string) => s.slice(11, 19);
-  const exact = quotes.find((q) => time(q.quote_time) === cutoff + ':00');
+  const time = (s: string) => s.slice(11).split(/[+Z-]/)[0];
+  const exact = quotes.find((q) => exactQuote(q.quote_time, cutoff));
   const point = stamp ? quotes.find((q) => q.quote_time === stamp) : cutoff ? exact : quotes.at(-1);
   const first = quotes.at(0);
   const last = quotes.at(-1);

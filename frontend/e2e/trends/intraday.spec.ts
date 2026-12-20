@@ -214,3 +214,96 @@ test('日内回看显示 60 分钟四段与分侧推动，旧记录保留缺口'
   await expect(quarters).toHaveCount(0);
   await expect(push).toHaveCount(0);
 });
+
+test('首次归档未返回时获取最新分钟，盘口和本地回看跟随新结果', async ({ page }) => {
+  const symbol = '515880';
+  const day = '2026-08-10';
+  const stamp = day + 'T10:15:00+08:00';
+  await page.clock.setFixedTime(new Date(stamp));
+  const prior: components['schemas']['IntradayReport'] = {
+    symbol,
+    trade_date: day,
+    source: '模拟分钟',
+    status: 'ready',
+    gaps: [],
+    evidence_mode: '事后重建',
+    context_version: 'old',
+    request_id: 'old-id',
+    generated_at: stamp,
+    cutoff: '10:00',
+    windows: {},
+    motion: [],
+    flows: [],
+    phases: [],
+    profiles: [],
+  };
+
+  const report = { ...prior, cutoff: '10:15' };
+  let release: () => void = () => {};
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  await page.route('**/market/515880/intraday?*', async (route) => {
+    const date = new URL(route.request().url()).searchParams.get('trade_date');
+    const archive = { symbol, trade_date: date, gaps: [], quotes: [] };
+    if (date !== day) return route.fulfill({ json: { ...archive, reports: [] } });
+    if (++reads === 1) {
+      await blocked;
+      return route.fulfill({ json: { ...archive, reports: [prior] } });
+    }
+    return route.fulfill({
+      json: {
+        ...archive,
+        reports: [report],
+        quotes: [
+          {
+            symbol,
+            source: '模拟',
+            quote_time: stamp,
+            fetched_at: stamp,
+            price: 1.234,
+            bids: [],
+            asks: [],
+            iopv: null,
+            premium_pct: null,
+            order_book_imbalance_pct: null,
+            bid_total_lots: null,
+            ask_total_lots: null,
+          },
+        ],
+      },
+    });
+  });
+  let finishRefresh: () => void = () => {};
+  const refreshing = new Promise<void>((resolve) => {
+    finishRefresh = resolve;
+  });
+  const refreshes: boolean[] = [];
+  await page.route('**/market/515880/intraday/collect', async (route) => {
+    const input = route.request().postDataJSON();
+    expect(input.cutoff).toBeNull();
+    refreshes.push(input.refresh);
+    if (input.refresh) await refreshing;
+    return route.fulfill({ json: report });
+  });
+  await page.goto('/targets/' + symbol);
+  await page.getByText('盘中量价与历史回看', { exact: true }).click();
+  await page.getByRole('button', { name: '今天', exact: true }).click();
+  await expect.poll(() => reads).toBe(1);
+  try {
+    await page.getByRole('button', { name: '获取最新分钟' }).click();
+    await expect(page.getByLabel(/本地回看/)).toContainText('10:15');
+  } finally {
+    release();
+  }
+  await expect(page.getByText('市价 1.234 元')).toBeVisible();
+  await page.getByRole('button', { name: '重新采集', exact: true }).click();
+  await expect.poll(() => refreshes).toEqual([false, true]);
+  await page.getByLabel('截止分钟').fill('10:20');
+  finishRefresh();
+  await expect.poll(() => reads).toBe(3);
+  await expect(page.getByText(/10:20:00 无快照/)).toBeVisible();
+  await expect(page.getByText('市价 1.234 元')).toHaveCount(0);
+  await expect(page.getByText(/该时点暂无本地指标/)).toBeVisible();
+});
