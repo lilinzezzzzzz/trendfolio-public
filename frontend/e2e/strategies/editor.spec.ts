@@ -13,6 +13,15 @@ test('从内置策略复制 Markdown，保存修订、导出历史并归档恢�
   await page.getByRole('link', { name: '日线趋势分类' }).click();
   await expect(page.getByRole('heading', { name: '日线趋势分类', exact: true })).toHaveCount(1);
   await expect(page.getByRole('textbox', { name: 'Markdown 正文' })).toBeVisible();
+  const actions = page
+    .locator('.form-actions')
+    .filter({ has: page.getByRole('button', { name: '保存策略' }) });
+  await expect(actions).toHaveCSS('display', 'flex');
+  await expect(actions).toHaveCSS('justify-content', 'flex-end');
+  await expect(page.locator('.content-tabs .semi-tabs-content')).toHaveCSS(
+    'padding-block-start',
+    '16px',
+  );
   const name = page.getByRole('textbox', { name: '名称', exact: true });
   const description = page.getByRole('textbox', { name: '描述', exact: true });
   await expect(name).toHaveJSProperty('readOnly', true);

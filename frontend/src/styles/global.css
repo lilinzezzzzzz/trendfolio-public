@@ -1,5 +1,4 @@
 /* Web 与离线量价报告共用。页面样式由各自入口加载。 */
 @import './tokens.css';
 @import './base.css';
-@import './semi.css';
 @import './utilities.css';

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type TestInfo } from '@playwright/test';
@@ -14,9 +14,25 @@ async function buildReportProject(testInfo: TestInfo) {
   execFileSync('pnpm', ['run', 'build:report', '--outDir', join(root, 'dist-report')], {
     stdio: 'pipe',
   });
+  // 独立检查已发布的静态文件名，不从产物定义生成期望值。
+  expect(await readdir(join(root, 'dist-report'))).toEqual(
+    expect.arrayContaining(['volume-price-report.css', 'volume-price-report.iife.js']),
+  );
   const css = await readFile(join(root, 'dist-report/volume-price-report.css'), 'utf8');
   expect(css).toContain('--tf-surface');
   expect(css).not.toMatch(/\.app-shell\b|\.app-sidebar\b|--app-gutter|\.not-found-card\b/);
+  expect(css).not.toMatch(
+    /\.(?:page-toolbar|form-fields|form-actions|inline-controls|recovery-actions|row-actions|content-tabs|table-link|is-spinning)\b/,
+  );
+  for (const name of [
+    'surface-card',
+    'section-heading',
+    'cell-nowrap',
+    'tone-up',
+    'tone-down',
+    'tone-flat',
+  ])
+    expect(css).toContain('.' + name);
   return { root, scripts };
 }
 
@@ -55,6 +71,11 @@ test('真实离线报告兼容手填图表，损坏的历史 JSON 显示可读�
     await expect(page.getByText('合成摘要')).toBeVisible();
     await expect(page.locator('canvas').first()).toBeVisible();
     const html = await readFile(output, 'utf8');
+    const linked = mode === 'linked';
+    await expect(page.locator('link[rel="stylesheet"]')).toHaveCount(linked ? 1 : 0);
+    await expect(page.locator('script[src]')).toHaveCount(linked ? 1 : 0);
+    await expect(page.locator('.content-section').first()).toHaveCSS('display', 'grid');
+    await expect(page.locator('.section-heading').first()).toHaveCSS('display', 'flex');
     const archived = {
       ...data,
       evidenceMatched: false,
@@ -163,6 +184,7 @@ test('午间和日终报告保留不同的指标、资金流、两融和证据�
     },
   });
   await expect(page.getByText('1.23 元', { exact: true })).toBeVisible();
+  await expect(page.getByText('1.23 元', { exact: true })).toHaveCSS('color', 'rgb(212, 56, 56)');
   await expect(page.getByText(/早盘连续半场.*已累计 120 分钟/)).toBeVisible();
   const recent = page.getByRole('region', { name: '连续半场滚动量价指标' });
   await expect(recent).toHaveCSS('overflow-x', 'auto');

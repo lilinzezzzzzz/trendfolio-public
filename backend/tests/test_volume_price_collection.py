@@ -70,6 +70,7 @@ def test_frozen_rules_match_instrument_and_slot(symbol, index_code, changes, slo
     texts = {name: (root / name).read_text() for name in expected}
     for name in (
         "frontend/scripts/reports/volume-price/render-report.mjs",
+        "frontend/scripts/reports/volume-price/artifacts.ts",
         "frontend/scripts/reports/volume-price/evidence.mjs",
         "frontend/scripts/reports/volume-price/chart.mjs",
         "frontend/contracts/volume-price/checks.ts",
@@ -97,6 +98,7 @@ def test_report_source_changes_only_template_version(tmp_path, monkeypatch, slot
         "frontend/scripts/reports/volume-price/publish-close.mjs",
         "frontend/src/reports/volume-price/read-archive.ts",
         "frontend/src/reports/volume-price/main.tsx",
+        "frontend/src/reports/volume-price/volume-price-report.module.css",
     ):
         path = tmp_path / name
         assert path.is_file()

@@ -5,6 +5,7 @@ import { cp, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { reportArtifacts } from '../../../scripts/reports/volume-price/artifacts.ts';
 
 import {
   CONTEXT_VERSION,
@@ -18,7 +19,7 @@ import {
 async function reportProject(context) {
   const fixture = createFixtureDir(context);
   const project = join(fixture.dir, 'nested', 'repo');
-  fixture.distDir = join(project, 'frontend', 'dist-report');
+  fixture.distDir = join(project, 'frontend', reportArtifacts.directory);
   fixture.workDir = join(project, 'work');
   await prepareDirs(fixture);
   for (const directory of ['scripts/reports', 'contracts/volume-price']) {

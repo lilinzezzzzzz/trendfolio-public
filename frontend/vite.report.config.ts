@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { reportArtifacts } from './scripts/reports/volume-price/artifacts.ts';
 
 export default defineConfig({
   envDir: false,
@@ -15,7 +16,7 @@ export default defineConfig({
     'process.env.NODE_ENV': JSON.stringify('production'),
   },
   build: {
-    outDir: 'dist-report',
+    outDir: reportArtifacts.directory,
     emptyOutDir: true,
     cssCodeSplit: false,
     assetsInlineLimit: Number.MAX_SAFE_INTEGER,
@@ -23,8 +24,8 @@ export default defineConfig({
       entry: fileURLToPath(new URL('./src/reports/volume-price/main.tsx', import.meta.url)),
       name: 'TrendfolioVolumePriceReport',
       formats: ['iife'],
-      fileName: () => 'volume-price-report.iife.js',
-      cssFileName: 'volume-price-report',
+      fileName: () => reportArtifacts.script,
+      cssFileName: reportArtifacts.cssBase,
     },
   },
 });

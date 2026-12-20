@@ -15,6 +15,7 @@ RULES = PROJECT_ROOT / "strategies/volume-price"
 # 使用项目相对路径，快照内的键与实际来源一致。只纳入决定报告内容的前端依赖。
 TEMPLATE_SOURCES = (
     "frontend/scripts/reports/volume-price/render-report.mjs",
+    "frontend/scripts/reports/volume-price/artifacts.ts",
     "frontend/scripts/reports/volume-price/chart.mjs",
     "frontend/scripts/reports/volume-price/evidence.mjs",
     "frontend/contracts/volume-price/checks.ts",

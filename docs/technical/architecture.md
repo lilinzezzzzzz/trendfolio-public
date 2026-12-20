@@ -64,7 +64,7 @@ FastAPI (127.0.0.1:8000)
 
 浏览器测试按功能放在 `e2e/`。[隔离入口](../../frontend/scripts/run-e2e.mjs)调用 `scripts/e2e/` 下的模块准备临时项目、构建前端、迁移数据库、导入合成基线并运行 Playwright。基线和[合成行情](../../frontend/e2e/fixtures/research-data.ts)共用[测试标的与参考价](../../frontend/e2e/fixtures/synthetic-targets.ts)。失败时保留临时目录供排查，成功时按 `testing.keep_artifacts` 决定是否保留。
 
-Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/global.css` 汇集 Web 和量价报告共用的主题变量、基础样式、Semi 覆盖和工具类。仅 Web 入口加载 `web.css` 中的应用布局与折叠面板。组件与功能样式放在各自的 CSS Module。`frontend/src/config.ts` 管理浏览器请求及查询策略。Vite 开发服务器读取独立 TOML，生产构建和后端启动只需共享的后端配置。详见[前后端配置拆分](configuration.md#前后端配置拆分)和[第三方许可](../../frontend/THIRD_PARTY_LICENSES.md)。
+Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/global.css` 汇集 Web 和量价报告共用的主题变量、基础样式和工具类。仅 Web 入口通过 `web.css` 加载应用布局、折叠面板、表单操作和 Semi 控件覆盖。组件与功能样式放在各自的 CSS Module。`frontend/src/config.ts` 管理浏览器请求及查询策略。Vite 开发服务器读取独立 TOML，生产构建和后端启动只需共享的后端配置。详见[前后端配置拆分](configuration.md#前后端配置拆分)和[第三方许可](../../frontend/THIRD_PARTY_LICENSES.md)。
 
 重新构建后，已打开的标签页可能仍引用旧资源。HTML 使用 `Cache-Control: no-cache`。页面模块加载失败时，[页面恢复逻辑](../../frontend/src/lib/page-recovery.ts)核对最新入口，确认版本变化后，在同一会话内对同一新版入口最多自动刷新一次并保留地址。未能自动恢复时，错误页提供手动重新加载入口。
 
@@ -72,7 +72,7 @@ Semi Design 组件模块随导入加载各自样式。`frontend/src/styles/globa
 
 离线报告源码位于 `frontend/src/reports/`，独立于 Web 应用的功能路由。`strategies/` 维护研究方法和 Markdown 输出约定。`frontend/scripts/reports/` 下的两个 Node 入口负责生成 HTML，均以脚本所在位置定位资源，以调用者的工作目录解析输入和输出参数。
 
-- [量价入口](../../frontend/scripts/reports/volume-price/render-report.mjs)在读取证据前和补齐后分别执行[发布校验](../../frontend/contracts/volume-price/validate.ts)。入口先[核对主证据及附件](../../frontend/scripts/reports/volume-price/evidence.mjs)，再按[指数对照策略](../../frontend/scripts/reports/volume-price/chart.mjs)准备图表。页面由 [React 报告](../../frontend/src/reports/volume-price/main.tsx)渲染，使用 `frontend/dist-report/` 的样式和脚本，支持相对路径外链及 `--inline` 单文件模式。[量价命令和输入](../../strategies/volume-price/templates/output.md#生成-html-报告)
+- [量价入口](../../frontend/scripts/reports/volume-price/render-report.mjs)在读取证据前和补齐后分别执行[发布校验](../../frontend/contracts/volume-price/validate.ts)。入口先[核对主证据及附件](../../frontend/scripts/reports/volume-price/evidence.mjs)，再按[指数对照策略](../../frontend/scripts/reports/volume-price/chart.mjs)准备图表。页面由 [React 报告](../../frontend/src/reports/volume-price/main.tsx)渲染，使用 `frontend/dist-report/` 的样式和脚本，Vite 和生成入口共用[产物定义](../../frontend/scripts/reports/volume-price/artifacts.ts)，支持相对路径外链及 `--inline` 单文件模式。[量价命令和输入](../../strategies/volume-price/templates/output.md#生成-html-报告)
 - 发布入口和浏览器共用[量价字段契约](../../frontend/contracts/volume-price/schema.ts)，TypeScript 类型由字段规则推导。[历史读取模块](../../frontend/src/reports/volume-price/read-archive.ts)只清理读取副本中的空区块和异常来源，对超出新报告上限的有效指标卡保留展示并提示。独立复制量价 CLI 时，需保持 `frontend/scripts/reports/` 和 `frontend/contracts/volume-price/` 的相对位置。
 - [趋势入口](../../frontend/scripts/reports/trend-forecast/render-report.mjs)校验预测或复核数据，将[静态页面](../../frontend/src/reports/trend-forecast/report.html)、样式和浏览器脚本合并为离线 HTML。[趋势命令和输入](../../strategies/trend-forecast/templates/output.md#生成与留档)
 - [共用写入模块](../../frontend/scripts/reports/write-report.mjs)在目标目录生成临时 HTML。盘中、午间、趋势报告和未绑定主证据的手填报告只创建新文件。

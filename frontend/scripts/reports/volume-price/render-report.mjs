@@ -3,11 +3,14 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { writeReport } from '../write-report.mjs';
+import { reportArtifacts } from './artifacts.ts';
 import { applyEvidence } from './evidence.mjs';
 import { publishClose } from './publish-close.mjs';
 import { validateReport } from '../../../contracts/volume-price/validate.ts';
 
-const distReportDir = fileURLToPath(new URL('../../../dist-report/', import.meta.url));
+const distReportDir = fileURLToPath(
+  new URL(`../../../${reportArtifacts.directory}/`, import.meta.url),
+);
 
 function toRelativeHref(fromDir, targetFile) {
   const rel = relative(fromDir, targetFile)
@@ -31,8 +34,8 @@ async function writeReactOfflineReport(
   publication,
   { distDir = distReportDir, inline = false } = {},
 ) {
-  const cssFile = join(distDir, 'volume-price-report.css');
-  const scriptFile = join(distDir, 'volume-price-report.iife.js');
+  const cssFile = join(distDir, reportArtifacts.stylesheet);
+  const scriptFile = join(distDir, reportArtifacts.script);
 
   let styleBlock;
   let scriptBlock;
@@ -57,7 +60,7 @@ async function writeReactOfflineReport(
   } catch (error) {
     if (error.code === 'ENOENT') {
       throw new Error(
-        '未找到前端离线报告产物 frontend/dist-report/，请先执行 make build 或 pnpm --dir frontend build:report。',
+        `未找到前端离线报告产物 frontend/${reportArtifacts.directory}/，请先执行 make build 或 pnpm --dir frontend build:report。`,
         { cause: error },
       );
     }
