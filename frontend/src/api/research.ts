@@ -1,7 +1,6 @@
-import { queryOptions, type QueryClient } from '@tanstack/react-query';
+import { queryOptions } from '@tanstack/react-query';
 
 import { requestJSON } from '@/api/client';
-import { requestAgentTask } from '@/api/agent';
 import type {
   MaterialInventory,
   MaterialUpdateResult,
@@ -13,47 +12,12 @@ import type {
   SyncRun,
   TrendForecast,
 } from '@/api/types';
-import type { components } from '@/types/api.generated';
-
-export type TargetResearchEvidence = components['schemas']['TargetResearchEvidence'];
-export type TargetResearchSubmission = components['schemas']['TargetResearchSubmission'];
-export type TargetResearchResult = components['schemas']['TargetResearchResult'];
-type TargetResearchArchiveReceipt = components['schemas']['TargetResearchArchiveReceipt'];
-
-const targetResearchPath = (symbol: string) =>
-  `/api/v1/market/${encodeURIComponent(symbol)}/agent-research` as const;
-const targetResearchTaskPath = (symbol: string, taskId: string) =>
-  `${targetResearchPath(symbol)}/tasks/${encodeURIComponent(taskId)}` as const;
-
-export const prepareTargetResearch = (symbol: string) =>
-  requestJSON<TargetResearchEvidence>(`${targetResearchPath(symbol)}/prepare`, { method: 'POST' });
-
-export const submitTargetResearch = (
-  symbol: string,
-  input: TargetResearchSubmission,
-  signal: AbortSignal,
-) =>
-  requestAgentTask(`${targetResearchPath(symbol)}/tasks`, input, {
-    method: 'POST',
-    body: input,
-    signal,
-  });
-
-export const readTargetResearch = (symbol: string, taskId: string, signal: AbortSignal) =>
-  requestJSON<TargetResearchResult>(`${targetResearchTaskPath(symbol, taskId)}/result`, { signal });
-
-export const archiveTargetResearch = (symbol: string, taskId: string, repairExport = false) =>
-  requestJSON<TargetResearchArchiveReceipt>(
-    `${targetResearchTaskPath(symbol, taskId)}/archive${repairExport ? '?repair_export=true' : ''}`,
-    { method: 'POST' },
-  );
 
 export const researchKeys = {
   targets: ['research-targets'] as const,
   materials: ['market-materials'] as const,
   snapshots: ['market-research'] as const,
   snapshot: (symbol: string) => ['market-research', symbol] as const,
-  syncRuns: ['sync-runs'] as const,
   syncRunsFor: (symbol: string) => ['sync-runs', symbol] as const,
 };
 
@@ -102,14 +66,3 @@ export const generateForecast = (symbol: string, revision: string) =>
     `/api/v1/market/${encodeURIComponent(symbol)}/forecast?expected_revision=${encodeURIComponent(revision)}`,
     { cache: 'no-store' },
   );
-
-export async function invalidateResearchData(cache: QueryClient) {
-  await Promise.all(
-    [
-      researchKeys.targets,
-      researchKeys.materials,
-      researchKeys.snapshots,
-      researchKeys.syncRuns,
-    ].map((queryKey) => cache.invalidateQueries({ queryKey })),
-  );
-}

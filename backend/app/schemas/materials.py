@@ -29,7 +29,7 @@ class MaterialStatus(StrictModel):
     qfq: SeriesSummary
 
 
-class MaterialInventory(StrictModel):
+class CachedMaterialInventory(StrictModel):
     evidence_revision: str
     assessment_revision: str
     checked_at: str
@@ -38,6 +38,11 @@ class MaterialInventory(StrictModel):
     calendar_warning: str | None
     status: Literal["ready", "needs_data"]
     materials: list[MaterialStatus]
+
+
+class MaterialInventory(CachedMaterialInventory):
+    scope_revision: str
+    collection_revisions: dict[str, str]
 
 
 class PrepareMaterialInput(StrictModel):

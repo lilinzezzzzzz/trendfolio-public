@@ -1,4 +1,4 @@
-import type { VolumePriceReportData } from './types';
+import type { VolumePriceReportData } from '../../../contracts/volume-price/schema';
 import styles from './volume-price-report.module.css';
 
 export function ReportFooter({ data }: { data: VolumePriceReportData }) {

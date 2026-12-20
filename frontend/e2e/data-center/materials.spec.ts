@@ -173,6 +173,20 @@ test('列表逐标的更新，详情更新复用有效行情并保留来源', as
 
 test('详情页发起更新后切换标的，旧请求完成不误报为当前标的回执', async ({ page, request }) => {
   const inventory = await (await request.get('/api/v1/workflow/materials')).json();
+  const reads: string[] = [];
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname;
+    if (
+      req.method() === 'GET' &&
+      [
+        '/api/v1/research-targets',
+        '/api/v1/workflow/materials',
+        '/api/v1/market/515880/research',
+        '/api/v1/market/588170/research',
+      ].includes(path)
+    )
+      reads.push(path);
+  });
   expect(inventory.materials).toContainEqual(
     expect.objectContaining({ symbol: '515880', analysis_ready: true }),
   );
@@ -202,6 +216,9 @@ test('详情页发起更新后切换标的，旧请求完成不误报为当前�
 
   try {
     await page.goto('/targets/515880');
+    await expect(page.getByText(/前复权日线截至 \d{4}-/)).toBeVisible();
+    const trend = page.getByRole('region', { name: '当前趋势状态' });
+    await expect(trend).toBeVisible();
     await expect(
       page.getByRole('heading', { name: '515880 · 合成通信测试ETF', exact: true }),
     ).toBeVisible();
@@ -216,6 +233,8 @@ test('详情页发起更新后切换标的，旧请求完成不误报为当前�
     await expect(
       page.getByRole('heading', { name: '588170 · 合成半导体测试ETF', exact: true }),
     ).toBeVisible();
+    await expect(trend).toBeVisible();
+    reads.length = 0;
 
     const prepared = page.waitForResponse((response) =>
       response.url().endsWith('/workflow/materials/prepare'),
@@ -224,6 +243,12 @@ test('详情页发起更新后切换标的，旧请求完成不误报为当前�
     expect((await prepared).status()).toBe(200);
     await expect(update).toBeEnabled();
     await expect(page.getByText('已复用本地有效行情')).toHaveCount(0);
+    expect(reads).toEqual([]);
+    const refreshed = page.waitForResponse('**/api/v1/market/515880/research');
+    await page.getByRole('combobox', { name: '研究标的', exact: true }).click();
+    await page.getByRole('option', { name: /^515880/ }).click();
+    expect((await refreshed).status()).toBe(200);
+    expect(reads).toEqual(['/api/v1/market/515880/research']);
   } finally {
     releasePrepare?.();
     await page.unroute('**/api/v1/workflow/materials/prepare');
@@ -280,4 +305,73 @@ test('列表更新失败按行反馈，详情保留本地行情并支持手动�
   await expect(
     page.getByRole('alert').filter({ hasText: 'synthetic-request-failure' }),
   ).toHaveCount(0);
+});
+
+test('观察列表增删后，重新打开已有标的会回读包含新范围的趋势版本', async ({ page, request }) => {
+  const extra = '650409';
+  const path = '**/api/v1/market/515880/research';
+  const home = page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: '标的中心' });
+  async function openSnapshot() {
+    const response = page.waitForResponse(path);
+    await page.getByRole('link', { name: /515880.*合成通信测试ETF/ }).click();
+    const snapshot = await (await response).json();
+    await expect(page.getByRole('region', { name: '当前趋势状态' })).toBeVisible();
+    expect(snapshot.revision).toMatch(/^[a-f0-9]{64}$/);
+    return snapshot.revision;
+  }
+  await page.goto('/');
+  const before = await openSnapshot();
+  await home.click();
+  try {
+    await page.getByRole('button', { name: '添加 ETF', exact: true }).click();
+    const add = page.getByRole('dialog', { name: '添加 ETF' });
+    await add.getByLabel('ETF代码').fill(extra);
+    await add.getByLabel('标的名称').fill('合成范围测试');
+    await add.getByRole('button', { name: '确认添加' }).click();
+    await expect(add).toBeHidden();
+    const added = await openSnapshot();
+    expect(added).not.toBe(before);
+    await home.click();
+    await page.getByRole('button', { name: '移出 ' + extra }).click();
+    const remove = page.getByRole('dialog', { name: '移出观察列表' });
+    await remove.getByRole('button', { name: '确认移出' }).click();
+    await expect(remove).toBeHidden();
+    expect(await openSnapshot()).not.toBe(added);
+  } finally {
+    await request.delete('/api/v1/research-targets/' + extra);
+  }
+});
+
+test('其他入口增删观察标的后更新当前行情，重新进入另一标的时使用最新范围版本', async ({
+  page,
+  request,
+}) => {
+  const extra = '650408';
+  const path = '**/api/v1/market/588170/research';
+  const initial = page.waitForResponse(path);
+  await page.goto('/targets/588170');
+  const before = await (await initial).json();
+  const picker = page.getByRole('combobox', { name: '研究标的', exact: true });
+  await picker.click();
+  await page.getByRole('option', { name: /^515880/ }).click();
+  await expect(page.getByText(/前复权日线截至 \d{4}-/)).toBeVisible();
+  await expect(page.getByRole('region', { name: '当前趋势状态' })).toBeVisible();
+  const created = await request.post('/api/v1/research-targets', {
+    data: { symbol: extra, name: '合成临时标的' },
+  });
+  expect(created.ok()).toBe(true);
+  expect((await request.delete('/api/v1/research-targets/' + extra)).ok()).toBe(true);
+  const prepared = page.waitForResponse('**/api/v1/workflow/materials/prepare');
+  const update = page.getByRole('button', { name: '更新行情', exact: true });
+  await update.click();
+  expect((await prepared).ok()).toBe(true);
+  await expect(update).toBeEnabled();
+  const refreshed = page.waitForResponse(path);
+  await picker.click();
+  await page.getByRole('option', { name: /^588170/ }).click();
+  const after = await (await refreshed).json();
+  expect(after.revision).toMatch(/^[a-f0-9]{64}$/);
+  expect(after.revision).not.toBe(before.revision);
 });

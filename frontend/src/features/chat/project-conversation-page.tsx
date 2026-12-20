@@ -1,25 +1,11 @@
-import {
-  AssistantRuntimeProvider,
-  MessagePrimitive,
-  ThreadPrimitive,
-  useAuiState,
-  useExternalStoreRuntime,
-} from '@assistant-ui/react';
-import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown';
+import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react';
 import { IconComment } from '@douyinfe/semi-icons';
 import { Button, Select } from '@douyinfe/semi-ui';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import remarkGfm from 'remark-gfm';
+import { useQuery } from '@tanstack/react-query';
+import { useId } from 'react';
+import { Link, useParams } from 'react-router-dom';
 
-import {
-  agentConnection,
-  agentConversationsKey,
-  readAgentConversation,
-  streamAgentMessage,
-  type AgentMessage,
-} from '@/api/agent';
+import { agentConnection } from '@/api/agent/connection';
 import { AddButton } from '@/components/add-button';
 import { CodexAppLink } from '@/components/codex-app-link';
 import { Feedback } from '@/components/feedback-message';
@@ -27,197 +13,29 @@ import { codexNavigationItem } from '@/components/layout/navigation';
 import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { EmptyState, Failure, Loading } from '@/components/query-state';
 import { RefreshButton } from '@/components/refresh-button';
-import { ProjectChatComposer } from '@/features/chat/project-chat-composer';
-import { useProjectAgentTask } from '@/features/chat/use-project-agent-task';
-import { statusToast } from '@/lib/status-toast';
+import { ConversationMessage } from './conversation-message';
+import { useConversationWidth, widthOptions } from './conversation-preferences';
+import { ProjectChatComposer } from './project-chat-composer';
+import { useConversationRuntime, type ConversationOptions } from './use-conversation-runtime';
 import styles from './chat-page.module.css';
 
-const widthOptions = (
-  [
-    { value: 'narrow', label: '窄' },
-    { value: 'standard', label: '标准' },
-    { value: 'full', label: '铺满' },
-  ] as const
-).map((option) => ({ ...option, showTick: false }));
-type ConversationWidth = (typeof widthOptions)[number]['value'];
-const conversationWidthKey = 'trendfolio.conversation-width';
-
-function isConversationWidth(value: unknown): value is ConversationWidth {
-  return widthOptions.some((option) => option.value === value);
-}
-
-function readConversationWidth(): ConversationWidth {
-  try {
-    const saved = localStorage.getItem(conversationWidthKey);
-    if (isConversationWidth(saved)) return saved;
-  } catch {
-    // 浏览器存储受限时使用默认宽度。
-  }
-  return 'standard';
-}
-
-function ConversationMarkdown() {
-  const footnotePrefix = `chat-${useId()}-`;
-
-  return (
-    <MarkdownTextPrimitive
-      className={styles.markdown}
-      skipHtml
-      smooth={false}
-      defer
-      remarkPlugins={[remarkGfm]}
-      remarkRehypeOptions={{ clobberPrefix: footnotePrefix }}
-      components={{
-        h1: ({ children }) => <h2>{children}</h2>,
-        img: ({ alt }) => <span>{alt}</span>,
-        table: ({ children }) => (
-          <div className={styles.markdownTable} role="region" aria-label="消息表格" tabIndex={0}>
-            <table>{children}</table>
-          </div>
-        ),
-      }}
-    />
-  );
-}
-
-function ConversationMessage() {
-  const isUser = useAuiState((state) => state.message.role === 'user');
-
-  return (
-    <MessagePrimitive.Root className={`${styles.message} ${isUser ? styles.user : ''}`}>
-      <strong className={styles.roleLabel}>{isUser ? '你' : 'Codex'}</strong>
-      <MessagePrimitive.Parts components={{ Text: ConversationMarkdown }} />
-    </MessagePrimitive.Root>
-  );
-}
-
-function ProjectConversation({
-  id,
-  taskScope,
-  taskSubmissionEnabled,
-}: {
-  id?: string;
-  taskScope: string | null;
-  taskSubmissionEnabled: boolean;
-}) {
-  const navigate = useNavigate();
-  const cache = useQueryClient();
-  const [width, setWidth] = useState(readConversationWidth);
+function ProjectConversation(options: ConversationOptions) {
+  const { id } = options;
+  const { width, changeWidth } = useConversationWidth();
   const widthLabelId = useId();
-  const [legacyPending, setLegacyPending] = useState(false);
-  const [error, setError] = useState('');
-  const [streamMessages, setStreamMessages] = useState<AgentMessage[]>([]);
-  const request = useRef<AbortController | null>(null);
-  const mounted = useRef(false);
-  const task = useProjectAgentTask(id, taskScope);
-  const pending = legacyPending || task.pending;
-  const nativeId = id ?? (!task.pending ? (task.task?.conversation_id ?? undefined) : undefined);
-  const history = useInfiniteQuery({
-    queryKey: ['agent-conversation', nativeId, taskScope],
-    queryFn: ({ pageParam, signal }) => readAgentConversation(nativeId ?? '', pageParam, signal),
-    initialPageParam: null as string | null,
-    getNextPageParam: (page) => page.next_cursor,
-    enabled: !!nativeId,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: pending ? false : 'always',
-    retry: false,
-  });
-  const title = history.data?.pages[0]?.conversation.title ?? (id ? 'Codex 会话' : '新建对话');
-  const lastTurn = history.data?.pages[0]?.last_turn_status;
-  const pages = history.data?.pages;
-  const liveMessages = legacyPending || !task.task ? streamMessages : task.preview;
-  const messages = useMemo(() => {
-    const saved =
-      pages
-        ?.slice()
-        .reverse()
-        .flatMap((page) => page.messages) ?? [];
-    const savedIds = new Set(saved.map((message) => message.id));
-    return [...saved, ...liveMessages.filter((message) => !savedIds.has(message.id))];
-  }, [pages, liveMessages]);
-  const sendDisabled = (!!id && !history.data) || task.unresolved || task.restoring;
-  const visibleId = history.data ? nativeId : undefined;
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  async function send(text: string) {
-    const message = text.trim();
-    if (pending || sendDisabled || request.current || !message) return;
-    const composer = runtime.thread.composer;
-    const clearSentDraft = () => {
-      if (mounted.current && composer.getState().text === text) composer.setText('');
-    };
-    if (taskSubmissionEnabled) {
-      if (await task.submit(message, nativeId)) clearSentDraft();
-      return;
-    }
-    const controller = new AbortController();
-    request.current = controller;
-    setLegacyPending(true);
-    setError('');
-    setStreamMessages([]);
-    try {
-      const conversationId = await streamAgentMessage(
-        { message, conversation_id: nativeId },
-        controller.signal,
-        (event) => {
-          if (!mounted.current) return;
-          setStreamMessages((current) => {
-            const messageId = event.type === 'message' ? event.message.id : event.message_id;
-            const index = current.findIndex((entry) => entry.id === messageId);
-            const update: AgentMessage =
-              event.type === 'message'
-                ? event.message
-                : {
-                    id: messageId,
-                    role: 'assistant',
-                    text: (current[index]?.text ?? '') + event.text,
-                  };
-            if (index < 0) return [...current, update];
-            const next = current.slice();
-            next[index] = update;
-            return next;
-          });
-        },
-      );
-      clearSentDraft();
-      if (!id && mounted.current) {
-        void navigate(`/chat/conversations/${encodeURIComponent(conversationId)}`, {
-          replace: true,
-        });
-      }
-    } catch (problem) {
-      if (mounted.current && !controller.signal.aborted) {
-        setError(problem instanceof Error ? problem.message : 'Codex 回复失败。');
-      }
-    } finally {
-      request.current = null;
-      if (mounted.current) setLegacyPending(false);
-      if (nativeId) void cache.invalidateQueries({ queryKey: ['agent-conversation', nativeId] });
-      void cache.invalidateQueries({ queryKey: agentConversationsKey });
-    }
-  }
-
-  const runtime = useExternalStoreRuntime({
-    messages,
-    convertMessage: ({ id: messageId, role, text }) => ({ id: messageId, role, content: text }),
-    isRunning: pending,
-    isSendDisabled: sendDisabled,
-    onNew: ({ content }) => {
-      const part = content[0];
-      return part?.type === 'text' ? send(part.text) : Promise.resolve();
-    },
-    onCancel: () => {
-      if (!legacyPending) return task.stop();
-      request.current?.abort();
-      statusToast.info('已请求停止回复。');
-      return Promise.resolve();
-    },
-  });
+  const {
+    runtime,
+    task,
+    history,
+    title,
+    lastTurn,
+    visibleId,
+    hasMessages,
+    pending,
+    legacyError,
+    stopDisabled,
+    openNativeConversation,
+  } = useConversationRuntime(options);
 
   return (
     <div className={styles.projectConversation}>
@@ -233,15 +51,7 @@ function ProjectConversation({
             className={styles.widthSelect}
             optionList={widthOptions}
             value={width}
-            onChange={(value) => {
-              if (!isConversationWidth(value)) return;
-              setWidth(value);
-              try {
-                localStorage.setItem(conversationWidthKey, value);
-              } catch {
-                // 存储失败仍保留本页选择。
-              }
-            }}
+            onChange={changeWidth}
           />
           {visibleId && (
             <>
@@ -272,14 +82,14 @@ function ProjectConversation({
               加载更早的消息
             </Button>
           )}
-          {messages.length > 0 ? (
+          {hasMessages ? (
             <ThreadPrimitive.Viewport className={styles.transcript} role="log" aria-label="消息">
               <ThreadPrimitive.Messages>{() => <ConversationMessage />}</ThreadPrimitive.Messages>
             </ThreadPrimitive.Viewport>
           ) : (
             !id &&
             !pending &&
-            !error &&
+            !legacyError &&
             !task.unresolved && (
               <div className={styles.welcome}>
                 <span className={styles.welcomeIcon} aria-hidden>
@@ -334,18 +144,7 @@ function ProjectConversation({
           )}
           {!id && task.task && !task.pending && (
             <div className="inline-controls">
-              {visibleId && (
-                <Button
-                  onClick={() => {
-                    task.clear();
-                    void navigate(`/chat/conversations/${encodeURIComponent(visibleId)}`, {
-                      replace: true,
-                    });
-                  }}
-                >
-                  打开原生会话
-                </Button>
-              )}
+              {visibleId && <Button onClick={openNativeConversation}>打开原生会话</Button>}
               <AddButton label="新建对话" onClick={task.clear} />
             </div>
           )}
@@ -353,9 +152,9 @@ function ProjectConversation({
             <Feedback tone="warning" title="上一轮已中断，未生成完整回复" />
           )}
           {!pending && lastTurn === 'failed' && <Feedback tone="warning" title="上一轮生成失败" />}
-          {error && <Feedback tone="error" title={error} />}
+          {legacyError && <Feedback tone="error" title={legacyError} />}
           <ProjectChatComposer
-            stopDisabled={task.submitting || task.cancelling || !!task.task?.cancel_requested}
+            stopDisabled={stopDisabled}
             onSend={(text) => runtime.thread.append(text)}
           />
         </ThreadPrimitive.Root>

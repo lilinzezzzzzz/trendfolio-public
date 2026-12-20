@@ -10,8 +10,8 @@ const {
   submitAgentTask,
   lookupAgentTask,
   findActiveConversationTask,
-} = await import('../../../src/api/agent.ts');
-const { submitTargetResearch } = await import('../../../src/api/research.ts');
+} = await import('../../../src/api/agent/tasks.ts');
+const { submitTargetResearch } = await import('../../../src/api/target-research.ts');
 const task = {
   task_id: '11111111-1111-4111-8111-111111111111',
   task_scope_id: 'a'.repeat(64),

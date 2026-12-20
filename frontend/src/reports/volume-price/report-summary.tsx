@@ -1,6 +1,6 @@
 import { Tag } from '@douyinfe/semi-ui';
 import { SESSION_LABELS, toneToTagColor } from './format';
-import type { ReportTone, VolumePriceReportData } from './types';
+import type { ReportTone, VolumePriceReportData } from '../../../contracts/volume-price/schema';
 import styles from './volume-price-report.module.css';
 
 function metricToneClass(tone?: ReportTone): string | undefined {

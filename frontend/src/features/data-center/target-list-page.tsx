@@ -5,7 +5,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { IconSearch } from '@douyinfe/semi-icons';
 
-import { researchQueries, removeResearchTarget, invalidateResearchData } from '@/api/research';
+import { researchQueries, removeResearchTarget } from '@/api/research';
+import { refreshResearchScope } from '@/api/research-cache';
 import { RefreshButton } from '@/components/refresh-button';
 import type { ResearchTarget } from '@/api/types';
 import { DataTable } from '@/components/data-table';
@@ -46,7 +47,7 @@ function TargetList() {
   const remove = useMutation({
     mutationFn: removeResearchTarget,
     onSuccess: async (result, symbol) => {
-      await invalidateResearchData(cache);
+      await refreshResearchScope(cache, symbol);
       setRemoving(undefined);
       setWarning(result.context_warning);
       statusToast.success(`已从观察列表移出 ${symbol}，已有行情和研究记录保留`);

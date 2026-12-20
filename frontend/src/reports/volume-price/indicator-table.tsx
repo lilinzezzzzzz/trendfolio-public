@@ -11,7 +11,10 @@ import {
 } from './format';
 import { buildRecentRows, buildSessionRows, type IndicatorRow } from './indicator-rows';
 import { PriceTrendCell, TradeSideCell, FundFlowCell, DistributionCell } from './indicator-cells';
-import type { RecentWindowsPayload, SessionBreakdownPayload } from './types';
+import type {
+  RecentWindowsPayload,
+  SessionBreakdownPayload,
+} from '../../../contracts/volume-price/schema';
 import styles from './volume-price-report.module.css';
 
 function renderRatioCell(

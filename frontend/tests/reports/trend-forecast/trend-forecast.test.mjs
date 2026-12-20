@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { renderReportFile as renderTrend } from '../../scripts/reports/trend-forecast/render-report.mjs';
-import { CONTEXT_VERSION, createFixtureDir, writeJson, extractEmbeddedJson } from './fixtures.mjs';
+import { renderReportFile as renderTrend } from '../../../scripts/reports/trend-forecast/render-report.mjs';
+import { CONTEXT_VERSION, createFixtureDir, writeJson, extractEmbeddedJson } from '../fixtures.mjs';
 
 test('趋势报告命令从前端源码目录内联模板资源', async (context) => {
   const { dir } = createFixtureDir(context);
   const script = fileURLToPath(
-    new URL('../../scripts/reports/trend-forecast/render-report.mjs', import.meta.url),
+    new URL('../../../scripts/reports/trend-forecast/render-report.mjs', import.meta.url),
   );
   const data = {
     kind: 'review',

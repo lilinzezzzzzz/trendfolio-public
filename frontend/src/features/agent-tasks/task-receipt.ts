@@ -1,4 +1,4 @@
-import type { AgentTaskRequest } from '@/api/agent';
+import type { AgentTaskRequest } from '@/api/agent/tasks';
 
 export type SubmissionReceipt = Pick<AgentTaskRequest, 'task_scope_id' | 'client_request_id'>;
 

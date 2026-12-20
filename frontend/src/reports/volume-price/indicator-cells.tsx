@@ -9,7 +9,7 @@ import {
   formatCnySigned,
 } from './format';
 import type { IndicatorRow } from './indicator-rows';
-import type { DailyCloseData, WindowMetricItem } from './types';
+import type { DailyCloseData, WindowMetricItem } from '../../../contracts/volume-price/schema';
 import styles from './volume-price-report.module.css';
 
 function formatDailyClose(daily: DailyCloseData): string {

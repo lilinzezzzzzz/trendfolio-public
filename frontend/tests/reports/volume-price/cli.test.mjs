@@ -5,6 +5,7 @@ import { cp, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { reportArtifacts } from '../../../scripts/reports/volume-price/artifacts.ts';
 
 import {
   CONTEXT_VERSION,
@@ -13,21 +14,23 @@ import {
   buildEvidence,
   extractEmbeddedJson,
   prepareDirs,
-} from './fixtures.mjs';
+} from '../fixtures.mjs';
 
 async function reportProject(context) {
   const fixture = createFixtureDir(context);
   const project = join(fixture.dir, 'nested', 'repo');
-  fixture.distDir = join(project, 'frontend', 'dist-report');
+  fixture.distDir = join(project, 'frontend', reportArtifacts.directory);
   fixture.workDir = join(project, 'work');
   await prepareDirs(fixture);
-  await cp(
-    new URL('../../scripts/reports/', import.meta.url),
-    join(project, 'frontend/scripts/reports'),
-    {
-      recursive: true,
-    },
-  );
+  for (const directory of ['scripts/reports', 'contracts/volume-price']) {
+    await cp(
+      new URL(`../../../${directory}`, import.meta.url),
+      join(project, 'frontend', directory),
+      {
+        recursive: true,
+      },
+    );
+  }
   return {
     ...fixture,
     project,
@@ -60,7 +63,7 @@ test('量价报告命令从前端脚本目录定位默认构建产物', async (c
 async function closeReportProject(context) {
   const fixture = await reportProject(context);
   await symlink(
-    fileURLToPath(new URL('../../../backend/', import.meta.url)),
+    fileURLToPath(new URL('../../../../backend/', import.meta.url)),
     join(fixture.project, 'backend'),
     'dir',
   );
@@ -143,5 +146,40 @@ test('符号链接后的 .. 按真实父目录读取证据、加锁和替换日�
     } else {
       assert.ok(html.includes('window.__ok = 1;'));
     }
+  }
+});
+
+test('独立 CLI 对旧报告可读的例外仍严格校验，拒绝创建或覆盖文件', async (context) => {
+  const { project, renderer, workDir } = await reportProject(context);
+  const base = {
+    symbol: '588710',
+    name: '合成',
+    session: 'intraday',
+    tradeDate: '2026-11-27',
+    cutoff: '10:00',
+  };
+  writeFileSync(join(workDir, 'existing.html'), '原报告');
+  for (const [patch, reason] of [
+    [{ recentWindows: null }, /report\.recentWindows/],
+    [{ metrics: Array(4).fill({ label: '合成', value: '1' }) }, /report\.metrics/],
+    [
+      { chart: { series: ['标的'], priceUnits: [null], points: [{ time: '10:00', prices: [1] }] } },
+      /report\.chart\.priceUnits/,
+    ],
+    [{ chart: { series: ['标的'], priceUnits: ['股'] } }, /report\.chart\.priceUnits\[0\]/],
+  ]) {
+    writeJson(join(workDir, 'input.json'), { ...base, ...patch });
+    for (const output of ['new.html', 'existing.html']) {
+      assert.throws(
+        () =>
+          execFileSync(process.execPath, [join(project, renderer), 'input.json', output], {
+            cwd: workDir,
+            stdio: 'pipe',
+          }),
+        reason,
+      );
+    }
+    assert.deepEqual(readdirSync(workDir).sort(), ['existing.html', 'input.json']);
+    assert.equal(readFileSync(join(workDir, 'existing.html'), 'utf8'), '原报告');
   }
 });

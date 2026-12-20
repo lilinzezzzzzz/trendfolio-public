@@ -4,6 +4,8 @@ import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { reportArtifacts } from '../../scripts/reports/volume-price/artifacts.ts';
+
 export const CONTEXT_VERSION = 'a'.repeat(64);
 
 export function createFixtureDir(
@@ -12,7 +14,7 @@ export function createFixtureDir(
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'trendfolio-report-test-'));
   context.after(() => rmSync(dir, { recursive: true, force: true }));
-  const distDir = join(dir, 'dist-report');
+  const distDir = join(dir, reportArtifacts.directory);
   const workDir = join(dir, 'work');
   writeFileSync(join(dir, '.keep'), '', 'utf8');
   return { dir, distDir, workDir, css, script };
@@ -79,6 +81,6 @@ export function extractEmbeddedJson(html) {
 export async function prepareDirs(fixture) {
   await mkdir(fixture.distDir, { recursive: true });
   await mkdir(fixture.workDir, { recursive: true });
-  writeFileSync(join(fixture.distDir, 'volume-price-report.css'), fixture.css, 'utf8');
-  writeFileSync(join(fixture.distDir, 'volume-price-report.iife.js'), fixture.script, 'utf8');
+  writeFileSync(join(fixture.distDir, reportArtifacts.stylesheet), fixture.css, 'utf8');
+  writeFileSync(join(fixture.distDir, reportArtifacts.script), fixture.script, 'utf8');
 }

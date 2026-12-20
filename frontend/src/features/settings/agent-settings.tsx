@@ -2,13 +2,9 @@ import { IconTerminal } from '@douyinfe/semi-icons';
 import { Switch, Tag } from '@douyinfe/semi-ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import {
-  agentConnection,
-  agentConversationsKey,
-  listAgentConversations,
-  saveAgentSelection,
-  type AgentConnection,
-} from '@/api/agent';
+import { agentKeys } from '@/api/agent/cache';
+import { agentConnection, saveAgentSelection, type AgentConnection } from '@/api/agent/connection';
+import { listAgentConversations } from '@/api/agent/conversations';
 import { CodexAppLink } from '@/components/codex-app-link';
 import { Section } from '@/components/content-section';
 import { Feedback } from '@/components/feedback-message';
@@ -30,7 +26,7 @@ function CodexConnectionCard({ connection }: { connection: AgentConnection }) {
     mutationFn: saveAgentSelection,
     onSuccess: (saved) => {
       cache.setQueryData(agentConnection.queryKey, saved);
-      void cache.resetQueries({ queryKey: agentConversationsKey });
+      void cache.resetQueries({ queryKey: agentKeys.conversations });
       check.reset();
       if (saved.harness === 'codex') check.mutate();
     },

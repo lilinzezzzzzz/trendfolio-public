@@ -6,7 +6,7 @@ import ReactDOM from 'react-dom/client';
 
 import '@/styles/global.css';
 
-import { readArchivedReport } from '../../../scripts/reports/volume-price/validate';
+import { readArchivedReport } from './read-archive';
 import { VolumePriceReportApp } from './report-app';
 
 function readReportData() {

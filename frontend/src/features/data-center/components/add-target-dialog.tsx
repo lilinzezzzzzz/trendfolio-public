@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, Input, Modal } from '@douyinfe/semi-ui';
 
-import { addResearchTarget, invalidateResearchData } from '@/api/research';
+import { addResearchTarget } from '@/api/research';
+import { refreshResearchScope } from '@/api/research-cache';
 import type { ResearchTargetResult } from '@/api/types';
 import { AddButton } from '@/components/add-button';
 import { Failure } from '@/components/query-state';
@@ -22,7 +23,7 @@ export function AddTargetDialog({
   const add = useMutation({
     mutationFn: addResearchTarget,
     onSuccess: async (result) => {
-      await invalidateResearchData(cache);
+      await refreshResearchScope(cache, result.target.symbol);
       setOpen(false);
       setSymbol('');
       setName('');

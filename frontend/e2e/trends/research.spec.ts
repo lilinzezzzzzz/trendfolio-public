@@ -296,3 +296,69 @@ test('标的研究在提交结果未知时保留原证据版本与回执，切�
   expect(new URL(page.url()).searchParams.get('task')).toBe(taskId);
   expect(await page.evaluate((key) => sessionStorage.getItem(key), chatKey)).toBe(chatReceipt);
 });
+
+test('回执恢复研究终态时，仅已绑定原生会话的任务会刷新聊天列表', async ({ page }) => {
+  const scope = 'a'.repeat(64);
+  const id = '33333333-3333-4333-8333-333333333333';
+  const timestamp = '2026-06-08T02:00:00Z';
+  let bound = false;
+  const listReads: boolean[] = [];
+  await page.route('**/api/v1/agent/conversations', (route) => {
+    listReads.push(bound);
+    const title = bound ? '绑定后的会话' : '原会话';
+    return route.fulfill({
+      json: { conversations: [{ id, title, updated_at: timestamp }], next_cursor: null },
+    });
+  });
+  await page.route('**/api/v1/agent/connection', (route) =>
+    route.fulfill({
+      json: { harness: 'codex', task_scope_id: scope, task_submission_enabled: true },
+    }),
+  );
+  const writes: string[] = [];
+  await page.route('**/api/v1/market/515880/agent-research/**', (route) => {
+    writes.push(route.request().url());
+    return route.abort();
+  });
+  await page.route('**/api/v1/agent/tasks?*', (route) => {
+    const task: components['schemas']['AgentTaskSnapshot'] = {
+      task_id: bound
+        ? '11111111-1111-4111-8111-111111111111'
+        : '22222222-2222-4222-8222-222222222222',
+      task_scope_id: scope,
+      status: bound ? 'cancelled' : 'failed',
+      conversation_id: bound ? id : null,
+      cancel_requested: bound,
+      created_at: timestamp,
+      updated_at: timestamp,
+      last_seq: 3,
+      error_code: null,
+      error_message: null,
+    };
+    return route.fulfill({ json: { tasks: [task], next_cursor: null } });
+  });
+  await page.goto('/chat');
+  const nav = page.getByRole('navigation', { name: '主导航' });
+  await expect(page.getByRole('link', { name: '原会话', exact: true })).toBeVisible();
+  for (const hasConversation of [false, true]) {
+    bound = hasConversation;
+    await page.evaluate((scope) => {
+      sessionStorage.setItem(
+        'trendfolio.agent-task.target.515880',
+        JSON.stringify({
+          task_scope_id: scope,
+          client_request_id: crypto.randomUUID(),
+        }),
+      );
+    }, scope);
+    await nav.getByRole('link', { name: '标的中心' }).click();
+    await page.getByRole('link', { name: /515880/ }).click();
+    await expect(page.getByText(bound ? '研究已取消' : '研究失败', { exact: true })).toBeVisible();
+    await nav.getByRole('link', { name: 'Codex 对话' }).click();
+    await expect(
+      page.getByRole('link', { name: bound ? '绑定后的会话' : '原会话', exact: true }),
+    ).toBeVisible();
+  }
+  expect(listReads).toEqual([false, true]);
+  expect(writes).toEqual([]);
+});

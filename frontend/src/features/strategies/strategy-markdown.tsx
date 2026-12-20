@@ -1,23 +1,21 @@
 import { Tabs, TabPane, TextArea } from '@douyinfe/semi-ui';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import markdownStyles from '@/components/markdown/markdown.module.css';
+import { MarkdownImage, MarkdownTable } from '@/components/markdown/markdown-elements';
 import styles from './strategy-detail-page.module.css';
 
 export function StrategyMarkdown({ content, title }: { content: string; title?: string }) {
   return (
-    <article className={styles.markdown}>
+    <article className={`${markdownStyles.markdown} ${styles.markdown}`}>
       <Markdown
         skipHtml
         remarkPlugins={[remarkGfm]}
         components={{
           h1: ({ node, children }) =>
             node?.position?.start.offset === 0 && children === title ? null : <h2>{children}</h2>,
-          img: ({ alt }) => <span>{alt}</span>,
-          table: ({ children }) => (
-            <div className={styles.markdownTable} role="region" aria-label="策略表格" tabIndex={0}>
-              <table>{children}</table>
-            </div>
-          ),
+          img: MarkdownImage,
+          table: ({ children }) => <MarkdownTable label="策略表格">{children}</MarkdownTable>,
         }}
       >
         {content}

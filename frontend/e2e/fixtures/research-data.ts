@@ -1,4 +1,5 @@
 import { expect, type APIRequestContext } from '@playwright/test';
+import { syntheticTargets } from './synthetic-targets';
 
 const chinaDate = () =>
   new Intl.DateTimeFormat('sv-SE', {
@@ -10,17 +11,15 @@ const chinaDate = () =>
 
 export async function seedResearchData({ request }: { request: APIRequestContext }) {
   const days: string[] = [];
-  const cursor = new Date(`${chinaDate()}T00:00:00Z`);
+  const today = chinaDate();
+  const cursor = new Date(`${today}T00:00:00Z`);
   while (days.length < 420) {
     cursor.setUTCDate(cursor.getUTCDate() - 1);
     if (cursor.getUTCDay() > 0 && cursor.getUTCDay() < 6)
       days.push(cursor.toISOString().slice(0, 10));
   }
   days.reverse();
-  for (const [symbol, base] of [
-    ['515880', 1],
-    ['588170', 2],
-  ] as const) {
+  for (const { symbol, price: base } of syntheticTargets) {
     const bars = (['raw', 'qfq'] as const).flatMap((adjustment) =>
       days.map((trade_date, index) => ({
         trade_date,
@@ -41,7 +40,7 @@ export async function seedResearchData({ request }: { request: APIRequestContext
     data: {
       source: 'synthetic-weekdays-e2e-only',
       coverage_start: days[0],
-      coverage_end: chinaDate(),
+      coverage_end: today,
       sessions: days,
     },
   });

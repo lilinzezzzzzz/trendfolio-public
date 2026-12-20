@@ -3,7 +3,7 @@ import { Section } from '@/components/content-section';
 import { DataTable, type Column } from '@/components/data-table';
 
 import { toneToTagColor } from './format';
-import type { LeverageItem, VolumePriceReportData } from './types';
+import type { LeverageItem, VolumePriceReportData } from '../../../contracts/volume-price/schema';
 
 interface LeverageRow {
   name: string;
