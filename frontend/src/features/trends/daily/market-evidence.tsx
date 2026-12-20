@@ -1,11 +1,10 @@
-import { Checkbox, Tabs, TabPane } from '@douyinfe/semi-ui';
+import { Tabs, TabPane } from '@douyinfe/semi-ui';
 import { useMemo, useState } from 'react';
 
-import type { KeyLevel, ResearchSnapshot, Trend } from '@/api/types';
-import { DataTable, type Column } from '@/components/data-table';
+import type { ResearchSnapshot, Trend } from '@/api/types';
 import { EmptyState } from '@/components/query-state';
 import { Chart, type ChartZoomRequest } from '@/components/charts/chart';
-import { formatSignedPercent, marketTimestamp } from '@/lib/format';
+import { marketTimestamp } from '@/lib/format';
 
 import {
   getMovingAverageLines,
@@ -14,6 +13,9 @@ import {
 } from './indicators';
 import { formatDailyPrice, formatDailyQuantity } from '../format';
 import { createPriceChartOptions, createVolumeChartOptions } from './chart-options';
+import { DailyChartControls } from './daily-chart-controls';
+import { dailyRange, type RangePreset } from './daily-chart-range';
+import { KeyLevelTable } from './key-level-table';
 import styles from './market-evidence.module.css';
 
 const defaultLines = standardMovingAverages
@@ -24,16 +26,6 @@ const optionalLines = standardMovingAverages
   .filter((line) => !line.defaultVisible)
   .map((line) => line.label)
   .join('/');
-
-const RANGE_PRESETS = [
-  { key: '1m', label: '近1月', bars: 22 },
-  { key: '3m', label: '近3月', bars: 66 },
-  { key: '6m', label: '近6月', bars: 132 },
-  { key: '1y', label: '近1年', bars: 250 },
-  { key: 'all', label: '全部', bars: null },
-] as const;
-
-type RangePresetKey = (typeof RANGE_PRESETS)[number]['key'];
 
 function metric(trend: Trend, key: string): number | null {
   const value = trend.metrics[key];
@@ -47,7 +39,7 @@ export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
   const [showLevels, setShowLevels] = useState(true);
   const [rangeState, setRangeState] = useState<{
     revision: string;
-    preset: RangePresetKey | null;
+    preset: RangePreset['key'] | null;
     zoom: ChartZoomRequest | null;
   }>({ revision: snapshot.revision, preset: null, zoom: null });
   const activeRange = rangeState.revision === snapshot.revision ? rangeState.preset : null;
@@ -77,67 +69,24 @@ export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
   );
   const volumeOption = useMemo(() => createVolumeChartOptions(rows), [rows]);
 
-  function applyRange(preset: (typeof RANGE_PRESETS)[number]) {
-    if (!rows.length) return;
-    const endValue = rows.length - 1;
-    const startValue = preset.bars === null ? 0 : Math.max(0, rows.length - preset.bars);
+  function applyRange(preset: RangePreset) {
+    const range = dailyRange(rows.length, preset);
+    if (!range) return;
     setRangeState((current) => ({
       revision: snapshot.revision,
       preset: preset.key,
-      zoom: { key: (current.zoom?.key ?? 0) + 1, startValue, endValue },
+      zoom: { key: (current.zoom?.key ?? 0) + 1, ...range },
     }));
   }
 
   function clearActiveRange() {
     setRangeState((current) =>
-      current.preset === null ? current : { ...current, revision: snapshot.revision, preset: null },
+      current.revision !== snapshot.revision || current.preset === null
+        ? current
+        : { ...current, preset: null },
     );
   }
 
-  const levelColumns: Column<KeyLevel>[] = [
-    {
-      title: '观察窗口',
-      rowHeader: true,
-      cell: (row) => (
-        <span className="cell-nowrap">
-          {row.window}个交易日
-          {row.sample_count < row.window && (
-            <small className="cell-note">现有{row.sample_count}日</small>
-          )}
-        </span>
-      ),
-    },
-    {
-      title: '区间最高价',
-      cell: (row) => (
-        <span className="cell-nowrap">
-          <strong>{formatDailyPrice(row.high)}</strong>
-          <small className="cell-note">{row.high_date ?? '—'}</small>
-        </span>
-      ),
-    },
-    {
-      title: '距最高价',
-      cell: (row) => (
-        <span className="cell-nowrap emphasis">{formatSignedPercent(row.distance_high_pct)}</span>
-      ),
-    },
-    {
-      title: '区间最低价',
-      cell: (row) => (
-        <span className="cell-nowrap">
-          <strong>{formatDailyPrice(row.low)}</strong>
-          <small className="cell-note">{row.low_date ?? '—'}</small>
-        </span>
-      ),
-    },
-    {
-      title: '距最低价',
-      cell: (row) => (
-        <span className="cell-nowrap emphasis">{formatSignedPercent(row.distance_low_pct)}</span>
-      ),
-    },
-  ];
   const status = trend.market_status;
   return (
     <section aria-label="行情与指标" className="content-stack surface-card">
@@ -154,55 +103,17 @@ export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
       >
         <TabPane itemKey="price" tab="日线与均线">
           <div className="content-stack">
-            <div className={styles.toolbar}>
-              <fieldset>
-                <legend className="sr-only">显示参考线</legend>
-                <div className={styles.maControls}>
-                  {maLines.map((line) => (
-                    <Checkbox
-                      key={line.key}
-                      checked={line.visible}
-                      onChange={(event) =>
-                        setVisibility((current) => ({
-                          ...current,
-                          [line.key]: event.target.checked,
-                        }))
-                      }
-                    >
-                      <span className={styles.maLabel}>
-                        <span
-                          className={styles.maSwatch}
-                          style={{ backgroundColor: line.color }}
-                          aria-hidden
-                        />
-                        {line.label}
-                      </span>
-                    </Checkbox>
-                  ))}
-                  <Checkbox
-                    checked={showLevels}
-                    onChange={(event) => setShowLevels(!!event.target.checked)}
-                  >
-                    <span className={styles.maLabel}>20日高低参考线</span>
-                  </Checkbox>
-                </div>
-              </fieldset>
-              {rows.length > 0 && (
-                <div className={styles.rangeGroup} role="group" aria-label="图表时间范围">
-                  {RANGE_PRESETS.map((preset) => (
-                    <button
-                      key={preset.key}
-                      type="button"
-                      className={styles.rangeButton}
-                      aria-pressed={activeRange === preset.key}
-                      onClick={() => applyRange(preset)}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <DailyChartControls
+              maLines={maLines}
+              showLevels={showLevels}
+              hasBars={rows.length > 0}
+              activeRange={activeRange}
+              onLineChange={(key, visible) =>
+                setVisibility((current) => ({ ...current, [key]: visible }))
+              }
+              onLevelsChange={setShowLevels}
+              onRange={applyRange}
+            />
             {rows.length ? (
               <div className={styles.chartFrame}>
                 <Chart
@@ -277,18 +188,7 @@ export function MarketEvidence({ snapshot }: { snapshot: ResearchSnapshot }) {
           </div>
         </TabPane>
         <TabPane itemKey="levels" tab="关键高低点">
-          <div className="content-stack">
-            <DataTable
-              label="关键高低点表"
-              rows={trend.key_levels}
-              rowKey="window"
-              columns={levelColumns}
-            />
-            <p className="meta">
-              {trend.indicator_contract.level_basis}
-              。距离按最新已收盘价相对该位置计算；不代表已经确认的支撑、阻力或止损指令。
-            </p>
-          </div>
+          <KeyLevelTable levels={keyLevels} basis={trend.indicator_contract.level_basis} />
         </TabPane>
       </Tabs>
       <p className={`meta break-text ${styles.footerMeta}`}>

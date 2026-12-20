@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
 test('从内置策略复制 Markdown，保存修订、导出历史并归档恢复', async ({ page }) => {
@@ -161,9 +162,19 @@ test('双栏编辑与历史只读视图切换时保留当前草稿和导出标�
   });
   expect(updated.ok()).toBeTruthy();
   await page.goto('/strategy/' + id);
+  async function checkExport(filename: string, body: string) {
+    const pending = page.waitForEvent('download');
+    await page.getByRole('link', { name: '导出 Markdown' }).click();
+    const file = await pending;
+    expect(file.suggestedFilename()).toBe(filename);
+    expect(await readFile(await file.path(), 'utf8')).toBe(body);
+  }
+  await checkExport(id + '-v2.md', '# 当前保存版');
   await page.getByRole('tab', { name: '双栏对照' }).click();
   const editor = page.getByRole('textbox', { name: 'Markdown 正文（分栏）' });
-  await editor.fill('# 未保存的双栏草稿');
+  const draft = '# 未保存的双栏草稿\n\n中文 5% & ? # + /';
+  await editor.fill(draft);
+  await checkExport(id + '-draft.md', '> 未保存草稿\n\n' + draft);
   await expect(page.getByRole('heading', { name: '未保存的双栏草稿' })).toBeVisible();
   const select = page.getByRole('combobox', { name: '查看版本' });
   const download = page.getByRole('link', { name: '导出 Markdown' });
@@ -173,14 +184,26 @@ test('双栏编辑与历史只读视图切换时保留当前草稿和导出标�
   await expect(page.getByRole('heading', { name: '已保存初版' })).toBeVisible();
   await expect(page.getByRole('heading', { name: doc.name, exact: true })).toHaveCount(1);
   await expect(download).toHaveAttribute('download', /-1\.md$/);
+  await checkExport(id + '-1.md', doc.markdown);
   await expect(page.getByRole('button', { name: '保存策略' })).toHaveCount(0);
   await select.click();
   await page.getByRole('option', { name: '当前 v2', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Markdown 正文', exact: true })).toHaveValue(
-    '# 未保存的双栏草稿',
+    draft,
   );
   await expect(download).toHaveAttribute('download', /-draft\.md$/);
   await expect(page.getByRole('button', { name: '归档策略' })).toBeDisabled();
+  await select.click();
+  await page.getByRole('option', { name: 'v1', exact: true }).click();
+  // 选中后立即复制，不能在下拉框关闭动画期间取到当前版本。
+  await page.getByRole('link', { name: '复制为新策略' }).click();
+  await expect(page.getByRole('textbox', { name: '名称', exact: true })).toHaveValue(
+    doc.name + ' 副本',
+  );
+  await expect(page.getByRole('textbox', { name: 'Markdown 正文', exact: true })).toHaveValue(
+    doc.markdown,
+  );
+  await checkExport('strategy-draft.md', '> 未保存草稿\n\n' + doc.markdown);
 });
 
 test('策略预览仅显示图片替代文本，宽表格可聚焦并在内部横向滚动', async ({ page }) => {
