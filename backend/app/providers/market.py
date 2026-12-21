@@ -20,6 +20,17 @@ from app.schemas.market import MarketImport
 from app.schemas.workflow import IntradayInput
 
 
+def sina_fields(body: str, symbol: str) -> list[str]:
+    code = ("sh" if symbol.startswith("5") else "sz") + symbol
+    found = re.search(rf'var hq_str_{re.escape(code)}="([^"\n]*)";', body)
+    if not found:
+        raise DomainError("备用行情缺少对应证券代码")
+    fields = next(csv.reader([found.group(1)]))
+    if len(fields) not in {33, 34} or fields[32] != "00":
+        raise DomainError("备用行情字段或交易状态不符合已核实格式")
+    return fields
+
+
 def parse_sina_quote(
     body: str,
     symbol: str,
@@ -28,13 +39,7 @@ def parse_sina_quote(
     source: str = "sina:https://hq.sinajs.cn:raw_quote",
 ) -> dict[str, Any]:
     """按行情源返回的代码、日期和时间解析；时间表示报价发布时点。"""
-    code = ("sh" if symbol.startswith("5") else "sz") + symbol
-    found = re.search(rf'var hq_str_{re.escape(code)}="([^"\n]*)";', body)
-    if not found:
-        raise DomainError("备用行情缺少对应证券代码")
-    fields = next(csv.reader([found.group(1)]))
-    if len(fields) not in {33, 34} or fields[32] != "00":
-        raise DomainError("备用行情字段或交易状态不符合已核实格式")
+    fields = sina_fields(body, symbol)
     timestamp = datetime.fromisoformat(f"{fields[30]}T{fields[31]}").replace(tzinfo=SHANGHAI)
     data = IntradayInput(
         symbol=symbol,
