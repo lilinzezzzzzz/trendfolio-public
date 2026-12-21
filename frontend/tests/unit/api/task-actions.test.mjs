@@ -9,6 +9,7 @@ const pending = {
   scope,
   receipt,
   pendingReceipt: receipt,
+  verified: true,
   submissionEnabled: true,
   hasTask: false,
   hasReference: false,
@@ -68,4 +69,43 @@ test('仅当前范围的活动任务允许取消，取消后仍可恢复中断�
       canCancel: false,
       canResumeStream: false,
     });
+});
+
+test('范围尚未核验时只允许处理本地回执', () => {
+  const actions = receiptActions({ ...pending, verified: false });
+  assert.equal(actions.canClearReceipt, true);
+  assert.equal(actions.canRetry, false);
+  assert.equal(actions.canLookup, false);
+  assert.equal(actions.scopeChanged, false);
+});
+
+test('连接失效和核验错误均阻止使用缓存权限，普通后台刷新保留已确认范围', async (t) => {
+  const { QueryClient } = await import('@tanstack/react-query');
+  const { agentConnection } = await import('../../../src/api/agent/connection.ts');
+  const { taskAccess } = await import('../../../src/features/agent-tasks/use-task-access.ts');
+  const cache = new QueryClient();
+  t.after(() => cache.clear());
+  const queryKey = agentConnection.queryKey;
+  const valid = { task_scope_id: scope, task_submission_enabled: true, harness: 'codex' };
+  cache.setQueryData(queryKey, valid);
+  assert.equal(taskAccess(cache, 'other'), 'blocked');
+  const wait = Promise.withResolvers();
+  const refresh = cache.fetchQuery({ queryKey, queryFn: () => wait.promise });
+  assert.equal(taskAccess(cache, scope), 'tasks');
+  wait.resolve(valid);
+  await refresh;
+  await cache.invalidateQueries({ queryKey, refetchType: 'none' });
+  assert.equal(taskAccess(cache, scope), 'blocked');
+  await assert.rejects(
+    cache.fetchQuery({
+      queryKey,
+      queryFn: async () => {
+        throw new Error('模拟失败');
+      },
+    }),
+  );
+  assert.deepEqual(cache.getQueryData(queryKey), valid);
+  assert.equal(taskAccess(cache, scope), 'blocked');
+  cache.setQueryData(queryKey, valid);
+  assert.equal(taskAccess(cache, scope), 'tasks');
 });

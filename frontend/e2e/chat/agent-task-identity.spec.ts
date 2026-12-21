@@ -171,6 +171,8 @@ test('提交时服务端确认范围变化，刷新连接并保留回执，不�
   const methods: string[] = [];
   await page.route('**/api/v1/agent/tasks**', (route) => {
     methods.push(route.request().method());
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { tasks: [], next_cursor: null } });
     changed = true;
     return route.fulfill({
       status: 409,
@@ -183,4 +185,56 @@ test('提交时服务端确认范围变化，刷新连接并保留回执，不�
   await expect(page.getByText('当前 Codex 账号或工作区无法读取原提交')).toBeVisible();
   await expect(page.getByRole('button', { name: /再次查找|重试原提交/ })).toHaveCount(0);
   expect(methods).toEqual(['POST']);
+  const box = page.getByRole('textbox', { name: '消息' });
+  await expect(box).toHaveValue('');
+  await box.fill('另一个范围的草稿');
+  changed = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await expect(box).toHaveValue('合成任务');
+  await expect(page.getByRole('button', { name: '再次查找' })).toBeVisible();
+  expect(methods).toEqual(['POST', 'GET']);
+});
+
+test('提交遇到范围冲突，连接核验失败后保留原草稿和回执，原范围恢复才可重试', async ({ page }) => {
+  let failed = false;
+  await page.route('**/api/v1/agent/connection', (route) =>
+    failed
+      ? route.fulfill({ status: 403, json: { message: '合成连接核验失败' } })
+      : route.fulfill({
+          json: { harness: 'codex', task_scope_id: scope, task_submission_enabled: true },
+        }),
+  );
+  const posts: unknown[] = [];
+  const reads: string[] = [];
+  await page.route('**/api/v1/agent/tasks**', (route) => {
+    if (route.request().method() !== 'POST') {
+      reads.push(route.request().url());
+      return route.abort();
+    }
+    posts.push(route.request().postDataJSON());
+    failed = true;
+    return route.fulfill({
+      status: 409,
+      json: { code: 'AGENT_TASK_SCOPE_CHANGED', message: '模拟范围变更' },
+    });
+  });
+  await page.goto(taskRoute);
+  const draft = page.getByRole('textbox', { name: '消息' });
+  await draft.fill('合成未确认草稿');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await expect(page.getByText(/合成连接核验失败/)).toBeVisible();
+  await expect(draft).toHaveValue('合成未确认草稿');
+  const receipt = await page.evaluate((key) => sessionStorage.getItem(key), receiptKey);
+  expect(receipt).toBeTruthy();
+  expect(receipt).not.toContain('合成未确认草稿');
+  await expect(page.getByRole('button', { name: /再次查找|重试原提交/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled();
+  await draft.fill('核验期间修改后的草稿');
+  failed = false;
+  await page.getByRole('button', { name: '重试', exact: true }).click();
+  await expect(page.getByRole('button', { name: '重试原提交' })).toBeVisible();
+  await expect(draft).toHaveValue('核验期间修改后的草稿');
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), receiptKey)).toEqual(receipt);
+  expect(posts).toHaveLength(1);
+  expect(reads).toEqual([]);
 });

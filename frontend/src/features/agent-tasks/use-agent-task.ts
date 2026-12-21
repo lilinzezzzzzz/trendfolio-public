@@ -3,6 +3,7 @@ import { lookupAgentTask, taskIsActive, type AgentTask } from '@/api/agent/tasks
 import { ApiError } from '@/api/client';
 import { loadReceipt, storeReceipt, type SubmissionReceipt } from './task-receipt';
 import { matchesScope, receiptActions, RETRY_WINDOW_MS } from './task-actions';
+import { useTaskAccess } from './use-task-access';
 import { useTaskState, problemText } from './use-task-state';
 
 type ReceiptLookupStatus = 'checking' | 'complete' | 'missing';
@@ -29,8 +30,10 @@ export function useAgentTask({
   hasReference?: boolean;
   restoreTask?: (scope: string, signal: AbortSignal) => Promise<AgentTask | undefined>;
 }) {
+  const { verified, currentAccess, whenVerified } = useTaskAccess(scope);
   const { hasTask, adopt, clearTask, setError, reportFailure, isActive, ...state } = useTaskState(
     scope,
+    verified,
     conversationId,
   );
   const { task } = state;
@@ -88,7 +91,7 @@ export function useAgentTask({
     async function restore() {
       let outcome: ReceiptLookupStatus = 'complete';
       try {
-        if (!scope || !matchesScope(scope, previous)) return;
+        if (!scope || !matchesScope(scope, previous) || !canRestore()) return;
         // 提交成功后写入 URL 会再次触发此 effect，已绑定的任务无需按回执重新选择。
         if (previous && hasTask()) return;
         const next = previous
@@ -109,9 +112,21 @@ export function useAgentTask({
         }
       }
     }
-    void restore();
-    return () => controller.abort();
-  }, [adopt, confirmSubmission, hasTask, lookupVersion, restoreTask, scope, reportFailure]);
+    const unsubscribe = whenVerified(() => void restore());
+    return () => {
+      unsubscribe?.();
+      controller.abort();
+    };
+  }, [
+    adopt,
+    confirmSubmission,
+    hasTask,
+    lookupVersion,
+    restoreTask,
+    scope,
+    reportFailure,
+    whenVerified,
+  ]);
 
   async function sendRequest(input: PendingSubmission, attempt: 'initial' | 'retry') {
     if (commands.current) return;
@@ -150,6 +165,7 @@ export function useAgentTask({
         setError(problemText(problem));
       } else {
         try {
+          if (currentAccess() === 'blocked') return false;
           const next = await lookupAgentTask(
             input.receipt,
             controller.signal,
@@ -178,7 +194,7 @@ export function useAgentTask({
     return accepted;
   }
 
-  const restoring = !!scope && lookupStatus === 'checking';
+  const restoring = verified && !!scope && lookupStatus === 'checking';
   const actions = receiptActions({
     scope,
     receipt,
@@ -187,6 +203,7 @@ export function useAgentTask({
     submitting,
     restoring,
     submissionEnabled,
+    verified,
     pendingReceipt: pendingInput?.receipt,
   });
   function commandBlocked() {
@@ -196,7 +213,14 @@ export function useAgentTask({
   }
 
   async function submit(send: SendTask, nativeId?: string, onAccepted?: () => void) {
-    if (!scope || !submissionEnabled || actions.unresolved || restoring || commandBlocked())
+    if (
+      !scope ||
+      !submissionEnabled ||
+      currentAccess() !== 'tasks' ||
+      actions.unresolved ||
+      restoring ||
+      commandBlocked()
+    )
       return false;
     const identifiers = { task_scope_id: scope, client_request_id: crypto.randomUUID() };
     try {
@@ -215,13 +239,22 @@ export function useAgentTask({
   return {
     ...state,
     ...actions,
+    verified,
+    currentAccess,
     submitting,
     restoring,
     receiptNotFound: lookupStatus === 'missing',
     pending: submitting || taskIsActive(task),
     retry: () => {
       const input = pendingInput;
-      if (!actions.canRetry || !input || commandBlocked() || hasTask()) return;
+      if (
+        currentAccess() !== 'tasks' ||
+        !actions.canRetry ||
+        !input ||
+        commandBlocked() ||
+        hasTask()
+      )
+        return;
       if (Date.now() - input.startedAt >= RETRY_WINDOW_MS) {
         setPendingInput(null);
         return;
@@ -229,7 +262,8 @@ export function useAgentTask({
       return sendRequest(input, 'retry');
     },
     lookup: () => {
-      if (!actions.canLookup || commandBlocked() || hasTask()) return;
+      if (currentAccess() === 'blocked' || !actions.canLookup || commandBlocked() || hasTask())
+        return;
       lookupPending.current = true;
       setError('');
       setLookupStatus('checking');

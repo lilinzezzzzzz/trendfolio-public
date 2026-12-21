@@ -45,7 +45,11 @@ export function TargetResearch({
       onShowMaterials={onShowMaterials}
     >
       {connection.error && (
-        <Failure error={connection.error} onRetry={() => void connection.refetch()} />
+        <Failure
+          error={connection.error}
+          retrying={connection.isFetching}
+          onRetry={() => void connection.refetch()}
+        />
       )}
       {enabled && connection.data && !connection.data.task_submission_enabled && (
         <p className="meta">
@@ -94,11 +98,13 @@ function TargetResearchFlow({
       : task.cancel_requested && taskIsActive(task)
         ? '已请求取消，等待 Codex 确认'
         : statusLabels[task.status]
-    : flow.submitting
-      ? '正在确认提交回执'
-      : flow.canClearReceipt
-        ? receiptStatus
-        : '';
+    : flow.submitting && !flow.verified
+      ? '正在重新核验 Codex 连接…'
+      : flow.submitting
+        ? '正在确认提交回执'
+        : flow.canClearReceipt
+          ? receiptStatus
+          : '';
 
   return (
     <Section
@@ -135,7 +141,12 @@ function TargetResearchFlow({
                 <Button
                   theme="solid"
                   disabled={
-                    !enabled || !maySubmit || prepare.isPending || prepare.isError || flow.restoring
+                    !enabled ||
+                    !flow.verified ||
+                    !maySubmit ||
+                    prepare.isPending ||
+                    prepare.isError ||
+                    flow.restoring
                   }
                   onClick={() => void flow.submit(evidence.context_version)}
                 >

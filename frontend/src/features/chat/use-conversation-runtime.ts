@@ -1,5 +1,5 @@
 import { useExternalStoreRuntime } from '@assistant-ui/react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { useConversationHistory } from './use-conversation-history';
@@ -7,6 +7,7 @@ import { useLegacyAgentStream } from './use-legacy-agent-stream';
 import { useProjectAgentTask } from './use-project-agent-task';
 
 export interface ConversationOptions {
+  drafts: React.RefObject<Map<string, string>>;
   id?: string;
   taskScope: string | null;
   taskSubmissionEnabled: boolean;
@@ -14,6 +15,7 @@ export interface ConversationOptions {
 
 export function useConversationRuntime({
   id,
+  drafts,
   taskScope,
   taskSubmissionEnabled,
 }: ConversationOptions) {
@@ -30,7 +32,8 @@ export function useConversationRuntime({
     pending,
     live,
   );
-  const sendDisabled = (!!id && !history.data) || task.unresolved || task.restoring;
+  const sendDisabled =
+    !task.verified || (!!id && !history.data) || task.unresolved || task.restoring;
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -46,6 +49,7 @@ export function useConversationRuntime({
   async function send(text: string) {
     const message = text.trim();
     if (pending || sendDisabled || !message) return;
+    if (task.currentAccess() !== (taskSubmissionEnabled ? 'tasks' : 'legacy')) return;
     const composer = runtime.thread.composer;
     const clearSentDraft = () => {
       if (mounted.current && composer.getState().text === text) composer.setText('');
@@ -75,6 +79,20 @@ export function useConversationRuntime({
     },
   });
 
+  // 组件按账号范围重新挂载时，仅原会话和原范围可恢复未确认正文。
+  useLayoutEffect(() => {
+    if (!taskScope) return;
+    const key = JSON.stringify([id, taskScope]);
+    const composer = runtime.thread.composer;
+    const stored = drafts.current;
+    const draft = stored.get(key);
+    if (draft) composer.setText(draft);
+    stored.delete(key);
+    return () => {
+      const text = composer.getState().text;
+      if (text) stored.set(key, text);
+    };
+  }, [runtime, drafts, id, taskScope]);
   return {
     runtime,
     task,

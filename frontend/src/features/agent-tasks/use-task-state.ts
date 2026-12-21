@@ -12,6 +12,7 @@ import {
 } from '@/api/agent/tasks';
 import { ApiError } from '@/api/client';
 
+import { taskAccess } from './use-task-access';
 import { taskActions } from './task-actions';
 
 const MAX_STALLED_STREAMS = 3;
@@ -21,7 +22,7 @@ export function problemText(problem: unknown) {
   return problem instanceof Error ? problem.message : '无法读取 Codex 任务。';
 }
 
-export function useTaskState(scope: string | null, conversationId?: string) {
+export function useTaskState(scope: string | null, verified: boolean, conversationId?: string) {
   const cache = useQueryClient();
   const [task, setTask] = useState<AgentTask | null>(null);
   const [preview, setPreview] = useState<AgentMessage[]>([]);
@@ -69,7 +70,7 @@ export function useTaskState(scope: string | null, conversationId?: string) {
     setStream({ status: 'following' });
   }
 
-  const activeTaskId = taskIsActive(task) ? task?.task_id : undefined;
+  const activeTaskId = verified && taskIsActive(task) ? task?.task_id : undefined;
   useEffect(() => {
     if (!activeTaskId || stream.status === 'paused') return;
     const controller = new AbortController();
@@ -150,10 +151,16 @@ export function useTaskState(scope: string | null, conversationId?: string) {
     return () => controller.abort();
   }, [activeTaskId, adopt, cache, stream.status]);
 
-  const actions = taskActions(task, scope, cancelling, stream.status === 'paused');
+  const actions = taskActions(
+    task,
+    verified ? scope : null,
+    cancelling,
+    stream.status === 'paused',
+  );
   async function stop() {
     const current = latestTask.current;
     if (
+      taskAccess(cache, scope) === 'blocked' ||
       !current ||
       current.task_id !== task?.task_id ||
       !taskActions(current, scope, !!cancelCommand.current, stream.status === 'paused').canCancel
@@ -199,7 +206,12 @@ export function useTaskState(scope: string | null, conversationId?: string) {
     stop,
     streamProblem: actions.canResumeStream && stream.status === 'paused' ? stream.problem : '',
     resumeStream: () => {
-      if (!actions.canResumeStream || latestTask.current !== task) return;
+      if (
+        taskAccess(cache, scope) === 'blocked' ||
+        !actions.canResumeStream ||
+        latestTask.current !== task
+      )
+        return;
       setReconnecting(true);
       setStream({ status: 'refreshing' });
     },

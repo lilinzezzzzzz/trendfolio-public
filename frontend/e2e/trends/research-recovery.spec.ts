@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { components } from '@/types/api.generated';
+import { deferred } from '../fixtures/deferred';
 import { scope } from '../fixtures/agent-connection';
 import { taskSnapshot, installReceipt } from '../fixtures/agent-tasks';
 import { openCompletedResearch } from '../fixtures/target-research';
@@ -196,4 +197,71 @@ test('研究回执范围已变化时只允许关闭，不回查或重试', async
   await expect(section.getByRole('button', { name: '准备研究材料' })).toBeVisible();
   expect(await page.evaluate((key) => sessionStorage.getItem(key), key)).toBeNull();
   expect(requests).toEqual([]);
+});
+
+test('研究范围重新核验失败时停用旧权限，恢复后重试仍使用原冻结版本', async ({ page, request }) => {
+  const { evidence } = await openCompletedResearch(page, request);
+  const key = 'trendfolio.agent-task.target.515880';
+  await page.evaluate((key) => sessionStorage.removeItem(key), key);
+  let failed = false;
+  const check = deferred();
+  await page.route('**/api/v1/agent/connection', async (route) => {
+    if (failed) {
+      await check.promise;
+      return route.fulfill({ status: 403, json: { message: '合成连接核验失败' } });
+    }
+    return route.fulfill({ json: { task_scope_id: scope, task_submission_enabled: true } });
+  });
+  const posts: components['schemas']['TargetResearchSubmission'][] = [];
+  const base = '**/api/v1/market/515880/agent-research';
+  let prepares = 0;
+  await page.route(base + '/prepare', (route) => {
+    prepares++;
+    return route.fulfill({ json: evidence });
+  });
+  await page.route(base + '/tasks', (route) => {
+    posts.push(route.request().postDataJSON());
+    failed = true;
+    return route.fulfill({
+      status: 409,
+      json: { code: 'AGENT_TASK_SCOPE_CHANGED', message: '模拟范围变更' },
+    });
+  });
+  const reads: string[] = [];
+  await page.route('**/api/v1/agent/tasks?*', (route) => {
+    reads.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('/targets/515880');
+  const section = page.getByRole('region', { name: 'Codex 趋势研究' });
+  await section.getByRole('button', { name: '准备研究材料', exact: true }).click();
+  await section.getByRole('button', { name: '确认并提交给 Codex' }).click();
+  try {
+    await expect(section.getByText('正在重新核验 Codex 连接…')).toBeVisible();
+    await expect(
+      section.getByRole('button', { name: /查询原任务|重试原提交|确认并提交给 Codex/ }),
+    ).toHaveCount(0);
+    expect(posts).toHaveLength(1);
+  } finally {
+    check.release();
+  }
+  await expect(section.getByText(/合成连接核验失败/)).toBeVisible();
+  await expect(section.getByRole('button', { name: '关闭回执' })).toBeVisible();
+  await expect(section.getByRole('button', { name: /查询原任务|重试原提交/ })).toHaveCount(0);
+  expect(posts).toHaveLength(1);
+  expect(posts[0]?.context_version).toBe(evidence.context_version);
+  const receipt = await page.evaluate((key) => sessionStorage.getItem(key), key);
+  expect(receipt).toBeTruthy();
+  failed = false;
+  await section.getByRole('button', { name: '重试', exact: true }).click();
+  await section.getByRole('button', { name: '重试原提交' }).click();
+  await expect(section.getByText(/合成连接核验失败/)).toBeVisible();
+  expect(posts).toEqual([posts[0], posts[0]]);
+  expect(prepares).toBe(1);
+  expect(reads).toEqual([]);
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), key)).toBe(receipt);
+  await section.getByRole('button', { name: '关闭回执' }).click();
+  await expect(section.getByRole('button', { name: '确认并提交给 Codex' })).toBeDisabled();
+  await section.getByText('查看证据明细与版本').click();
+  await expect(section.getByText(new RegExp(evidence.evidence_version))).toBeVisible();
 });

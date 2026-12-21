@@ -15,6 +15,7 @@ export function receiptActions({
   submitting,
   restoring,
   submissionEnabled,
+  verified,
   pendingReceipt,
 }: {
   scope: string | null;
@@ -24,11 +25,12 @@ export function receiptActions({
   submitting: boolean;
   restoring: boolean;
   submissionEnabled: boolean;
+  verified: boolean;
   pendingReceipt?: SubmissionReceipt;
 }) {
   const unresolved = !hasTask && !!(receipt || hasReference) && !submitting;
   const canClearReceipt = unresolved && !restoring;
-  const canLookup = canClearReceipt && matchesScope(scope, receipt);
+  const canLookup = verified && canClearReceipt && matchesScope(scope, receipt);
   return {
     unresolved,
     canClearReceipt,
