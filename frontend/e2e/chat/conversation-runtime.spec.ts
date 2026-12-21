@@ -1,27 +1,15 @@
-import { expect, test, type Page } from '@playwright/test';
-import type { components } from '@/types/api.generated';
+import { expect, test } from '@playwright/test';
+import { mockConnection, scope } from '../fixtures/agent-connection';
+import { taskSnapshot } from '../fixtures/agent-tasks';
+import { deferred } from '../fixtures/deferred';
 
 const threadId = '00000000-0000-7000-8000-000000000029';
 const thread = { id: threadId, title: '合成历史会话', updated_at: '2026-11-24T00:00:00Z' };
 const threadPath = '/chat/conversations/' + threadId;
 const streamPath = '**/api/v1/agent/messages/stream';
-const scope = 'a'.repeat(64);
-
-async function mockConnection(page: Page, tasks = false) {
-  await page.route('**/api/v1/agent/connection', (route) =>
-    route.fulfill({
-      json: {
-        harness: 'codex',
-        project_directory: '/synthetic/project',
-        task_scope_id: tasks ? scope : null,
-        task_submission_enabled: tasks,
-      },
-    }),
-  );
-}
 
 test('宽度偏好存储受限时使用默认值，允许在本页调整宽度', async ({ page }) => {
-  await mockConnection(page);
+  await mockConnection(page, 'legacy');
   await page.addInitScript(() => {
     for (const name of ['getItem', 'setItem'] as const) {
       const original = Storage.prototype[name];
@@ -43,7 +31,7 @@ test('宽度偏好存储受限时使用默认值，允许在本页调整宽度',
 });
 
 test('旧版发送失败保留草稿，重试成功再清空', async ({ page }) => {
-  await mockConnection(page);
+  await mockConnection(page, 'legacy');
   const sent: unknown[] = [];
   await page.route('**/api/v1/agent/conversations/' + threadId, (route) =>
     route.fulfill({ json: { conversation: thread, messages: [], next_cursor: null } }),
@@ -70,7 +58,7 @@ test('旧版发送失败保留草稿，重试成功再清空', async ({ page }) 
 });
 
 test('新建页离开后旧版请求继续完成，不跳转、不改动当前会话草稿和消息', async ({ page }) => {
-  await mockConnection(page);
+  await mockConnection(page, 'legacy');
   await page.route('**/api/v1/agent/conversations', (route) =>
     route.fulfill({ json: { conversations: [thread], next_cursor: null } }),
   );
@@ -83,10 +71,7 @@ test('新建页离开后旧版请求继续完成，不跳转、不改动当前�
       },
     }),
   );
-  let finish = () => {};
-  const gate = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
+  const { promise: gate, release: finish } = deferred();
   const lateId = '00000000-0000-7000-8000-000000000030';
   await page.route(streamPath, async (route) => {
     await gate;
@@ -126,19 +111,15 @@ test('新建页离开后旧版请求继续完成，不跳转、不改动当前�
 });
 
 test('任务恢复时加载更早的消息，历史优先于同 ID 预览，任务结束后回读最终版本', async ({ page }) => {
-  await mockConnection(page, true);
-  const task: components['schemas']['AgentTaskSnapshot'] = {
+  await mockConnection(page, 'tasks');
+  const task = taskSnapshot({
     task_id: '11111111-1111-4111-8111-111111111111',
     task_scope_id: scope,
     conversation_id: threadId,
     status: 'running',
     created_at: thread.updated_at,
-    updated_at: thread.updated_at,
-    error_code: null,
-    error_message: null,
-    cancel_requested: false,
     last_seq: 1,
-  };
+  });
   const question = { id: 'question', role: 'user', text: '最新问题' };
   const preview = { id: 'reply', role: 'assistant', text: '生成中' };
   let complete = false;
@@ -159,10 +140,7 @@ test('任务恢复时加载更早的消息，历史优先于同 ID 预览，任�
       },
     });
   });
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: gate, release } = deferred();
   const path = '**/api/v1/agent/tasks/' + task.task_id;
   let first = true;
   await page.route(path, async (route) => {
@@ -200,7 +178,7 @@ test('任务恢复时加载更早的消息，历史优先于同 ID 预览，任�
 });
 
 test('旧版停止时已在途的完成事件不会清空草稿或打开新会话', async ({ page }) => {
-  await mockConnection(page);
+  await mockConnection(page, 'legacy');
   await page.addInitScript((id) => {
     const original = window.fetch.bind(window);
     window.fetch = (resource, init) => {

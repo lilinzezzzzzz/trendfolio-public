@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import type { components } from '@/types/api.generated';
 import { seedResearchData } from '../fixtures/research-data';
+import { quotePoint, archivedReport, trendReport } from '../fixtures/intraday';
+import { deferred } from '../fixtures/deferred';
 
 test.beforeAll(seedResearchData);
 
@@ -20,22 +22,7 @@ test('手动盘中回看按日期与截止隔离，缺口可重试，真实时�
         reports: [],
         quotes:
           date === day
-            ? [
-                {
-                  symbol,
-                  source: '模拟报价',
-                  quote_time: stamp,
-                  fetched_at: stamp,
-                  price: 1.234,
-                  iopv: 1.23,
-                  premium_pct: 0.3252,
-                  bids: [],
-                  asks: [],
-                  bid_total_lots: null,
-                  ask_total_lots: null,
-                  order_book_imbalance_pct: null,
-                },
-              ]
+            ? [{ ...quotePoint(symbol, stamp, '模拟报价'), iopv: 1.23, premium_pct: 0.3252 }]
             : [],
       },
     });
@@ -105,124 +92,8 @@ test('日内回看显示 60 分钟四段与分侧推动，旧记录保留缺口'
   const symbol = '515880';
   const day = '2026-08-10';
   const stamp = day + 'T14:02:00+08:00';
-  const prior: components['schemas']['IntradayReport'] = {
-    symbol,
-    trade_date: day,
-    source: '模拟分钟',
-    status: 'ready',
-    gaps: [],
-    evidence_mode: '事后重建',
-    context_version: 'old',
-    request_id: 'old-id',
-    generated_at: stamp,
-    cutoff: '10:00',
-    windows: {},
-    motion: [],
-    flows: [],
-    phases: [],
-    profiles: [],
-  };
-  const sample: components['schemas']['TrendPeriod'] = {
-    start: '13:03',
-    end: '14:02',
-    prior_minute: '13:02',
-    p0: 1.1,
-    close: 1.08,
-    high: 1.11,
-    high_at: '13:05',
-    low: 1.02,
-    low_at: '13:50',
-    change_bp: -181.82,
-    buy_cny: 2e8,
-    sell_cny: 4e8,
-    bp_per_100m_cny: -30.3,
-    buy_bp_per_100m_cny: -90.91,
-    sell_bp_per_100m_cny: 45.45,
-  };
-  const current: components['schemas']['IntradayReport'] = {
-    ...prior,
-    request_id: 'new-id',
-    motion: [
-      { minutes: 5, start: '13:58', end: '14:02', speed: -1.235, acceleration_gap: '无前窗' },
-    ],
-    phases: [
-      {
-        start: '13:56',
-        end: '14:00',
-        high_pullback: true,
-        missing: [],
-        baseline_shares: 1e8,
-        baseline_ratio: 2.3,
-        level: '放量',
-      },
-    ],
-    flows: [
-      {
-        start: '13:58',
-        end: '14:02',
-        buy_cny: 1e8,
-        sell_cny: 2e8,
-        net_amount_cny: -1e8,
-        buy_ratio_pct: 33.33,
-      },
-    ],
-    profiles: [
-      {
-        days: 5,
-        sessions: ['2026-08-07'],
-        valid_count: 1,
-        poc_price: 1.234,
-        value_area_low: 1.22,
-        value_area_high: 1.24,
-        gaps: { '2026-08-06': '缺少分笔' },
-      },
-    ],
-    cutoff: '14:02',
-    windows: {
-      '60m': {
-        status: 'ready',
-        current: { volume_shares: 123e6, missing: [] },
-        periods: {},
-        samples: { '2026-08-07': { volume_shares: 1234567, missing: [] } },
-      },
-      '5m': {
-        status: 'partial',
-        periods: {},
-        samples: { '2026-08-07': { volume_shares: 0, missing: ['13:59'] } },
-      },
-    },
-    trend: {
-      previous_day: '2026-08-07',
-      previous_close: 1,
-      previous_gap: null,
-      half_minutes: 62,
-      expansions: [],
-      periods: {
-        since_open: {
-          ...sample,
-          start: '09:31',
-          open: 1,
-          p0: 1,
-          prior_minute: null,
-          from_previous_pct: 8,
-          change_bp: 800,
-          buy_gap: '方向成交额为零',
-          buy_bp_per_100m_cny: null,
-          buy_cny: 0,
-        },
-        '60m': sample,
-        quarter_1: { ...sample, end: '13:17' },
-        quarter_2: { ...sample, start: '13:18', end: '13:32' },
-        quarter_3: { ...sample, start: '13:33', end: '13:47' },
-        quarter_4: { ...sample, start: '13:48' },
-      },
-      path: [
-        { minute: '09:31', high: 1.02, low: 1, close: 1.01, vwap: 1.002 },
-        { minute: '13:01', close: 1.08, vwap: 1.045 },
-        { minute: '14:02', close: 1.08, vwap: 1.06 },
-      ],
-    },
-  };
+  const prior = archivedReport(symbol, day, stamp, '10:00');
+  const current = trendReport(prior, '14:02');
   await page.route('**/market/515880/intraday?*', (route) => {
     const date = new URL(route.request().url()).searchParams.get('trade_date');
     return route.fulfill({
@@ -281,29 +152,10 @@ test('首次归档未返回时获取最新分钟，盘口和本地回看跟随�
   const day = '2026-08-10';
   const stamp = day + 'T10:15:00+08:00';
   await page.clock.setFixedTime(new Date(stamp));
-  const prior: components['schemas']['IntradayReport'] = {
-    symbol,
-    trade_date: day,
-    source: '模拟分钟',
-    status: 'ready',
-    gaps: [],
-    evidence_mode: '事后重建',
-    context_version: 'old',
-    request_id: 'old-id',
-    generated_at: stamp,
-    cutoff: '10:00',
-    windows: {},
-    motion: [],
-    flows: [],
-    phases: [],
-    profiles: [],
-  };
+  const prior = archivedReport(symbol, day, stamp, '10:00');
 
   const report = { ...prior, cutoff: '10:15' };
-  let release: () => void = () => {};
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: blocked, release } = deferred();
   let reads = 0;
   await page.route('**/market/515880/intraday?*', async (route) => {
     const date = new URL(route.request().url()).searchParams.get('trade_date');
@@ -317,29 +169,11 @@ test('首次归档未返回时获取最新分钟，盘口和本地回看跟随�
       json: {
         ...archive,
         reports: [report],
-        quotes: [
-          {
-            symbol,
-            source: '模拟',
-            quote_time: stamp,
-            fetched_at: stamp,
-            price: 1.234,
-            bids: [],
-            asks: [],
-            iopv: null,
-            premium_pct: null,
-            order_book_imbalance_pct: null,
-            bid_total_lots: null,
-            ask_total_lots: null,
-          },
-        ],
+        quotes: [quotePoint(symbol, stamp, '模拟')],
       },
     });
   });
-  let finishRefresh: () => void = () => {};
-  const refreshing = new Promise<void>((resolve) => {
-    finishRefresh = resolve;
-  });
+  const { promise: refreshing, release: finishRefresh } = deferred();
   const refreshes: boolean[] = [];
   await page.route('**/market/515880/intraday/collect', async (route) => {
     const input = route.request().postDataJSON();
@@ -360,9 +194,12 @@ test('首次归档未返回时获取最新分钟，盘口和本地回看跟随�
   }
   await expect(page.getByText('市价 1.234 元')).toBeVisible();
   await page.getByRole('button', { name: '重新采集', exact: true }).click();
-  await expect.poll(() => refreshes).toEqual([false, true]);
-  await page.getByLabel('截止分钟').fill('10:20');
-  finishRefresh();
+  try {
+    await expect.poll(() => refreshes).toEqual([false, true]);
+    await page.getByLabel('截止分钟').fill('10:20');
+  } finally {
+    finishRefresh();
+  }
   await expect.poll(() => reads).toBe(3);
   await expect(page.getByText(/10:20:00 无快照/)).toBeVisible();
   await expect(page.getByText('市价 1.234 元')).toHaveCount(0);
