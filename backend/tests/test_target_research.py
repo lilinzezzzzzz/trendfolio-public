@@ -5,15 +5,17 @@ import fcntl
 import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
-from app.config import SHANGHAI
+from app.config import SHANGHAI, Settings
 from app.dao.research import ResearchDao
-from app.errors import DependencyUnavailable
+from app.errors import DependencyUnavailable, DomainError
 from app.infrastructure.agents.protocol import AgentTurnResult
 from app.infrastructure.files import FileStorage
+from app.providers.hithink import HithinkProvider, NetValue
 from app.services import agent_tasks, target_research, workflow
 from tests.test_agent_tasks import SCOPE, SyntheticCodex, runtime, snapshot, subscription
 
@@ -910,3 +912,36 @@ async def test_failed_or_cancelled_output_cannot_be_archived(settings, monkeypat
             assert final["error_code"] == "AGENT_TASK_TIMEOUT"
         assert (await client.get(f"{ROOT}/tasks/{task_id}/result")).status_code == 404
         assert (await client.post(f"{ROOT}/tasks/{task_id}/archive")).status_code == 404
+
+
+async def test_target_research_uses_frozen_supplement_and_rejects_stale_submission(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.research.data.sources.hithink.enabled = True
+    monkeypatch.setattr("app.services.workflow_data.datetime", ControlledClock)
+    monkeypatch.setattr("app.services.research_supplement.datetime", ControlledClock)
+    day = date(2026, 6, 5)
+    value = NetValue(nav_date=1780588800000, unit_nav="1.02", adj_nav=None)
+    nav = AsyncMock(return_value=(value, day, "a" * 64, AS_OF))
+    daily = AsyncMock(side_effect=DomainError("合成日线故障"))
+    monkeypatch.setattr(HithinkProvider, "nav", nav)
+    monkeypatch.setattr(HithinkProvider, "daily", daily)
+    async with runtime(settings, ResearchCodex(), target_research_enabled=True) as (_, client):
+        await seed(client, None)
+        before = await prepare(client)
+        assert before["hithink"] is None
+        nav.assert_not_awaited()
+        response = await client.post(f"{WORKFLOW}/materials/prepare", json={"symbol": SYMBOL})
+        assert response.status_code == 200, response.text
+        errors = response.json()["collection"]["diagnostics"][0]["hithink_errors"]
+        assert errors == {"daily": "合成日线故障"}
+        after = await prepare(client)
+        assert after["context_version"] != before["context_version"]
+        assert after["hithink"]["unit_nav"] == "1.02"
+        assert after["hithink"]["nav_date"] == day.isoformat()
+        assert after["hithink"]["prices_match"] is None
+        assert any("合成日线故障" in gap["reason"] and not gap["blocking"] for gap in after["gaps"])
+        stale = await client.post(f"{ROOT}/tasks", json=submission(before))
+        assert stale.json()["code"] == "TARGET_RESEARCH_STALE"
+        nav.assert_awaited_once()
+        daily.assert_awaited_once()

@@ -24,6 +24,7 @@ from app.schemas.target_research import (
 )
 from app.schemas.workflow import NoteInput
 from app.services.agent_tasks import AgentResearchWork, AgentTaskService
+from app.services.research_supplement import summarize_hithink
 from app.services.workflow import WorkflowService
 
 
@@ -43,7 +44,9 @@ def _evidence(workflow: WorkflowService, symbol: str, version: str) -> TargetRes
     market = frozen["market_evidence"]
     calendar = market["calendar"] or {}
     bars = market["daily_evidence"][symbol]["qfq"]
+    supplement = context.get("hithink", {}).get(symbol)
     return TargetResearchEvidence(
+        hithink=summarize_hithink(supplement) if supplement else None,
         symbol=symbol,
         context_version=context["context_version"],
         evidence_version=Path(context["market_evidence_file"]).stem,

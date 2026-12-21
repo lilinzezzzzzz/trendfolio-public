@@ -71,7 +71,7 @@ sh backend/entrypoints/research.sh analyze --slot close --offline --request-id r
 完整资料复用、准备与导出契约见 [本地数据复用](../technical/research-context.md)。
 
 1. 当前分析从项目根运行 `make context` 或 `sh backend/entrypoints/research.sh prepare`，按本次返回的 `frozen_path` 读取冻结包，核对包内 `context_version` 与返回值一致。历史复盘优先读取目标时点的冻结包，按[版本选择与历史复盘口径](../../strategies/volume-price/data/collection.md#上下文版本选择)处理缺口。确认规则版本及各标的资料状态。目录可配置，滚动 `current_context.json` 可被其他准备任务更新。本地检查不联网，重复准备复用同一版本。
-2. 按 `research_targets` 确认范围，读取 `material_inventory` 的日期、来源、批次和复用状态。需要时用 `prepare --fetch-missing` 补取；区分补取、日历核对、等待和其他核实事项。
+2. 按 `research_targets` 确认范围，读取 `material_inventory` 的日期、来源、批次和复用状态。需要时用 `prepare --fetch-missing` 补取；区分补取、日历核对、等待和其他核实事项。查看 [同花顺补充证据](../technical/research-context.md#同花顺补充证据)时，分别核对净值日期、交叉验证范围和差异。缺少 `hithink` 记录时不得声称已核验。
 3. 冻结包保留精简摘要，完整行情按该包的 `market_evidence_file` 读取。历史来源不会被新批次覆盖。Agent 直接读取本地版本与证据，网页不再提供上下文预览或导出。
 4. 阅读 `recent_notes` 索引、`last_ready_report` 行情摘要和 `context_changes`；按需通过 `note_file` 查阅对应研究观点，旧记录按原适用范围与时间核对，不当作当前结论。规则条件来自共享指标口径，不替代 Agent 的解释与核实。
 5. 当前上下文和新时段报告不包含 `account` 或已执行账本，也不读取初始私人正文。历史笔记中的个人持仓与资金信息不作为研究输入；账户变化不使研究版本失效。

@@ -464,6 +464,7 @@ def test_hithink_credentials_path_is_independent_of_working_directory(tmp_path, 
 def test_hithink_settings_do_not_require_credentials_or_change_fingerprints(tmp_path):
     path = write_config(tmp_path)
     config = read_config(path)
+    config["research"]["data"]["sources"]["hithink"]["enabled"] = True
     config["research"]["data"]["sources"]["hithink"]["credentials_file"] = str(
         tmp_path / "missing.env"
     )

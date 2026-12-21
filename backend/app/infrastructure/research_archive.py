@@ -221,9 +221,28 @@ class ResearchArchive:
         )
 
     def data_lock(self, kind: str, symbol: str) -> AbstractAsyncContextManager[None]:
-        if kind not in {"daily", "intraday"} or not re.fullmatch(r"\d{6}", symbol):
+        if kind not in {"daily", "intraday", "hithink"} or not re.fullmatch(r"\d{6}", symbol):
             raise DomainError("无效的资料锁标识")
         return self._storage.lock(self.directory / "locks" / f"{kind}-{symbol}.lock")
+
+    def _hithink_path(self, symbol: str, cutoff: date) -> Path:
+        if not re.fullmatch(r"[15][0-9]{5}", symbol):
+            raise DomainError("无效的场内基金代码")
+        return self.directory / "hithink" / cutoff.isoformat() / f"{symbol}.json"
+
+    def hithink_cache(self, symbol: str, cutoff: date) -> dict[str, Any] | None:
+        item = self._storage.read_optional_json(self._hithink_path(symbol, cutoff))
+        if item is None:
+            return None
+        if not isinstance(item, dict) or item.pop("cache_hash", None) != json_sha256(item):
+            raise DomainError("同花顺缓存校验失败")
+        return item
+
+    def save_hithink_cache(self, symbol: str, cutoff: date, payload: dict[str, Any]) -> None:
+        self._storage.write_json(
+            self._hithink_path(symbol, cutoff),
+            {**payload, "cache_hash": json_sha256(payload)},
+        )
 
     def intraday_cache(self, symbol: str, day: str) -> dict[str, Any] | None:
         date.fromisoformat(day)

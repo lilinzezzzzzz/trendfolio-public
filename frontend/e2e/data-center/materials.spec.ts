@@ -375,3 +375,44 @@ test('其他入口增删观察标的后更新当前行情，重新进入另一�
   expect(after.revision).toMatch(/^[a-f0-9]{64}$/);
   expect(after.revision).not.toBe(before.revision);
 });
+
+test('补取失败只提示对应标的，主行情保持可分析，重试成功清除警告', async ({ page, request }) => {
+  const inventory = await (await request.get('/api/v1/workflow/materials')).json();
+  let failed = true;
+  await page.route('**/api/v1/workflow/materials/prepare', (route) =>
+    route.fulfill({
+      json: {
+        inventory,
+        collection: {
+          errors: [],
+          diagnostics: [
+            {
+              symbol: '515880',
+              reused: true,
+              hithink_errors: failed ? { nav: '模拟净值超时' } : {},
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/');
+  const row = page.getByRole('row').filter({ hasText: '515880' });
+  const update = row.getByRole('button', { name: '更新 515880', exact: true });
+  await update.click();
+  await expect(row.getByRole('status')).toContainText(/已复用.*同花顺.*模拟净值超时/);
+  await expect(row.getByText('可用于分析', { exact: true })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: '588170' })).not.toContainText(
+    '模拟净值超时',
+  );
+  const receipt = page.getByText('515880：已复用本地有效行情', { exact: true });
+  await expect(receipt).toHaveCount(0);
+  failed = false;
+  await update.click();
+  await expect(receipt).toBeVisible();
+  await expect(row.getByRole('status')).toHaveCount(0);
+  failed = true;
+  await page.getByRole('link', { name: /515880.*合成通信测试ETF/ }).click();
+  await page.getByRole('button', { name: '更新行情', exact: true }).press('Enter');
+  await expect(page.getByText(/已复用.*同花顺.*模拟净值超时/)).toBeVisible();
+});

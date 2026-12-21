@@ -30,7 +30,19 @@ class ForecastGap(StrictModel):
     blocking: bool
 
 
+class HithinkSummary(StrictModel):
+    nav_date: date | None
+    unit_nav: str | None
+    adj_nav: str | None
+    nav_fetched_at: str | None
+    daily_fetched_at: str | None
+    window: list[date] | None
+    compared_prices: int
+    prices_match: bool | None
+
+
 class TargetResearchEvidence(StrictModel):
+    hithink: HithinkSummary | None = None
     symbol: str
     context_version: VersionId
     evidence_version: VersionId

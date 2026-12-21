@@ -168,7 +168,7 @@ class SourcesSettings(ConfigModel):
     hithink: HithinkSettings
 
     def fingerprint_payload(self) -> dict[str, Any]:
-        """同花顺尚未参与采集，保留既有行情来源的指纹。"""
+        """同花顺补充证据单独计入上下文版本，不改变主源请求指纹。"""
         return self.model_dump(mode="json", exclude={"hithink"})
 
 

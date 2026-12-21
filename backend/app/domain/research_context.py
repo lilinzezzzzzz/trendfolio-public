@@ -37,6 +37,11 @@ def context_changes(current: dict[str, Any], previous: dict[str, Any] | None) ->
         "added_targets": sorted(targets.keys() - old_targets.keys()),
         "removed_targets": sorted(old_targets.keys() - targets.keys()),
         "updated_materials": changed,
+        "updated_hithink": sorted(
+            symbol
+            for symbol in targets
+            if current.get("hithink", {}).get(symbol) != previous.get("hithink", {}).get(symbol)
+        ),
         "new_note_ids": [
             note["id"] for note in current["recent_notes"] if note["id"] not in old_notes
         ],
@@ -67,6 +72,11 @@ def research_context(
         for row in raw["material_inventory"]["materials"]
         for reason in row["reasons"]
     ]
+    payload["data_gaps"].extend(
+        {"symbol": symbol, "reason": warning, "action": "verify", "blocking": False}
+        for symbol, evidence in raw.get("hithink", {}).items()
+        for warning in evidence["warnings"]
+    )
     if not raw["research_targets"]:
         payload["data_gaps"].append(
             {"symbol": None, "reason": "请先添加研究标的", "action": "add_target"}

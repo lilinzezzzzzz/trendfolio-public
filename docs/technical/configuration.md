@@ -27,11 +27,24 @@
 | `research.data.sources.sina`      | 报价接口、URL 模板、Referer 与 HTTP 连接/读取超时                                                   |
 | `research.data.sources.tdx`       | MAC 日线接口、1–3 个不重复 IPv4/端口节点、TCP 连接/握手/读取超时                                    |
 
-同花顺预留配置位于 `[research.data.sources.hithink]`。自定义完整 TOML 需从 [app.toml](../../configs/app.toml) 补入该分组。默认凭据路径 `configs/app.credentials.toml` 相对于项目根解析，也可显式指定绝对路径或以 `~/` 开头的用户路径。
+同花顺查询与研究补充证据配置位于 `[research.data.sources.hithink]`。自定义完整 TOML 需从 [app.toml](../../configs/app.toml) 补入该分组。默认凭据路径 `configs/app.credentials.toml` 相对于项目根解析，也可显式指定绝对路径或以 `~/` 开头的用户路径。
 
 首次配置时，将[空白凭据模板](../../configs/app.credentials.example.toml)复制为 `configs/app.credentials.toml`，设置权限为 `0600`，再填写 `[hithink]` 下的 `api_key`。本机凭据文件由 Git 忽略。新增服务按独立顶层分组管理。官方工具的用户级 `credentials.env` 独立维护，不会自动读取或同步该 TOML。
 
-当前仅校验同花顺连接配置，启动和构建不读取密钥，`enabled = true` 尚不会触发同花顺请求。同花顺配置暂不参与研究上下文版本或行情缓存键计算。凭据路径解析后不得指向前端公开目录或其内部文件，即使关闭前端托管也会校验。服务认证继续使用 `app.toml` 的 `security.api_token`。
+仅在 `enabled = true` 且手动查询或[补取研究资料](research-context.md#同花顺补充证据)需要访问同花顺时读取项目指定的密钥。启动和构建不读取密钥。凭据路径解析后不得指向前端公开目录或其内部文件，即使关闭前端托管也会校验。服务认证继续使用 `app.toml` 的 `security.api_token`。
+
+从项目根目录运行以下命令，每次查询一个完整场内代码，结果以 JSON 输出。
+
+```sh
+uv run --directory backend python -m entrypoints.cli hithink snapshot 588170.SH
+uv run --directory backend python -m entrypoints.cli hithink nav 588170.SH
+uv run --directory backend python -m entrypoints.cli hithink daily 588170.SH
+uv run --directory backend python -m entrypoints.cli hithink compare 588170.SH
+```
+
+- `snapshot_time` 是上游快照时间，休市期间也可能更新，不能据此确定最后成交时间。`nav_date` 是最新单位净值和复权净值的适用日。
+- `daily` 按北京时间 15:15 截止规则查询最近 14 个自然日的前复权日线。`compare` 额外调用当前日线主源，按日期精确核对开高低收，成交量保留各源原值。仅当有共同日期、日期集合相同且所有价格相等时，`prices_match` 才为真。命令成功只表示查询和计算完成，双方同时缺少的交易日无法由比对发现。
+- 同花顺请求指纹只包含接口地址和查询参数。以上独立命令只输出 JSON，不入库，不拼接主源 raw 日线，不改变研究上下文和缓存。请求失败时检查错误阶段、HTTP 状态或业务码，限流或临时故障按配置有限重试。
 
 当前日线选用通达信，午间选用东方财富并允许新浪备用。以下是在现有完整 TOML 中选择来源的字段示例，其余必填字段仍保留：
 

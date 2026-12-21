@@ -5,6 +5,8 @@ import { prepareMaterials, researchQueries } from '@/api/research';
 import { reconcileMaterialUpdate } from '@/api/research-cache';
 import { statusToast } from '@/lib/status-toast';
 
+import { materialUpdateFeedback } from './material-update-feedback';
+
 export function useMaterialUpdate(detailSymbol?: string) {
   const cache = useQueryClient();
   const activeView = useRef<{ detailSymbol?: string } | null>(null);
@@ -28,23 +30,15 @@ export function useMaterialUpdate(detailSymbol?: string) {
       return cache.getQueryState(researchQueries.materials.queryKey);
     },
     onSuccess: (result, symbol) => {
-      const ready = result.inventory.materials.find((row) => row.symbol === symbol)?.analysis_ready;
-      const reused = result.collection.diagnostics.find((row) => row.symbol === symbol)?.reused;
-      const successText = reused ? '已复用本地有效行情' : '行情已更新并保存在本地';
-      if (ready && !result.collection.errors.length) {
+      const { type, text } = materialUpdateFeedback(result, symbol);
+      if (type === 'success') {
         const view = activeView.current;
         if (view && (view.detailSymbol === undefined || view.detailSymbol === symbol)) {
-          statusToast.success(`${symbol}：${successText}`);
+          statusToast.success(`${symbol}：${text}`);
         }
         return;
       }
-      const text = result.collection.errors.length
-        ? `更新未完成，已有行情保留：${result.collection.errors.join('；')}`
-        : `${successText}；仍有待核实事项，见标的详情`;
-      setFeedback((current) => ({
-        ...current,
-        [symbol]: { type: 'warning', text },
-      }));
+      setFeedback((current) => ({ ...current, [symbol]: { type, text } }));
     },
     onError: (error: Error, symbol) =>
       setFeedback((current) => ({

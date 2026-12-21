@@ -19,6 +19,7 @@ from app.utils.database import refresh_read_transaction, release_read_transactio
 
 from .market import MarketService
 from .materials import MaterialService
+from .research_supplement import ResearchSupplement
 from .research_targets import ResearchTargetService
 
 
@@ -33,6 +34,7 @@ class WorkflowDataService:
         settings: ResearchSettings,
         materials: MaterialService,
         archive: ResearchArchive,
+        supplement: ResearchSupplement,
         prepare_timeout: float,
     ) -> None:
         self._dao = dao
@@ -43,6 +45,7 @@ class WorkflowDataService:
         self._settings = settings
         self._materials = materials
         self._archive = archive
+        self.supplement = supplement
         self._prepare_timeout = prepare_timeout
 
     async def prepare_material(self, symbol: str) -> dict[str, Any]:
@@ -119,6 +122,7 @@ class WorkflowDataService:
         symbols: list[str] | None = None,
         single_attempt: bool = False,
     ) -> dict[str, Any]:
+        supplement_time = now
         now = now or datetime.now(SHANGHAI)
         started = clock.monotonic()
         settings = self._settings
@@ -189,6 +193,22 @@ class WorkflowDataService:
                 except (DomainError, ValueError, TimeoutError) as exc:
                     errors.append(f"{symbol}午间：{exc}")
                     diagnostic["intraday_error"] = str(exc)
+        if slot is None and settings.data.sources.hithink.enabled:
+            await release_read_transaction(self._dao.session)
+            for diagnostic in diagnostics:
+                # 补充来源独立于主源重试和就绪判断，网页请求保留响应时间。
+                budget = self._prepare_timeout - (clock.monotonic() - started) - 1
+                try:
+                    async with asyncio.timeout(max(0, budget) if single_attempt else None):
+                        failures = await self.supplement.refresh(
+                            diagnostic["symbol"],
+                            supplement_time,
+                            force=force,
+                            calendar=calendar,
+                        )
+                except TimeoutError:
+                    failures = {"timeout": "同花顺补取超时"}
+                diagnostic["hithink_errors"] = failures
         return {
             "calendar_source": calendar.source,
             "coverage_end": str(calendar.coverage_end),
