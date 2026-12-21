@@ -33,8 +33,8 @@ from entrypoints import snapshot_validation as cli
 START = datetime(2026, 12, 21, 10, 15, tzinfo=SHANGHAI)
 
 
-def sample(index: int, h: str, refs: str, *, stuck: bool = False) -> Sample:
-    now = START + timedelta(seconds=5 * index)
+def sample(index: int, h: str, refs: str, *, stuck: bool = False, window: str = "10:15") -> Sample:
+    now = slots(START.date(), window)[index]
     attempts = []
     for source in SOURCES:
         quote = Quote(
@@ -56,7 +56,7 @@ def sample(index: int, h: str, refs: str, *, stuck: bool = False) -> Sample:
                 quote=quote,
             )
         )
-    return Sample(symbol=SYMBOLS[0], window="10:15", planned=now, attempts=attempts)
+    return Sample(symbol=SYMBOLS[0], window=window, planned=now, attempts=attempts)
 
 
 def test_calendar_and_absolute_slots() -> None:
@@ -327,3 +327,68 @@ def test_unconfirmed_price_change_is_not_matched_by_later_volume_only() -> None:
     stats = analyze(rows)
     assert stats["unmatched"] == 1
     assert stats["follow_s"]["count"] == 0
+
+
+@pytest.mark.parametrize("window", STATIC)
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_static_wrong_day_is_visible_in_verdict_and_report(window: str, dynamic: bool) -> None:
+    rows = [sample(i, str(1 + i % 2), str(1 + i % 2)) for i in range(60)] if dynamic else []
+    windows = ["10:15", window] if dynamic else [window]
+    minute_data = {}
+    for name in windows:
+        bars = {label: {"close": 1, "low": 1, "high": 2} for label in minute_labels(name)}
+        minute_data[name] = {SYMBOLS[0]: {"tdx": {"bars": bars}, "eastmoney": {"bars": bars}}}
+    point = sample(0, "1", "1", window=window)
+    rows.append(point)
+    valid = summarize(windows, rows, minute_data)[SYMBOLS[0]]
+    assert valid["verdict"] == ("观测表现良好" if dynamic else "样本不足")
+    assert valid["static_errors"] == {}
+    assert valid["missing_static"] == []
+    assert point.attempts[0].quote is not None
+    point.attempts[0].quote.timestamp -= timedelta(days=1)
+    results = summarize(windows, rows, minute_data)
+    item = results[SYMBOLS[0]]
+    assert item["verdict"] == "不宜作为实时主源"
+    assert item["static_errors"] == {window: {"hithink": {"wrong_day": 1}}}
+    assert window not in item["static_checks"]
+    for key in ("sources", "follow_s", "success_rate", "rounds", "consensus"):
+        assert item[key] == valid[key]
+    report = cli.render("synthetic", results)
+    assert any(
+        window in line and "hithink" in line and "wrong_day" in line for line in report.splitlines()
+    )
+
+
+async def test_auth_without_data_still_enters_cooldown(configured_settings: Settings) -> None:
+    calls = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={"code": 2003})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        sources = SnapshotSources(
+            configured_settings.research.data, client, AsyncMock(spec=MinuteSources), "synthetic"
+        )
+        with pytest.raises(QuoteFailure, match="business_2003"):
+            await sources.fetch("hithink", SYMBOLS[0])
+        with pytest.raises(QuoteFailure, match="cooldown"):
+            await sources.fetch("hithink", SYMBOLS[1])
+    assert calls == 1
+
+
+def test_static_reference_failure_and_missing_window_cannot_pass_as_complete() -> None:
+    rows = [sample(i, str(1 + i % 2), str(1 + i % 2)) for i in range(60)]
+    windows = ["10:15", "11:35"]
+    missing = summarize(windows, rows, {})
+    assert missing[SYMBOLS[0]]["missing_static"] == ["11:35"]
+    assert missing[SYMBOLS[0]]["verdict"] == "采样未完成"
+    assert "静态核验漏采：11:35" in cli.render("synthetic", missing)
+    point = sample(0, "1", "1", window="11:35")
+    point.attempts[1].quote = None
+    point.attempts[1].error = "timeout"
+    results = summarize(windows, [*rows, point], {})
+    assert results[SYMBOLS[0]]["verdict"] == "需复核"
+    assert results[SYMBOLS[0]]["success_rate"] == 1
+    assert "11:35 静态核验异常：tencent timeout" in cli.render("synthetic", results)

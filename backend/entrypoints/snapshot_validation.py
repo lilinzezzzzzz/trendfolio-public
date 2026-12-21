@@ -42,7 +42,8 @@ def render(run: str, results: dict[str, Any]) -> str:
             [
                 f"## {symbol} · {item['verdict']}",
                 "",
-                f"采样 {item['rounds']}/{item['planned']} 轮，有效共识 {item['consensus']} 轮。"
+                f"连续竞价采样 {item['rounds']}/{item['planned']} 轮，"
+                f"有效共识 {item['consensus']} 轮。"
                 f"价差不超过一档的比例 {percent}。",
                 f"跟随事件 {item['events']} 次，未匹配 {item['unmatched']} 次，"
                 f"P95 为 {display(item['follow_s']['p95'], ' 秒')}。"
@@ -86,6 +87,14 @@ def render(run: str, results: dict[str, Any]) -> str:
             if stats["errors"]:
                 errors = "、".join(f"{k} × {v}" for k, v in stats["errors"].items())
                 lines.append(f"- {name} 首轮异常为 {errors}。")
+        if item["missing_static"]:
+            lines.append(f"- 静态核验漏采：{'、'.join(item['missing_static'])}。")
+        for window, errors in item["static_errors"].items():
+            for name, issues in errors.items():
+                reasons = "、".join(
+                    "跨日（wrong_day）" if key == "wrong_day" else key for key in issues
+                )
+                lines.append(f"- {window} 静态核验异常：{name} {reasons}。")
         missing = item["missing_minutes"]
         if any(missing.values()):
             lines.append(

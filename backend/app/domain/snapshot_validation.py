@@ -309,10 +309,10 @@ def summarize(windows: list[str], samples: list[Sample], minutes: Metric) -> Met
         summary = analyze([s for s in selected if s.window in WINDOWS])
         summary["planned"] = planned
         summary["missing"] = planned - summary["rounds"]
-        if summary["missing"] and summary["verdict"] == "观测表现良好":
-            summary["verdict"] = "采样未完成"
         summary["windows"] = {}
         summary["static_checks"] = {}
+        summary["static_errors"] = {}
+        summary["missing_static"] = []
         summary["missing_minutes"] = {"tdx": 0, "eastmoney": 0}
         for window in windows:
             group = [sample for sample in selected if sample.window == window]
@@ -324,7 +324,19 @@ def summarize(windows: list[str], samples: list[Sample], minutes: Metric) -> Met
                     row["bars"][name] is None for row in stats["minutes"].values()
                 )
             if window in STATIC:
-                if group:
+                # 静态点不进入动态分母，但跨日错误与缺失仍影响整批判读。
+                errors = {
+                    name: source["errors"]
+                    for name, source in stats["sources"].items()
+                    if source["errors"]
+                }
+                if errors:
+                    summary["static_errors"][window] = errors
+                if stats["verdict"] == "不宜作为实时主源":
+                    summary["verdict"] = stats["verdict"]
+                if not group:
+                    summary["missing_static"].append(window)
+                else:
                     snapshot = next(
                         a for a in group[0].attempts if a.source == "hithink" and not a.retry
                     )
@@ -337,8 +349,13 @@ def summarize(windows: list[str], samples: list[Sample], minutes: Metric) -> Met
                     if not attempt.retry
                 ]
             summary["windows"][window] = stats
-        if summary["verdict"] == "观测表现良好" and any(summary["missing_minutes"].values()):
-            summary["verdict"] = "分钟证据待补"
+        if summary["verdict"] == "观测表现良好":
+            if summary["missing"] or summary["missing_static"]:
+                summary["verdict"] = "采样未完成"
+            elif summary["static_errors"]:
+                summary["verdict"] = "需复核"
+            elif any(summary["missing_minutes"].values()):
+                summary["verdict"] = "分钟证据待补"
         morning = summary["static_checks"].get("11:35")
         lunch = summary["static_checks"].get("12:59")
         if morning and lunch:
