@@ -32,6 +32,7 @@ class Snapshot(BaseModel):
 
 
 class NetValue(BaseModel):
+    thscode: str | None = Field(default=None, exclude=True)
     nav_date: StrictInt
     unit_nav: Price
     adj_nav: Price | None
@@ -51,6 +52,10 @@ class Series[T](BaseModel):
     item: list[T] = Field(min_length=1)
 
 
+class NavSeries(Series[NetValue]):
+    thscode: str | None = None
+
+
 class History(Series[Daily]):
     thscode: str
     interval: Literal["1d"]
@@ -59,7 +64,9 @@ class History(Series[Daily]):
 
 class Envelope(BaseModel):
     code: StrictInt
-    data: dict[str, object] | None
+    # 先按业务码处理错误。成功的 data 再由对应端点模型严格校验。
+    data: object = None
+    thscode: object = None
 
 
 def load_hithink_key(settings: HithinkSettings) -> str:
@@ -103,11 +110,15 @@ class HithinkProvider:
         values, fingerprint, fetched = await self._fetch(
             "performance/nav",
             {"thscode": code, "nav_type": "unit,adj"},
-            Series[NetValue],
+            NavSeries,
         )
         if len(values.item) != 1:
             raise DomainError("同花顺最新净值记录数量异常")
         value = values.item[0]
+        # 单标的净值接口允许省略代码，任何显式返回的身份都须与请求一致。
+        for record in (values, value):
+            if "thscode" in record.model_fields_set and record.thscode != code:
+                raise DomainError("同花顺净值代码不符")
         return value, _instant(value.nav_date, fetched).date(), fingerprint, fetched
 
     async def daily(
@@ -175,6 +186,11 @@ class HithinkProvider:
                                     raise DomainError("同花顺响应过大")
                             envelope = Envelope.model_validate_json(raw)
                             if envelope.code == 0:
+                                if (
+                                    "thscode" in envelope.model_fields_set
+                                    and envelope.thscode != params["thscode"]
+                                ):
+                                    raise DomainError("同花顺响应代码不符")
                                 return (
                                     model.model_validate(envelope.data),
                                     fingerprint,

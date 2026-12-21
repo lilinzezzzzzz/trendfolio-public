@@ -3,8 +3,9 @@
 import asyncio
 import json
 import sqlite3
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from unittest.mock import AsyncMock, Mock
@@ -15,8 +16,8 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.clock import database_time
-from app.composition import create_services
-from app.config import SHANGHAI, load_settings
+from app.composition import Services, create_services
+from app.config import SHANGHAI, Settings, load_settings
 from app.errors import CollectionError, DomainError, StateConflict
 from app.infrastructure.database import create_database_engine
 from app.models import DailyBar, MarketVersion, ResearchReport
@@ -832,3 +833,111 @@ async def test_hithink_cancelled_daily_preserves_completed_nav(
     assert saved is not None and saved.nav is not None
     assert saved.nav.nav_date == day
     assert saved.daily is None and "daily" in saved.errors
+
+
+@pytest.mark.parametrize("force", [False, True])
+async def test_hithink_waiter_keeps_fresh_receipts(
+    reusable: tuple[Services, AsyncMock],
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    force: bool,
+) -> None:
+    services, primary = reusable
+    if force:
+        primary.daily.side_effect = None
+        primary.daily.return_value = await import_payload(services)
+    settings.research.data.sources.hithink.enabled = True
+    supplement = services.workflow_data.supplement
+    calendar = await services.market.calendar()
+    assert calendar is not None
+    clock = Mock()
+    clock.now.return_value = MONDAY
+    monkeypatch.setattr("app.services.workflow_data.datetime", clock)
+    monkeypatch.setattr("app.services.research_supplement.datetime", clock)
+    fetched = MONDAY + timedelta(seconds=2)
+    day = MONDAY.date() - timedelta(days=3)
+    value = NetValue(nav_date=1792684800000, unit_nav="1.2", adj_nav=None)
+    bar = BarInput.model_validate(
+        dict(trade_date=day, adjustment="qfq", open=1, high=2, low=1, close=2, volume=10)
+    )
+    first_started = asyncio.Event()
+    second_waiting = asyncio.Event()
+    lock = supplement.archive.data_lock
+
+    @asynccontextmanager
+    async def observed_lock(kind: str, symbol: str) -> AsyncIterator[None]:
+        if kind == "hithink" and first_started.is_set():
+            second_waiting.set()
+        async with lock(kind, symbol):
+            yield
+
+    async def get_nav(code: str) -> tuple[NetValue, date, str, datetime]:
+        assert code == "515880.SH"
+        if first_started.is_set():
+            raise DomainError("净值失败")
+        first_started.set()
+        await second_waiting.wait()
+        clock.now.return_value = fetched
+        return value, day, "a" * 64, fetched
+
+    nav = AsyncMock(side_effect=get_nav)
+    daily = AsyncMock(side_effect=[({day: bar}, "d" * 64, fetched), DomainError("日线失败")])
+    monkeypatch.setattr(supplement.archive, "data_lock", observed_lock)
+    monkeypatch.setattr(supplement.service.provider, "nav", nav)
+    monkeypatch.setattr(supplement.service.provider, "daily", daily)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        first = group.create_task(
+            supplement.refresh("515880", MONDAY, force=False, calendar=calendar)
+        )
+        await first_started.wait()
+        clock.now.return_value = MONDAY + timedelta(seconds=1)
+        second = group.create_task(services.workflow_data.sync(force=force))
+    assert first.result() == {}
+    saved = supplement.read("515880", fetched)
+    assert saved and saved.nav and saved.daily
+    assert saved.nav.nav_date == day and saved.daily.bars == [bar]
+    assert nav.await_count == daily.await_count == (2 if force else 1)
+    assert second.result()["diagnostics"][0]["hithink_errors"] == (
+        {"nav": "净值失败", "daily": "日线失败"} if force else {}
+    )
+    assert supplement.read("515880", MONDAY) is None
+    # 显式旧时点即使强制补取，也不能用旧视图覆盖同一截止日的较新缓存。
+    errors = await supplement.refresh("515880", MONDAY, force=True, calendar=calendar)
+    assert "cache" in errors
+    assert supplement.read("515880", fetched) == saved
+    assert nav.await_count == daily.await_count == (2 if force else 1)
+
+
+async def test_hithink_wait_crossing_daily_cutoff(
+    reusable: tuple[Services, AsyncMock], settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services, _ = reusable
+    settings.research.data.sources.hithink.enabled = True
+    supplement = services.workflow_data.supplement
+    clock = Mock()
+    clock.now.return_value = MONDAY.replace(hour=15, minute=14, second=59)
+    monkeypatch.setattr("app.services.workflow_data.datetime", clock)
+    monkeypatch.setattr("app.services.research_supplement.datetime", clock)
+    lock = supplement.archive.data_lock
+    after = MONDAY.replace(hour=15, minute=15)
+
+    @asynccontextmanager
+    async def crossing_lock(kind: str, symbol: str) -> AsyncIterator[None]:
+        async with lock(kind, symbol):
+            if kind == "hithink":
+                clock.now.return_value = after
+            yield
+
+    monkeypatch.setattr(supplement.archive, "data_lock", crossing_lock)
+    provider = supplement.service.provider
+    value = NetValue(nav_date=int(after.timestamp() * 1000), unit_nav="1.2", adj_nav=None)
+    monkeypatch.setattr(
+        provider, "nav", AsyncMock(return_value=(value, after.date(), "a" * 64, after))
+    )
+    daily = AsyncMock(side_effect=DomainError("日线失败"))
+    monkeypatch.setattr(provider, "daily", daily)
+    await services.workflow_data.sync()
+    daily.assert_awaited_once_with("515880.SH", after.date() - timedelta(days=13), after.date())
+    saved = supplement.read("515880", after)
+    assert saved and saved.nav and saved.nav.nav_date == after.date()
+    assert supplement.read("515880", MONDAY) is None

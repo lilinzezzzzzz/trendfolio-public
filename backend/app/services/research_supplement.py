@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import AwareDatetime, Field
 
+from app.config import SHANGHAI
 from app.domain.market_time import expected_session
 from app.errors import DomainError
 from app.infrastructure.research_archive import ResearchArchive
@@ -47,6 +48,9 @@ class Supplement(StrictModel):
     daily: DailyReceipt | None = None
     errors: dict[Literal["nav", "daily", "cache"], str] = Field(default_factory=dict)
 
+    def has_future_receipt(self, now: datetime) -> bool:
+        return any(item.fetched_at > now for item in (self.nav, self.daily) if item)
+
 
 def _code(symbol: str) -> str:
     return symbol + (".SH" if symbol.startswith("5") else ".SZ")
@@ -60,7 +64,10 @@ class ResearchSupplement:
     def read(self, symbol: str, now: datetime) -> Supplement | None:
         if not self.service.provider.settings.enabled or not re.fullmatch("[15][0-9]{5}", symbol):
             return None
-        start, end = daily_window(now)
+        item = self._cached(symbol, *daily_window(now))
+        return None if item and item.has_future_receipt(now) else item
+
+    def _cached(self, symbol: str, start: date, end: date) -> Supplement | None:
         try:
             data = self.archive.hithink_cache(symbol, end)
             if data is None:
@@ -71,8 +78,6 @@ class ResearchSupplement:
                     continue
                 if receipt.thscode != _code(symbol):
                     raise ValueError
-                if receipt.fetched_at > now:
-                    return None
             if saved.nav and saved.nav.nav_date > end:
                 raise ValueError
             if saved.daily:
@@ -93,7 +98,7 @@ class ResearchSupplement:
     async def refresh(
         self,
         symbol: str,
-        now: datetime,
+        now: datetime | None,
         *,
         force: bool,
         calendar: CalendarInput,
@@ -101,11 +106,15 @@ class ResearchSupplement:
         """两项独立重试。按截止日复用成功结果，滞后资料一小时后再查。"""
         if not re.fullmatch("[15][0-9]{5}", symbol):
             return {"cache": "同花顺不支持此代码"}
-        _, end = daily_window(now)
-        expected, _ = expected_session(calendar, now)
         try:
             async with self.archive.data_lock("hithink", symbol):
-                item = self.read(symbol, now) or Supplement()
+                # 等锁期间可能写入新证据或跨过 15:15。显式研究时点不随等待推进。
+                now = now or datetime.now(SHANGHAI)
+                start, end = daily_window(now)
+                expected, _ = expected_session(calendar, now)
+                item = self._cached(symbol, start, end) or Supplement()
+                if item.has_future_receipt(now):
+                    return {"cache": "已有补充证据晚于研究时点，保留原记录"}
                 item.errors.pop("cache", None)
                 changed = False
                 for kind in ("nav", "daily"):

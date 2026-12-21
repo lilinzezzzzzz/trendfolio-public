@@ -3,6 +3,7 @@
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -171,3 +172,61 @@ async def test_daily_window_and_duplicate_guard(
     duplicate = True
     with pytest.raises(DomainError, match="重复"):
         await service.query("daily", "510000.SH")
+
+
+@pytest.mark.parametrize(
+    ("envelope", "outer", "inner"),
+    [
+        ({"thscode": "588170.SH"}, {}, {}),
+        ({}, {"thscode": "588170.SH"}, {}),
+        ({}, {}, {"thscode": "588170.SH"}),
+        ({}, {"thscode": "515880.SH"}, {"thscode": "588170.SH"}),
+        ({}, {"thscode": "588170.SH"}, {"thscode": "515880.SH"}),
+    ],
+)
+async def test_nav_rejects_conflicting_identity(
+    service: HithinkService,
+    monkeypatch: pytest.MonkeyPatch,
+    envelope: dict[str, str],
+    outer: dict[str, str],
+    inner: dict[str, str],
+) -> None:
+    row = {"nav_date": 1704038400000, "unit_nav": 1.23, "adj_nav": None, **inner}
+    data = {"timestamp": 1704038400000, "item": [row], **outer}
+    send = AsyncMock(return_value=httpx.Response(200, json={"code": 0, "data": data, **envelope}))
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    with pytest.raises(DomainError, match="代码不符"):
+        await service.query("nav", "515880.SH")
+    send.assert_awaited_once()
+
+
+async def test_nav_matching_identity_and_retry_without_error_data(
+    service: HithinkService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = {"thscode": "515880.SH", "nav_date": 1704038400000, "unit_nav": 1.23, "adj_nav": None}
+    data = {"thscode": "515880.SH", "timestamp": 1704038400000, "item": [row]}
+    send = AsyncMock(
+        side_effect=[
+            httpx.Response(200, json={"code": 5001}),
+            httpx.Response(200, json={"code": 0, "data": data}),
+        ]
+    )
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    result = await service.query("nav", "515880.SH")
+    assert result["nav"] == {"unit_nav": "1.23", "adj_nav": None}
+    assert send.await_count == 2
+
+
+@pytest.mark.parametrize("fields", [{}, {"data": None}, {"data": []}])
+async def test_business_error_precedes_data_validation(
+    service: HithinkService, monkeypatch: pytest.MonkeyPatch, fields: dict[str, object]
+) -> None:
+    send = AsyncMock(return_value=httpx.Response(200, json={"code": 2003, **fields}))
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    with pytest.raises(DomainError, match="业务码 2003"):
+        await service.query("nav", "515880.SH")
+    send.assert_awaited_once()
+    send.return_value = httpx.Response(200, json={"code": 0, **fields})
+    with pytest.raises(DomainError, match="数据缺失或格式错误"):
+        await service.query("nav", "515880.SH")
+    assert send.await_count == 2

@@ -122,7 +122,7 @@ class WorkflowDataService:
         symbols: list[str] | None = None,
         single_attempt: bool = False,
     ) -> dict[str, Any]:
-        realtime = now is None
+        supplement_time = now
         now = now or datetime.now(SHANGHAI)
         started = clock.monotonic()
         settings = self._settings
@@ -202,7 +202,7 @@ class WorkflowDataService:
                     async with asyncio.timeout(max(0, budget) if single_attempt else None):
                         failures = await self.supplement.refresh(
                             diagnostic["symbol"],
-                            datetime.now(SHANGHAI) if realtime else now,
+                            supplement_time,
                             force=force,
                             calendar=calendar,
                         )

@@ -919,6 +919,7 @@ async def test_target_research_uses_frozen_supplement_and_rejects_stale_submissi
 ) -> None:
     settings.research.data.sources.hithink.enabled = True
     monkeypatch.setattr("app.services.workflow_data.datetime", ControlledClock)
+    monkeypatch.setattr("app.services.research_supplement.datetime", ControlledClock)
     day = date(2026, 6, 5)
     value = NetValue(nav_date=1780588800000, unit_nav="1.02", adj_nav=None)
     nav = AsyncMock(return_value=(value, day, "a" * 64, AS_OF))
