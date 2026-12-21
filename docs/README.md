@@ -7,7 +7,7 @@
 | 做一次 ETF 研究                    | [研究策略入口](../strategies/README.md)按问题选择量价复盘、趋势预测或到期验证。                                 |
 | 准备行情、运行 CLI 或回查研究笔记  | [Agent 工作流](guides/agent-workflow.md)说明观察列表、命令和归档步骤。                                          |
 | 配置行情源、定位数据或检查依据版本 | [配置约定](technical/configuration.md)和[本地数据复用](technical/research-context.md)说明来源、缓存和冻结文件。 |
-| 核对 ETF 盘中快照时效 | [独立快照验证](guides/snapshot-validation.md)说明手动采样、离线复算和判读。 |
+| 核对 ETF 盘中快照时效              | [独立快照验证](guides/snapshot-validation.md)说明手动采样、离线复算和判读。                                     |
 | 了解产品定位或后续开发范围         | 查阅[项目需求](requirements/project.md)、[竞品对比](competitors.md)及[迭代路线](plans/roadmap.md)。             |
 
 ## 需求
