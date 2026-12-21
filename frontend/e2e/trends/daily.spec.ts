@@ -1,8 +1,20 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import type { components } from '@/types/api.generated';
 import { seedResearchData } from '../fixtures/research-data';
 
 test.beforeAll(seedResearchData);
+
+const chartChecksum = (canvas: Locator) =>
+  canvas.evaluate(async (node) => {
+    if (!(node instanceof HTMLCanvasElement)) throw new Error('Missing canvas');
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(node.toDataURL()),
+    );
+    return Array.from(new Uint8Array(digest))
+      .map((value) => value.toString(16).padStart(2, '0'))
+      .join('');
+  });
 
 test('均线开关重绘图表且切换标的保持正确口径', async ({ page, request }) => {
   await page.goto('/targets/515880');
@@ -24,17 +36,7 @@ test('均线开关重绘图表且切换标的保持正确口径', async ({ page,
   await expect(canvas).toBeVisible();
   const chartCard = page.getByRole('group', { name: '显示参考线', exact: true }).locator('..');
   await chartCard.screenshot({ path: test.info().outputPath('moving-averages-default.png') });
-  const checksum = () =>
-    canvas.evaluate(async (node) => {
-      if (!(node instanceof HTMLCanvasElement)) throw new Error('Missing canvas');
-      const digest = await crypto.subtle.digest(
-        'SHA-256',
-        new TextEncoder().encode(node.toDataURL()),
-      );
-      return Array.from(new Uint8Array(digest))
-        .map((value) => value.toString(16).padStart(2, '0'))
-        .join('');
-    });
+  const checksum = () => chartChecksum(canvas);
   const before = await checksum();
   await page.getByRole('group', { name: '显示参考线' }).getByText('MA30', { exact: true }).click();
   await expect(ma30).toBeChecked();
@@ -217,4 +219,72 @@ test('标的详情以键盘切换趋势和行情资料时保持标的且不采�
     '588170',
   );
   expect(writes).toEqual([]);
+});
+
+test('区间预设可重复选择，行情换版后手动缩放不重放旧预设', async ({ page, request }) => {
+  const path = '/api/v1/market/515880/research';
+  const snapshot: components['schemas']['ResearchSnapshot'] = await (
+    await request.get(path)
+  ).json();
+  let revision = 'a'.repeat(64);
+  await page.route('**' + path, (route) => route.fulfill({ json: { ...snapshot, revision } }));
+  await page.goto('/targets/515880');
+  const canvas = page.getByRole('img', { name: 'ETF行情数据图表', exact: true }).locator('canvas');
+  const ranges = page.getByRole('group', { name: '图表时间范围' });
+  const month = ranges.getByRole('button', { name: '近1月', exact: true });
+  const checksum = () => chartChecksum(canvas);
+  async function zoom() {
+    await canvas.hover({ position: { x: 350, y: 160 } });
+    await page.mouse.wheel(0, -500);
+    await ranges.hover();
+  }
+  await expect(canvas).toBeVisible();
+  const original = await checksum();
+  await zoom();
+  await expect.poll(checksum).not.toBe(original);
+  const manual = await checksum();
+  await month.click();
+  await expect(month).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(checksum).not.toBe(manual);
+  const preset = await checksum();
+  await month.press('Enter');
+  await expect.poll(checksum).toBe(preset);
+  const levels = page.getByRole('checkbox', { name: '20日高低参考线' });
+  await levels.press('Space');
+  await expect(levels).not.toBeChecked();
+  await levels.press('Space');
+  await expect(month).toHaveAttribute('aria-pressed', 'true');
+  await zoom();
+  await expect(month).toHaveAttribute('aria-pressed', 'false');
+  await month.click();
+  await expect.poll(checksum).toBe(preset);
+  revision = 'b'.repeat(64);
+  await page.getByRole('button', { name: '更新行情', exact: true }).click();
+  await expect(month).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(checksum).toBe(original);
+  await zoom();
+  await expect.poll(checksum).toBe(manual);
+});
+
+test('不足一个月的日线使用全部已有样本，区间按钮保留键盘选择状态', async ({ page, request }) => {
+  const path = '/api/v1/market/515880/research';
+  const snapshot: components['schemas']['ResearchSnapshot'] = await (
+    await request.get(path)
+  ).json();
+  const bars = snapshot.bars.slice(-10);
+  expect(bars).toHaveLength(10);
+  await page.route('**' + path, (route) => route.fulfill({ json: { ...snapshot, bars } }));
+  await page.goto('/targets/515880');
+  const canvas = page.getByRole('img', { name: 'ETF行情数据图表', exact: true }).locator('canvas');
+  const ranges = page.getByRole('group', { name: '图表时间范围' });
+  const month = ranges.getByRole('button', { name: '近1月', exact: true });
+  const all = ranges.getByRole('button', { name: '全部', exact: true });
+  await expect(canvas).toBeVisible();
+  await month.press('Enter');
+  await expect(month).toHaveAttribute('aria-pressed', 'true');
+  const monthChart = await chartChecksum(canvas);
+  await all.press('Space');
+  await expect(month).toHaveAttribute('aria-pressed', 'false');
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => chartChecksum(canvas)).toBe(monthChart);
 });

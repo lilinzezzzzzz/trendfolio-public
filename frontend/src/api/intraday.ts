@@ -1,7 +1,10 @@
+import { queryOptions, type QueryClient } from '@tanstack/react-query';
+import { refreshQueries } from '@/lib/query-refresh';
 import { requestJSON } from '@/api/client';
 import type { components } from '@/types/api.generated';
 
 export type IntradayReport = components['schemas']['IntradayReport'];
+export type IntradayTrend = components['schemas']['IntradayTrend'];
 export type IntradayArchive = components['schemas']['IntradayArchive'];
 
 const path = (symbol: string) => `/api/v1/market/${encodeURIComponent(symbol)}/intraday` as const;
@@ -48,4 +51,17 @@ export async function collectIntraday(
     throw new Error('采集结果与所选标的、交易日或截止分钟不符');
   }
   return report;
+}
+
+export function intradayArchiveQuery(symbol: string, day: string) {
+  return queryOptions({
+    queryKey: ['intraday', symbol, day] as const,
+    queryFn: ({ signal }) => loadIntradayArchive(symbol, day, signal),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function refreshIntradayArchive(cache: QueryClient, symbol: string, day: string) {
+  return refreshQueries(cache, intradayArchiveQuery(symbol, day).queryKey);
 }

@@ -1,11 +1,13 @@
 import { Button, Tag } from '@douyinfe/semi-ui';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
-
-import { collectIntraday, loadIntradayArchive, type IntradayReport } from '@/api/intraday';
+import { useState } from 'react';
+import type { IntradayArchive, IntradayReport } from '@/api/intraday';
 import { Failure, Loading } from '@/components/query-state';
 
-import { Metrics, Quotes } from './intraday-report';
+import { beijingDay, defaultCutoff } from './intraday-session';
+import { useCollection, useExpired, useIntradayArchive } from './use-intraday-archive';
+
+import { Quotes } from './intraday-quotes';
+import { Metrics } from './intraday-report';
 import styles from './intraday.module.css';
 
 function WindowData({
@@ -13,84 +15,79 @@ function WindowData({
   day,
   cutoff,
   saved,
-  onCollected,
+  quotes,
+  onCollect,
 }: {
   symbol: string;
   day: string;
   cutoff: string;
   saved?: IntradayReport;
-  onCollected: () => void;
+  quotes?: IntradayArchive['quotes'];
+  onCollect: () => void;
 }) {
-  const mutation = useMutation({
-    mutationFn: (refresh: boolean) => collectIntraday(symbol, day, cutoff, refresh),
-    retry: false,
-    onSuccess: onCollected,
-  });
+  const mutation = useCollection(symbol, day, cutoff);
   const report = mutation.data ?? saved;
-  const [expired, setExpired] = useState('');
-  const minute = report?.cutoff;
-  useEffect(() => {
-    if (cutoff || !minute || minute >= '14:57') return;
-    const next = minute === '11:30' ? '13:00' : minute;
-    const expires = Date.parse(`${day}T${next}:00+08:00`) + 60_000;
-    const timer = window.setTimeout(() => setExpired(minute), Math.max(0, expires - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [cutoff, day, minute]);
+  const expired = useExpired(day, cutoff ? undefined : report?.cutoff);
+  function collect(refresh: boolean) {
+    onCollect();
+    mutation.mutate(refresh);
+  }
   const stale = mutation.isError || mutation.isPending;
   return (
-    <div className="content-stack">
-      <div className="inline-controls">
-        <Button theme="solid" disabled={mutation.isPending} onClick={() => mutation.mutate(false)}>
-          {cutoff ? '获取同窗指标' : '获取最新分钟'}
-        </Button>
-        {report && (
-          <Button disabled={mutation.isPending} onClick={() => mutation.mutate(true)}>
-            重新采集
+    <>
+      <div className="content-stack">
+        <div className="inline-controls">
+          <Button theme="solid" disabled={mutation.isPending} onClick={() => collect(false)}>
+            {cutoff ? '获取同窗指标' : '获取最新分钟'}
           </Button>
+          {report && (
+            <Button disabled={mutation.isPending} onClick={() => collect(true)}>
+              重新采集
+            </Button>
+          )}
+          {mutation.isPending && (
+            <span role="status">正在核验分钟和分笔，首次采集可能需要一两分钟…</span>
+          )}
+        </div>
+        {mutation.error && (
+          <Failure
+            error={mutation.error}
+            onRetry={() => mutation.mutate(mutation.variables ?? false)}
+            retryLabel="重试采集"
+          />
         )}
-        {mutation.isPending && (
-          <span role="status">正在核验分钟和分笔，首次采集可能需要一两分钟…</span>
+        {report ? (
+          <>
+            {(stale || !mutation.data || expired) && (
+              <div>
+                <Tag color="orange">
+                  {stale
+                    ? '上次结果 · 尚未更新'
+                    : expired
+                      ? '已过期 · 可获取最新分钟'
+                      : '本地归档 · 非实时'}
+                </Tag>
+              </div>
+            )}
+            <Metrics report={report} />
+          </>
+        ) : (
+          !stale && <p className="meta">该时点暂无本地指标。按需获取会访问行情源并保存证据。</p>
         )}
       </div>
-      {mutation.error && (
-        <Failure
-          error={mutation.error}
-          onRetry={() => mutation.mutate(mutation.variables ?? false)}
-          retryLabel="重试采集"
-        />
+      <h3>盘口与折溢价回放</h3>
+      {quotes && (
+        <Quotes key={report?.cutoff ?? cutoff} quotes={quotes} cutoff={report?.cutoff ?? cutoff} />
       )}
-      {report ? (
-        <>
-          {(stale || !mutation.data || expired === minute) && (
-            <div>
-              <Tag color="orange">
-                {stale
-                  ? '上次结果 · 尚未更新'
-                  : expired === minute
-                    ? '已过期 · 可获取最新分钟'
-                    : '本地归档 · 非实时'}
-              </Tag>
-            </div>
-          )}
-          <Metrics report={report} />
-        </>
-      ) : (
-        !stale && <p className="meta">该时点暂无本地指标。按需获取会访问行情源并保存证据。</p>
-      )}
-    </div>
+    </>
   );
 }
 
 function DayData({ symbol, day, today }: { symbol: string; day: string; today: string }) {
   const [chosen, setChosen] = useState<string | null>(null);
-  const archive = useQuery({
-    queryKey: ['intraday', symbol, day],
-    queryFn: ({ signal }) => loadIntradayArchive(symbol, day, signal),
-    retry: false,
-    refetchOnWindowFocus: false,
-  });
+  const archive = useIntradayArchive(symbol, day);
   const reports = archive.data?.reports ?? [];
-  const cutoff = chosen ?? (day === today ? '' : (reports[0]?.cutoff ?? '14:57'));
+  const cutoff = chosen ?? defaultCutoff(day, today, reports[0]?.cutoff);
   const saved = cutoff ? reports.find((r) => r.cutoff === cutoff) : reports[0];
   return (
     <>
@@ -139,27 +136,22 @@ function DayData({ symbol, day, today }: { symbol: string; day: string; today: s
           day={day}
           cutoff={cutoff}
           saved={saved}
-          onCollected={() => {
-            void archive.refetch();
-          }}
+          quotes={archive.data?.quotes}
+          onCollect={() => setChosen(cutoff)}
         />
       ) : (
-        <p>回看历史交易日须填写截止分钟。</p>
-      )}
-      <h3>盘口与折溢价回放</h3>
-      {archive.data && (
-        <Quotes
-          key={`quotes-${cutoff}`}
-          quotes={archive.data.quotes}
-          cutoff={cutoff || saved?.cutoff || ''}
-        />
+        <>
+          <p>回看历史交易日须填写截止分钟。</p>
+          <h3>盘口与折溢价回放</h3>
+          {archive.data && <Quotes quotes={archive.data.quotes} cutoff="" />}
+        </>
       )}
     </>
   );
 }
 
 export function Intraday({ symbol, latest }: { symbol: string; latest?: string }) {
-  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
+  const today = beijingDay();
   const [day, setDay] = useState(latest ?? today);
   const [opened, setOpened] = useState(false);
   return (

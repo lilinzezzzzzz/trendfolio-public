@@ -5,7 +5,11 @@ import { findActiveConversationTask, readAgentTask, submitAgentTask } from '@/ap
 import { useAgentTask } from '@/features/agent-tasks/use-agent-task';
 import { useTaskConversationRefresh } from '@/hooks/use-task-conversation-refresh';
 
-export function useProjectAgentTask(conversationId: string | undefined, scope: string | null) {
+export function useProjectAgentTask(
+  conversationId: string | undefined,
+  scope: string | null,
+  submissionEnabled: boolean,
+) {
   const [search, setSearch] = useSearchParams();
   const routeTaskId = search.get('task');
   const restoreTask = useCallback(
@@ -21,6 +25,7 @@ export function useProjectAgentTask(conversationId: string | undefined, scope: s
   );
   const flow = useAgentTask({
     scope,
+    submissionEnabled,
     conversationId,
     storageKey: `trendfolio.agent-task.${conversationId ?? 'new'}`,
     hasReference: !!routeTaskId,

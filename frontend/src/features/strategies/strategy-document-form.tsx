@@ -1,7 +1,6 @@
-import { Button, Input, Modal, Select, Tag, TextArea } from '@douyinfe/semi-ui';
+import { Button, Input, Modal, Tag, TextArea } from '@douyinfe/semi-ui';
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { IconCopy, IconDownload } from '@douyinfe/semi-icons';
+import { useNavigate } from 'react-router-dom';
 
 import type { StrategyDetail } from '@/api/types';
 import { Feedback } from '@/components/feedback-message';
@@ -9,6 +8,7 @@ import { Breadcrumbs } from '@/components/page-breadcrumbs';
 import { Failure, Loading } from '@/components/query-state';
 import { StrategyMarkdown, MarkdownEditor } from './strategy-markdown';
 import { useStrategyEditor } from './use-strategy-editor';
+import { StrategyVersionActions } from './strategy-version-actions';
 import styles from './strategy-detail-page.module.css';
 
 export function StrategyDocumentForm({
@@ -39,21 +39,7 @@ export function StrategyDocumentForm({
     void navigate('/strategy/' + id, { replace: true, state: { listSearch } });
   });
   const title = history !== null ? (view?.name ?? '历史版本') : (saved?.name ?? '新建策略');
-  const draft = history === null && dirty;
   const version = history ?? saved?.revision;
-  const download = content && (
-    <a
-      className="action-link"
-      download={`${saved?.id ?? 'strategy'}-${history ?? (draft ? 'draft' : 'v' + version)}.md`}
-      href={
-        'data:text/markdown;charset=utf-8,' +
-        encodeURIComponent((draft ? '> 未保存草稿\n\n' : '') + content)
-      }
-    >
-      <IconDownload aria-hidden />
-      导出 Markdown
-    </a>
-  );
   return (
     <div className={`page-stack ${styles.page}`}>
       <header className={styles.heading}>
@@ -73,45 +59,17 @@ export function StrategyDocumentForm({
             <p className="secondary-text">名称和描述为只读。程序计算继续使用引擎配置和算法版本。</p>
           )}
         </div>
-        {(saved || download) && (
-          <div className="inline-controls">
-            {saved && saved.revision > 1 && (
-              <>
-                <span id="strategy-version-label" className="sr-only">
-                  查看版本
-                </span>
-                <Select
-                  aria-labelledby="strategy-version-label"
-                  className={styles.revisionSelect}
-                  disabled={mutation.isPending}
-                  value={history ?? 0}
-                  optionList={[
-                    { value: 0, label: `当前 v${saved.revision}`, showTick: false },
-                    ...Array.from({ length: saved.revision - 1 }, (_, index) => {
-                      const revision = saved.revision - index - 1;
-                      return { value: revision, label: `v${revision}`, showTick: false };
-                    }),
-                  ]}
-                  onChange={(value) =>
-                    setHistory(typeof value === 'number' && value > 0 ? value : null)
-                  }
-                />
-              </>
-            )}
-            {view && (
-              <Link to="/strategy/new" state={{ copy: view, listSearch }} className="action-link">
-                <IconCopy aria-hidden />
-                复制为新策略
-              </Link>
-            )}
-            {download}
-            {saved?.archived && history === null && (
-              <Button disabled={mutation.isPending} onClick={() => mutation.mutate('archive')}>
-                恢复策略
-              </Button>
-            )}
-          </div>
-        )}
+        <StrategyVersionActions
+          saved={saved}
+          view={view}
+          history={history}
+          dirty={dirty}
+          content={content}
+          listSearch={listSearch}
+          pending={mutation.isPending}
+          onVersion={setHistory}
+          onRestore={() => mutation.mutate('archive')}
+        />
       </header>
 
       {mutation.isError && !resetOpen && (

@@ -45,7 +45,11 @@ export function TargetResearch({
       onShowMaterials={onShowMaterials}
     >
       {connection.error && (
-        <Failure error={connection.error} onRetry={() => void connection.refetch()} />
+        <Failure
+          error={connection.error}
+          retrying={connection.isFetching}
+          onRetry={() => void connection.refetch()}
+        />
       )}
       {enabled && connection.data && !connection.data.task_submission_enabled && (
         <p className="meta">
@@ -73,15 +77,14 @@ function TargetResearchFlow({
   onShowMaterials: () => void;
   children: ReactNode;
 }) {
-  const flow = useTargetAgentTask(symbol, scope);
+  const flow = useTargetAgentTask(symbol, scope, enabled && maySubmit);
   const evidence = prepare.data;
   const blocked = evidence?.gaps.some((gap) => gap.blocking);
   const task = flow.task;
   const mayPrepare = enabled && !task && !flow.pending && !flow.restoring && !flow.unresolved;
 
   function returnToPreparation() {
-    flow.clear();
-    prepare.reset();
+    if (flow.clear()) prepare.reset();
   }
 
   const receiptStatus = flow.scopeChanged
@@ -95,11 +98,13 @@ function TargetResearchFlow({
       : task.cancel_requested && taskIsActive(task)
         ? '已请求取消，等待 Codex 确认'
         : statusLabels[task.status]
-    : flow.submitting
-      ? '正在确认提交回执'
-      : flow.unresolved && !flow.restoring
-        ? receiptStatus
-        : '';
+    : flow.submitting && !flow.verified
+      ? '正在重新核验 Codex 连接…'
+      : flow.submitting
+        ? '正在确认提交回执'
+        : flow.canClearReceipt
+          ? receiptStatus
+          : '';
 
   return (
     <Section
@@ -136,7 +141,12 @@ function TargetResearchFlow({
                 <Button
                   theme="solid"
                   disabled={
-                    !enabled || !maySubmit || prepare.isPending || prepare.isError || flow.restoring
+                    !enabled ||
+                    !flow.verified ||
+                    !maySubmit ||
+                    prepare.isPending ||
+                    prepare.isError ||
+                    flow.restoring
                   }
                   onClick={() => void flow.submit(evidence.context_version)}
                 >
@@ -159,22 +169,16 @@ function TargetResearchFlow({
       {task?.error_message && <Feedback tone="error" title={task.error_message} />}
       {taskIsActive(task) && (
         <div className="form-actions">
-          <Button
-            theme="outline"
-            disabled={flow.cancelling || task?.cancel_requested}
-            onClick={() => void flow.stop()}
-          >
+          <Button theme="outline" disabled={!flow.canCancel} onClick={() => void flow.stop()}>
             取消研究
           </Button>
         </div>
       )}
       {flow.unresolved && flow.restoring && <p className="meta">正在查询原任务…</p>}
-      {flow.unresolved && !flow.restoring && (
+      {flow.canClearReceipt && (
         <div className="form-actions">
-          <Button onClick={flow.lookup}>查询原任务</Button>
-          {enabled && flow.canRetry && (
-            <Button onClick={() => void flow.retry()}>重试原提交</Button>
-          )}
+          {flow.canLookup && <Button onClick={flow.lookup}>查询原任务</Button>}
+          {flow.canRetry && <Button onClick={() => void flow.retry()}>重试原提交</Button>}
           <Button theme="borderless" onClick={flow.clear}>
             关闭回执
           </Button>

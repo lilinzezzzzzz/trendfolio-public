@@ -2,7 +2,7 @@ import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react';
 import { IconComment } from '@douyinfe/semi-icons';
 import { Button, Select } from '@douyinfe/semi-ui';
 import { useQuery } from '@tanstack/react-query';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { agentConnection } from '@/api/agent/connection';
@@ -19,7 +19,9 @@ import { ProjectChatComposer } from './project-chat-composer';
 import { useConversationRuntime, type ConversationOptions } from './use-conversation-runtime';
 import styles from './chat-page.module.css';
 
-function ProjectConversation(options: ConversationOptions) {
+function ProjectConversation(
+  options: ConversationOptions & { connectionFailure: React.ReactNode },
+) {
   const { id } = options;
   const { width, changeWidth } = useConversationWidth();
   const widthLabelId = useId();
@@ -73,6 +75,10 @@ function ProjectConversation(options: ConversationOptions) {
           role="region"
           aria-label="项目对话内容"
         >
+          {options.connectionFailure}
+          {!task.verified && !options.connectionFailure && (
+            <p role="status">正在重新核验 Codex 连接…</p>
+          )}
           {id && history.isPending && <Loading />}
           {(id || task.task?.status === 'succeeded') && history.isError && (
             <Failure error={history.error} onRetry={() => void history.refetch()} />
@@ -125,7 +131,7 @@ function ProjectConversation(options: ConversationOptions) {
           {task.task?.status === 'cancelled' && <Feedback title="任务已取消" />}
           {task.task?.error_message && <Feedback tone="warning" title={task.task.error_message} />}
           {task.error && <Feedback tone="error" title={task.error} />}
-          {task.unresolved && !task.restoring && (
+          {task.canClearReceipt && (
             <>
               <Feedback
                 tone="warning"
@@ -136,7 +142,7 @@ function ProjectConversation(options: ConversationOptions) {
                 }
               />
               <div className="inline-controls">
-                {!task.scopeChanged && <Button onClick={task.lookup}>再次查找</Button>}
+                {task.canLookup && <Button onClick={task.lookup}>再次查找</Button>}
                 {task.canRetry && <Button onClick={() => void task.retry()}>重试原提交</Button>}
                 <Button onClick={task.clear}>清除本页回执</Button>
               </div>
@@ -165,9 +171,10 @@ function ProjectConversation(options: ConversationOptions) {
 
 export default function ProjectConversationPage() {
   const { conversationId } = useParams();
+  const drafts = useRef(new Map<string, string>());
   const connection = useQuery({ ...agentConnection, refetchOnWindowFocus: 'always' });
   if (connection.isPending) return <Loading />;
-  if (connection.isError)
+  if (connection.isError && !connection.data?.harness)
     return <Failure error={connection.error} onRetry={() => void connection.refetch()} />;
   if (!connection.data?.harness) {
     return (
@@ -180,6 +187,16 @@ export default function ProjectConversationPage() {
   return (
     <ProjectConversation
       key={`${conversationId ?? 'new'}:${taskScope ?? 'legacy'}`}
+      drafts={drafts}
+      connectionFailure={
+        connection.isError ? (
+          <Failure
+            error={connection.error}
+            onRetry={() => void connection.refetch()}
+            retrying={connection.isFetching}
+          />
+        ) : null
+      }
       id={conversationId}
       taskScope={taskScope}
       taskSubmissionEnabled={connection.data.task_submission_enabled ?? false}

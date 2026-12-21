@@ -9,8 +9,12 @@ export function hasTargetResearchReceipt(symbol: string) {
   return loadReceipt(targetReceiptKey(symbol)) !== null;
 }
 
-export function useTargetAgentTask(symbol: string, scope: string | null) {
-  const flow = useAgentTask({ scope, storageKey: targetReceiptKey(symbol) });
+export function useTargetAgentTask(
+  symbol: string,
+  scope: string | null,
+  submissionEnabled: boolean,
+) {
+  const flow = useAgentTask({ scope, submissionEnabled, storageKey: targetReceiptKey(symbol) });
   // 准备阶段就失败或取消的研究可能没有绑定原生会话。
   useTaskConversationRefresh(flow.task?.conversation_id ? flow.task : null);
   return {
