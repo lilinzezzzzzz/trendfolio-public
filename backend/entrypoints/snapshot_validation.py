@@ -69,7 +69,21 @@ def render(run: str, results: dict[str, Any]) -> str:
                 "|---|---:|---:|---:|---|",
             ]
         )
+        label_notes = []
         for window, stats in item["windows"].items():
+            noon = stats["minutes"].get("11:30", {})
+            if "tdx_label" in noon:
+                label = noon["tdx_label"]
+                if label is None:
+                    label_notes.append(f"- {window} 窗口：通达信 11:30 标签依据未记录。")
+                elif label.get("confirmed_by") == "eastmoney":
+                    label_notes.append(
+                        f"- {window} 窗口：通达信 {label['tdx_original_label']} → "
+                        f"{label['effective_label']}，经东方财富 K 线核对开高低收及量额。"
+                        "两源的时间标签非独立证据，表中仍按实际收价比较。"
+                    )
+                else:
+                    label_notes.append(f"- {window} 窗口：通达信原生 11:30 标签。")
             checks = list(stats["minutes"].values())
             equal = [row["close_match"] for row in checks if "close_match" in row]
             outside = sum(len(row.get("outside", [])) for row in checks)
@@ -82,6 +96,7 @@ def render(run: str, results: dict[str, Any]) -> str:
                 f"{sum(equal)}/{len(equal)}/{len(checks)} | {result} |"
             )
         lines.append("")
+        lines.extend(label_notes)
         for name in SOURCES:
             stats = item["sources"][name]
             if stats["errors"]:

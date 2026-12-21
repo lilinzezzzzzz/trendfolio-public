@@ -279,6 +279,9 @@ def minute_check(window: str, samples: list[Sample], data: Metric) -> Metric:
         }
         valid = [bar for bar in rows.values() if bar]
         check: Metric = {"bars": rows}
+        if label == "11:30" and rows["tdx"]:
+            # 旧批次没有标签依据，不能反推为通达信原生标签。
+            check["tdx_label"] = data["tdx"].get("tdx_label")
         if len(valid) == 2:
             check["close_match"] = valid[0]["close"] == valid[1]["close"]
         for sample in samples:

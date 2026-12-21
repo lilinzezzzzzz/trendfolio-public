@@ -170,13 +170,27 @@ class SnapshotSources:
                         etf_secid(symbol), [key], labels, trends=True
                     )
             rows = result["sessions"][key]
-            return {
+            evidence: dict[str, Any] = {
                 "source": result["source"],
                 "fetched_at": result["fetched_at"],
                 "bars": {label: rows[label] for label in labels if label in rows},
                 "gap": result.get("source_gaps", {}).get(key),
                 "feed": result.get("feed"),
             }
+            if source == "tdx" and "11:30" in evidence["bars"] and "lunch_label_checks" in result:
+                correction = result["lunch_label_checks"].get(key)
+                label: dict[str, object] = {
+                    "tdx_original_label": "11:30",
+                    "effective_label": "11:30",
+                }
+                if correction is not None:
+                    label.update(
+                        tdx_original_label=correction["tdx_original_label"],
+                        confirmed_by="eastmoney",
+                        confirmation=correction["confirmation"],
+                    )
+                evidence["tdx_label"] = label
+            return evidence
         except (
             OSError,
             httpx.HTTPError,

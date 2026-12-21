@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -392,3 +393,102 @@ def test_static_reference_failure_and_missing_window_cannot_pass_as_complete() -
     assert results[SYMBOLS[0]]["verdict"] == "需复核"
     assert results[SYMBOLS[0]]["success_rate"] == 1
     assert "11:35 静态核验异常：tencent timeout" in cli.render("synthetic", results)
+
+
+@pytest.mark.parametrize("window", ["11:25", "11:35", "12:59"])
+async def test_lunch_evidence_survives_offline_replay(
+    configured_settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, window: str
+) -> None:
+    root = tmp_path.resolve() / "synthetic"
+    monkeypatch.setattr(files, "ROOT", root)
+    monkeypatch.setattr(cli, "ROOT", root)
+    settings = configured_settings.research
+    archive = files.ValidationArchive.create(settings.storage, START, [window], "synthetic")
+    symbol = SYMBOLS[0]
+    day = START.date().isoformat()
+    bar = dict(open=1, close=1, high=1, low=1, volume=100, amount=100)
+    proof = {
+        "source": "eastmoney-kline",
+        "secid": "1." + symbol,
+        "fetched_at": START.replace(hour=13).isoformat(),
+        "sessions": {day: {"11:30": bar}},
+    }
+
+    def row(hour: int, minute: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            trading_date=day,
+            hour=hour,
+            minute=minute,
+            open=1,
+            close=1,
+            high=1,
+            low=1,
+            vol=100,
+            amount=100,
+        )
+
+    conn = AsyncMock()
+    conn.execute.return_value = [row(9, 31), row(13, 0)]
+    monkeypatch.setattr("app.providers.volume_price.TdxConnection", lambda *args: conn)
+    async with httpx.AsyncClient() as client:
+        minutes = MinuteSources(settings.data, client, archive.storage, refresh=True, bounded=True)
+        monkeypatch.setattr(minutes, "_auction", AsyncMock(return_value={}))
+        confirm = AsyncMock(return_value=proof)
+        monkeypatch.setattr(minutes, "eastmoney", confirm)
+        sources = SnapshotSources(settings.data, client, minutes, "synthetic")
+        tdx = await sources.bars("tdx", symbol, START.date(), minute_labels(window))
+        confirm.assert_awaited_once_with("1." + symbol, [day], ["11:30"], trends=False)
+        assert tdx["bars"]["11:30"] == bar
+        origin = tdx["tdx_label"]
+        assert origin == {
+            "tdx_original_label": "13:00",
+            "effective_label": "11:30",
+            "confirmed_by": "eastmoney",
+            "confirmation": proof,
+        }
+        confirm.return_value = {"sessions": {day: {"11:30": {**bar, "volume": 99}}}}
+        mismatch = await sources.bars("tdx", symbol, START.date(), ["11:30"])
+        assert "11:30" not in mismatch["bars"] and "tdx_label" not in mismatch
+        conn.execute.return_value = [row(9, 31), row(11, 30)]
+        native = await sources.bars("tdx", symbol, START.date(), ["11:30"])
+        assert native["tdx_label"] == {"tdx_original_label": "11:30", "effective_label": "11:30"}
+        other = await sources.bars("tdx", symbol, START.date(), ["09:31"])
+        assert "tdx_label" not in other
+        assert confirm.await_count == 2
+
+    archive.append(sample(0, "1", "1", window=window), {})
+    reference = {"bars": {"11:30": bar}, "source": "eastmoney-trends"}
+    archive.save_minutes(window, {symbol: {"tdx": tdx, "eastmoney": reference}})
+    assert cli.report(archive) == 0
+    summary = archive.path / "summary.json"
+    report = archive.path / "report.md"
+    saved = summary.read_bytes(), report.read_bytes()
+    check = json.loads(saved[0])[symbol]["windows"][window]["minutes"]["11:30"]
+    assert check["tdx_label"] == origin and check["close_match"]
+    assert f"{window} 窗口：通达信 13:00 → 11:30" in saved[1].decode()
+    assert "东方财富" in saved[1].decode() and "非独立" in saved[1].decode()
+    assert await cli.run(configured_settings, "report", None, None) == 0
+    assert (summary.read_bytes(), report.read_bytes()) == saved
+    assert confirm.await_count == 2
+    assert not settings.storage_path().exists()
+    path = archive.path / "minute-bars" / (window.replace(":", "") + ".json")
+    payload = json.loads(path.read_text())
+    payload["values"][symbol]["tdx"]["tdx_label"]["confirmation"]["source"] = "changed"
+    path.write_text(json.dumps(payload))
+    with pytest.raises(ValueError, match="分钟线校验"):
+        archive.load()
+
+
+def test_legacy_lunch_label_is_unknown_and_never_inferred_from_equal_prices() -> None:
+    bars = {"11:30": {"close": 1, "low": 1, "high": 1}}
+    tdx: dict[str, object] = {"bars": bars}
+    minutes = {"11:35": {SYMBOLS[0]: {"tdx": tdx, "eastmoney": {"bars": bars}}}}
+    rows = [sample(0, "1", "1", window="11:35")]
+    legacy = summarize(["11:35"], rows, minutes)
+    check = legacy[SYMBOLS[0]]["windows"]["11:35"]["minutes"]["11:30"]
+    assert check["close_match"] and check["tdx_label"] is None
+    assert "标签依据未记录" in cli.render("synthetic", legacy)
+    tdx["tdx_label"] = {"tdx_original_label": "11:30", "effective_label": "11:30"}
+    native = summarize(["11:35"], rows, minutes)
+    assert "通达信原生 11:30 标签" in cli.render("synthetic", native)
+    assert native[SYMBOLS[0]]["verdict"] == legacy[SYMBOLS[0]]["verdict"]
