@@ -10,7 +10,9 @@ Trendfolio 是一款在本机运行的 ETF 研究工具。你可以在网页跟�
 
 **已有数据库时，先用与库版本匹配的代码[停服并备份](docs/guides/database-maintenance.md#备份升级与恢复)。** `make setup` 会按锁文件安装依赖，并创建或升级默认数据库。日常启动不会自动迁移。
 
-首次安装在项目根目录执行。使用 nvm 时，先运行 `nvm install` 和 `nvm use`。
+Makefile 默认通过 `mise exec -- pnpm` 运行前端命令。请安装 mise 并在项目根目录运行 `mise exec -- node -v`，确认版本与 `.nvmrc` 一致。使用 nvm 时，可先运行 `nvm install` 和 `nvm use`，再执行 `export PNPM=pnpm`，让当前终端的 make 直接使用 pnpm。
+
+首次安装在项目根目录执行：
 
 ```sh
 make setup
