@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 
 SHELL := /bin/sh
-PNPM ?= pnpm
+PNPM ?= mise exec -- pnpm
 
 .PHONY: help setup setup-backend setup-frontend doctor dev-config dev-api dev-web \
 	api-types api-types-check db-check db-upgrade db-backup migrate seed \
