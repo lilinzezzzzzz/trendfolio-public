@@ -8,11 +8,16 @@ from pathlib import Path
 import httpx
 
 from app.config import SHANGHAI, Settings
+from app.domain.quote_check import check_quotes, live_window
 from app.domain.trade_flow import apply_quote_snapshot_gate, order_flow_window_deltas, ready_ranges
 from app.infrastructure.files import FileStorage
 from app.infrastructure.volume_price.archive import SupplementalArchive
 from app.providers.volume_price import etf_secid, market_client
-from app.providers.volume_price_supplemental import SupplementalSources, parse_order_flow
+from app.providers.volume_price_supplemental import (
+    SHARES_PER_LOT,
+    SupplementalSources,
+    parse_order_flow,
+)
 from app.utils.hashing import file_sha256
 
 SUPPLEMENTAL_SECTIONS = (
@@ -20,6 +25,7 @@ SUPPLEMENTAL_SECTIONS = (
     "order_flow_intraday",
     "order_flow_daily",
     "quote_snapshot",
+    "hithink_check",
     "exchange_disclosures",
 )
 
@@ -40,6 +46,8 @@ def _supplemental_receipt(payload: dict, out_path: Path, *, cache_hit: bool) -> 
         "available_sections": available_sections,
         "gaps": gaps,
     }
+    if "hithink_check" in payload:
+        receipt_data["hithink_check"] = payload["hithink_check"]
     if isinstance(payload.get("recent_windows"), dict):
         receipt_data["recent_windows"] = payload["recent_windows"]
     if isinstance(payload.get("session_breakdown"), dict):
@@ -51,6 +59,13 @@ async def _run_part(name: str, request: Awaitable[dict]) -> tuple[str, dict, str
     try:
         return name, await request, None
     except (OSError, httpx.HTTPError, RuntimeError, ValueError, TimeoutError) as exc:
+        if name == "hithink_check":
+            error = (
+                "同花顺快照请求超时"
+                if isinstance(exc, TimeoutError)
+                else "同花顺快照请求或校验失败"
+            )
+            return name, {"status": "unavailable", "warnings": [error]}, error
         error = f"{name}：{exc}"
         return name, {"status": "unavailable", "error": error}, error
 
@@ -58,7 +73,8 @@ async def _run_part(name: str, request: Awaitable[dict]) -> tuple[str, dict, str
 class SupplementalCollector:
     """每次采集独立保存截止时点、补充资料与缺口，各来源可独立降级。"""
 
-    def __init__(self, evidence: dict) -> None:
+    def __init__(self, evidence: dict, *, live: bool = True) -> None:
+        self.live = live
         self.evidence = evidence
         binding = evidence["binding"]
         self.symbol = binding["symbol"]
@@ -128,6 +144,18 @@ class SupplementalCollector:
             }
         else:
             requests["quote_snapshot"] = sources.fetch_quote_snapshot(self.symbol)
+            if (
+                self.live
+                and self.slot == "intraday"
+                and self.evidence.get("evidence_mode") == "当时采集"
+                and sources.settings.sources.hithink.enabled
+            ):
+                if live_window(datetime.fromisoformat(self.cutoff), datetime.now(SHANGHAI)):
+                    requests["hithink_check"] = sources.fetch_hithink_snapshot(self.symbol)
+                else:
+                    reason = "已超出盘中同轮快照核验窗口"
+                    self.gaps.append(reason)
+                    self.payload["hithink_check"] = {"status": "unavailable", "warnings": [reason]}
 
         if include_disclosures is None:
             include_disclosures = closing
@@ -193,6 +221,17 @@ class SupplementalCollector:
         )
         for name, value, error in results:
             self._record(name, value, error)
+        snapshot = self.payload.get("hithink_check")
+        if snapshot and "quote" in snapshot:
+            check = check_quotes(
+                snapshot,
+                self.payload["quote_snapshot"],
+                cutoff=datetime.fromisoformat(self.cutoff),
+                symbol=self.symbol,
+                shares_per_lot=SHARES_PER_LOT,
+            )
+            self.payload["hithink_check"] = check
+            self.gaps.extend(f"hithink_check：{warning}" for warning in check["warnings"])
         self._attach_windows()
         self.payload["gaps"] = self.gaps
         return self.payload
@@ -229,6 +268,7 @@ async def collect_supplemental(
     include_disclosures: bool | None = None,
     refresh: bool = False,
     metric_ticks: dict | None = None,
+    live: bool = True,
 ) -> dict:
     """采集标准补充交叉验证资料并写入同目录 supplemental-evidence.json。"""
     storage = FileStorage(settings.research.storage_path(), settings.research.storage)
@@ -244,7 +284,7 @@ async def collect_supplemental(
         if cached is not None:
             return _supplemental_receipt(cached, archive.path, cache_hit=True)
 
-    collector = SupplementalCollector(evidence)
+    collector = SupplementalCollector(evidence, live=live)
     async with market_client(settings.research.data) as client:
         sources = SupplementalSources(settings.research.data, client, storage)
         payload = await collector.collect(

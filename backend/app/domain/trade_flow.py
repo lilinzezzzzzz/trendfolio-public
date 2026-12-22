@@ -126,20 +126,30 @@ def recent_flows(current: dict, times: list[str], error: str | None) -> list[dic
     return flows
 
 
+QUOTE_TOLERANCE_SECONDS = 120
+
+
+def tencent_quote_time(value: str) -> datetime:
+    if not re.fullmatch(r"[0-9]{14}", value):
+        raise ValueError("腾讯报价时间戳格式无效")
+    return datetime.strptime(value, "%Y%m%d%H%M%S").replace(tzinfo=SHANGHAI)
+
+
 def apply_quote_snapshot_gate(
     snapshot: dict,
     *,
     trade_date: str,
     slot: str,
     cutoff_iso: str,
-    tolerance_seconds: int = 120,
+    tolerance_seconds: int = QUOTE_TOLERANCE_SECONDS,
 ) -> tuple[dict, str | None]:
     parsed = snapshot.get("parsed")
     quote_time = str((parsed or {}).get("quote_time") or "").strip()
-    if not re.fullmatch(r"\d{14}", quote_time):
+    try:
+        quote_dt = tencent_quote_time(quote_time)
+    except ValueError:
         reason = f"quote_snapshot：报价时间戳缺失或格式无效（{quote_time or '空'}）"
     else:
-        quote_dt = datetime.strptime(quote_time, "%Y%m%d%H%M%S").replace(tzinfo=SHANGHAI)
         cutoff_dt = datetime.fromisoformat(cutoff_iso)
         if quote_dt.date().isoformat() != trade_date:
             quote_day = quote_dt.date().isoformat()

@@ -12,6 +12,7 @@ from app.config import SHANGHAI
 from app.domain.market_time import expected_session
 from app.errors import DomainError
 from app.infrastructure.research_archive import ResearchArchive
+from app.providers.hithink import etf_thscode
 from app.schemas.common import StrictModel
 from app.schemas.market import BarInput, CalendarInput
 from app.schemas.target_research import HithinkSummary
@@ -52,10 +53,6 @@ class Supplement(StrictModel):
         return any(item.fetched_at > now for item in (self.nav, self.daily) if item)
 
 
-def _code(symbol: str) -> str:
-    return symbol + (".SH" if symbol.startswith("5") else ".SZ")
-
-
 class ResearchSupplement:
     def __init__(self, service: HithinkService, archive: ResearchArchive) -> None:
         self.service = service
@@ -76,7 +73,7 @@ class ResearchSupplement:
             for receipt in (saved.nav, saved.daily):
                 if receipt is None:
                     continue
-                if receipt.thscode != _code(symbol):
+                if receipt.thscode != etf_thscode(symbol):
                     raise ValueError
             if saved.nav and saved.nav.nav_date > end:
                 raise ValueError
@@ -131,7 +128,7 @@ class ResearchSupplement:
                             continue
                     changed = True
                     try:
-                        result = await self.service.query(kind, _code(symbol), now=now)
+                        result = await self.service.query(kind, etf_thscode(symbol), now=now)
                         if kind == "nav":
                             nav = NavReceipt.model_validate(result)
                             if nav.nav_date > end:

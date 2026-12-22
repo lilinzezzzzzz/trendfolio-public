@@ -69,6 +69,10 @@ class Envelope(BaseModel):
     thscode: object = None
 
 
+def etf_thscode(symbol: str) -> str:
+    return symbol + (".SH" if symbol.startswith("5") else ".SZ")
+
+
 def load_hithink_key(settings: HithinkSettings) -> str:
     if not settings.enabled:
         raise DomainError("同花顺来源已关闭")
