@@ -15,6 +15,7 @@ from app.config import SHANGHAI
 from app.domain.trade_flow import continuous_flow
 from app.infrastructure.files import FileStorage
 from app.providers.fund_shares import share_history
+from app.providers.hithink import HithinkProvider, etf_thscode
 from app.providers.volume_price import AuctionTicks, tdx_feed
 from app.research_settings import DataSettings
 
@@ -520,6 +521,21 @@ class SupplementalSources:
                 "日涨跌幅",
             ],
             "klines": klines,
+        }
+
+    async def fetch_hithink_snapshot(self, symbol: str) -> dict[str, Any]:
+        # 核验只允许同轮请求，跨轮重试会把不同时点的快照配在一起。
+        config = self.settings.sources.hithink.model_copy(update={"max_attempts": 1})
+        async with asyncio.timeout(3):
+            quote, stamp, fingerprint, fetched = await HithinkProvider(config).snapshot(
+                etf_thscode(symbol)
+            )
+        return {
+            "source": "同花顺金融数据 API",
+            "snapshot_time": stamp.isoformat(),
+            "fetched_at": fetched.isoformat(),
+            "request_fingerprint": fingerprint,
+            "quote": quote.model_dump(mode="json"),
         }
 
     async def fetch_quote_snapshot(self, symbol: str) -> dict[str, Any]:

@@ -90,6 +90,7 @@ class PreparedCollection:
                 evidence_sha256=receipt["evidence_sha256"],
                 refresh=options.refresh,
                 metric_ticks=ticks,
+                live=options.cutoff is None,
             )
         if options.extended and replay:
             archive = await _read_day(settings, options.symbol, options.day)
